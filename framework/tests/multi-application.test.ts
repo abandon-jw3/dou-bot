@@ -23,6 +23,7 @@ import type {
   AppOptions,
   MessageContext,
   ButtonContext,
+  PostgresDatabaseOptions,
   QQDispatch,
   SendTarget,
 } from '../src/index.js';
@@ -38,7 +39,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 
 const bots = [{ appId: 'a' }, { appId: 'b' }];
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
-const config = (): AppOptions => ({
+const config = (): AppOptions & { database: PostgresDatabaseOptions } => ({
   database: { host: '127.0.0.1', user: 'test', password: '', database: 'test' },
   bots: bots.map((bot) => ({ ...bot, secret: 'fixture-secret' })),
   logger: silent,

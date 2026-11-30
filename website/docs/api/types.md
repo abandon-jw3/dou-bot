@@ -607,24 +607,7 @@ export declare abstract class Database {
 ### DatabaseOptions {#root-DatabaseOptions}
 
 ```ts
-export interface DatabaseOptions {
-  host: string;
-  user: string;
-  password: string;
-  database: string;
-  port?: number;
-  ssl?:
-    | boolean
-    | {
-        ca: string;
-        rejectUnauthorized?: boolean;
-      };
-  schema?: string;
-  max?: number;
-  connectionTimeoutMs?: number;
-  statementTimeoutMs?: number;
-  idleTimeoutMs?: number;
-}
+export type DatabaseOptions = PostgresDatabaseOptions | SqliteDatabaseOptions;
 ```
 
 ### DiagnosticsMetric {#root-DiagnosticsMetric}
@@ -1452,6 +1435,30 @@ export interface ParameterDescription {
 }
 ```
 
+### PostgresDatabaseOptions {#root-PostgresDatabaseOptions}
+
+```ts
+export interface PostgresDatabaseOptions {
+  type?: 'postgres';
+  host: string;
+  user: string;
+  password: string;
+  database: string;
+  port?: number;
+  ssl?:
+    | boolean
+    | {
+        ca: string;
+        rejectUnauthorized?: boolean;
+      };
+  schema?: string;
+  max?: number;
+  connectionTimeoutMs?: number;
+  statementTimeoutMs?: number;
+  idleTimeoutMs?: number;
+}
+```
+
 ### PrivateButtonContext {#root-PrivateButtonContext}
 
 ```ts
@@ -1960,6 +1967,33 @@ export type SlotOptions = ParameterDescription & {
         choices?: readonly string[];
       }
   );
+```
+
+### SqliteDatabase {#root-SqliteDatabase}
+
+```ts
+export declare abstract class SqliteDatabase {
+  /** Framework-owned; do not call raw.close(). */
+  abstract readonly raw: DatabaseSync;
+  abstract readonly path: string;
+  abstract transaction<T>(run: (db: DatabaseSync) => T): T;
+}
+```
+
+### SqliteDatabaseOptions {#root-SqliteDatabaseOptions}
+
+```ts
+export interface SqliteDatabaseOptions {
+  type: 'sqlite';
+  /** SQLite database file path or ':memory:'. */
+  path: string;
+  /** Lock wait timeout in milliseconds. Defaults to 5000. */
+  busyTimeoutMs?: number;
+  /** Enable WAL journal mode for file-backed databases. Defaults to true. */
+  wal?: boolean;
+  /** Automatically create framework tables on open when absent. Defaults to true. */
+  autoMigrate?: boolean;
+}
 ```
 
 ### text {#root-text}

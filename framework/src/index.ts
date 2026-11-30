@@ -42,4 +42,4 @@ export { HelpModule } from './core/help.js';
 export { AppFactory } from './core/factory.js';
 export { LOGGER } from './core/logging.js';
 export { text, image, markdown, keyboard, button } from './message/index.js';
-export { migrateDatabase } from './database/postgres.js';
+export { migrateDatabase } from './database/index.js';

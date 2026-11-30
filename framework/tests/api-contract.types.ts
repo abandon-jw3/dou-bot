@@ -177,9 +177,26 @@ function inspectApplication(app: runtime.Application): void {
   void incomplete;
 }
 void inspectApplication;
-// @ts-expect-error Production applications require explicit PostgreSQL configuration.
+// @ts-expect-error Production applications require explicit database configuration.
 const noDatabase: runtime.AppOptions = { bots: [{ appId: 'a', secret: 's' }] };
 void noDatabase;
+const sqliteApp: runtime.AppOptions = {
+  database: { type: 'sqlite', path: ':memory:' },
+  bots: [{ appId: 'a', secret: 's' }],
+};
+void sqliteApp;
+const pgApp: runtime.AppOptions = {
+  database: { host: '127.0.0.1', user: 'u', password: '', database: 'd' },
+  bots: [{ appId: 'a', secret: 's' }],
+};
+void pgApp;
+const mixedDatabase: runtime.DatabaseOptions = {
+  type: 'sqlite',
+  path: ':memory:',
+  // @ts-expect-error PostgreSQL fields cannot be mixed into SQLite options.
+  host: '127.0.0.1',
+};
+void mixedDatabase;
 const misplacedListener: runtime.BotOptions = {
   appId: 'a',
   secret: 'fixture',

@@ -28,14 +28,14 @@ features:
 
 ## 创建你的第一个机器人
 
-**本手册适用于 dou-bot 1.1.0。** 在应用目录安装此版本即可开始。
+**本手册适用于 dou-bot 1.2.0。** 在应用目录安装此版本即可开始。
 
 ```sh
-npm install --save-exact dou-bot@1.1.0
+npm install --save-exact dou-bot@1.2.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。
-- 准备 PostgreSQL；多个机器人共用业务服务与连接池。
+- 支持内置 SQLite（单机零运维）与 PostgreSQL（多实例共享）；多个机器人共用业务服务。
 - 教程使用：Node.js **24.21.0**、TypeScript **5.9.3**、ESM。
 - [快速开始](./guide/quick-start.md)：运行第一个机器人。
 - [离线测试](./guide/testing.md)：无需 QQ 凭证体验业务。

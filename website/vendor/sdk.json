@@ -2,11 +2,11 @@
   "package": "dou-bot",
   "channel": "registry",
   "contract": "2.1",
-  "version": "1.1.0",
-  "dependency": "1.1.0",
+  "version": "1.2.0",
+  "dependency": "1.2.0",
   "registry": "https://registry.npmjs.org/",
-  "tarball": "https://registry.npmjs.org/dou-bot/-/dou-bot-1.1.0.tgz",
-  "sha256": "bba78bb5e5891233f3d01e1e69e5d80f92f6ebd6baf1c70b5490642b0d2fbca7",
-  "integrity": "sha512-vCsNikkcdIXapAsDwpUO8oHAdqmIJQbT67aEormKkjfM+0x2SeRC54dHq2BpImWtoLOmSHmfMvvcilZLSCu8Tg==",
-  "distSha256": "2041d5ee01d3c6c9f6fdad7fec6881f75d892cc92e204583741a0a0f12bab336"
+  "tarball": "https://registry.npmjs.org/dou-bot/-/dou-bot-1.2.0.tgz",
+  "sha256": "5e3cc726c46eeb1cb8ca3fe762b9d16631725913370a0c013685628acf82f72b",
+  "integrity": "sha512-co+i4CMO3kADcpvDE07ulAJcPxdQ1Pu7FVmilsWFlp+ozYqoRLKO9b3mqGe5eYFcb8IJcPoK5OoHXPIX1XMmGA==",
+  "distSha256": "16482eec7462f311078cf60da4ae866844a5f15f1642e52139819a9eb990bad2"
 }

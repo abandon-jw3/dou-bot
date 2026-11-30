@@ -1,5 +1,6 @@
 /** Public API contract 2.1: flat keyboard button layouts. */
 import type { RequestListener } from 'node:http';
+import type { DatabaseSync } from 'node:sqlite';
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
 
 export type Awaitable<T> = T | Promise<T>;
@@ -310,7 +311,8 @@ export interface BotOptions {
   api?: QQApiOptions;
   interactions?: { acknowledge?: 'auto' | 'manual' };
 }
-export interface DatabaseOptions {
+export interface PostgresDatabaseOptions {
+  type?: 'postgres';
   host: string;
   user: string;
   password: string;
@@ -323,6 +325,18 @@ export interface DatabaseOptions {
   statementTimeoutMs?: number;
   idleTimeoutMs?: number;
 }
+export interface SqliteDatabaseOptions {
+  type: 'sqlite';
+  /** SQLite database file path or ':memory:'. */
+  path: string;
+  /** Lock wait timeout in milliseconds. Defaults to 5000. */
+  busyTimeoutMs?: number;
+  /** Enable WAL journal mode for file-backed databases. Defaults to true. */
+  wal?: boolean;
+  /** Automatically create framework tables on open when absent. Defaults to true. */
+  autoMigrate?: boolean;
+}
+export type DatabaseOptions = PostgresDatabaseOptions | SqliteDatabaseOptions;
 export interface OutboundOptions {
   concurrency?: number;
   queueCapacity?: number;
@@ -456,6 +470,12 @@ export abstract class Database {
     values?: readonly unknown[],
   ): Promise<QueryResult<R>>;
   abstract transaction<T>(run: (client: PoolClient) => Awaitable<T>): Promise<T>;
+}
+export abstract class SqliteDatabase {
+  /** Framework-owned; do not call raw.close(). */
+  abstract readonly raw: DatabaseSync;
+  abstract readonly path: string;
+  abstract transaction<T>(run: (db: DatabaseSync) => T): T;
 }
 export type BotTarget = MessageTarget & { readonly appId: string };
 export type GroupTarget = Extract<BotTarget, { scene: 'group' }>;

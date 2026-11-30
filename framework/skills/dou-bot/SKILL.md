@@ -37,7 +37,7 @@ description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应�
 - 命令、附件和按钮回复优先直接返回消息或调用 `ctx.reply()`（按钮使用 `event_id` 被动回复）；后台通知保存完整 `ctx.target`，通过 `MessageSender` 发送。
 - 全局基础设施模块使用 `@Module({ global: true })`，应用级配置、全局中间件和统一异常回复使用 `AppOptions.providers` / `middlewares` / `onHandlerError`，避免静态配置单例和逐方法 `try/catch`。
 - 同一真实群在不同机器人下的 OpenID 不能互换；业务记录按账号、场景和 OpenID 区分。
-- PostgreSQL 为必需配置，首次显式迁移；业务表和任务持久化由应用管理。
+- 数据库支持 **SQLite**（Node 24 内置 `node:sqlite`，单机零运维，注入 `SqliteDatabase`）与 **PostgreSQL**（多实例共享，首次显式 `migrateDatabase`，注入 `Database`）；业务表和任务持久化由应用管理。
 - `Slot.match/normalize` 只做同步转换；异步查询放 Service 或 `prepare/provide`。
 - 异步工作明确等待并传递取消信号；外部 WS/定时器在应用就绪后启动、停止时清理。
 - Context 只用于本次处理；后台任务保存业务数据，不保存旧 Context。

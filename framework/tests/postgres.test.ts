@@ -176,7 +176,7 @@ await test(
       await app.start();
       const db = app.get(Database);
       const routes = app.get(GroupRoutes);
-      assert.equal(db.pool, app.store.database.pool);
+      assert.equal(db.pool, app.store.database!.pool);
       await Promise.all(Array.from({ length: 30 }, () => app.store.observe('a', 'ga')));
       await app.store.observe('b', 'gb');
       assert.equal((await routes.list('ga')).length, 1);

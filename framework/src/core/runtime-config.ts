@@ -4,7 +4,7 @@ import type { AccountOptions } from './single-options.js';
 import { integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 import { hasControlCharacters } from './utils.js';
-import { databaseSettings } from '../database/postgres.js';
+import { resolveDatabaseSettings } from '../database/index.js';
 import { outboundSettings } from './outbound.js';
 import { diagnosticsSettings } from '../diagnostics/observer.js';
 export type RequiredExecution = Required<ExecutionOptions>;
@@ -31,7 +31,7 @@ export function resolveApplication(options: AppOptions) {
   );
   if (!Array.isArray(options.bots) || !options.bots.length || options.bots.length > 1000)
     throw new FrameworkError('CONFIG', 'bots must be a nonempty list of at most 1000 accounts');
-  const database = databaseSettings(options.database);
+  const database = resolveDatabaseSettings(options.database);
   const webhook = options.webhook ?? {};
   keys(webhook, ['listen', 'host', 'port'], 'webhook listener');
   if (webhook.listen !== undefined && typeof webhook.listen !== 'boolean')

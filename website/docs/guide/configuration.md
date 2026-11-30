@@ -8,7 +8,7 @@
 
 | 字段                  | 默认 / 用途                                                   |
 | --------------------- | ------------------------------------------------------------- |
-| database              | 必填，见 [PostgreSQL](./database.md#连接选项)                 |
+| database              | 必填，见 [数据库（SQLite / PostgreSQL）](./database.md)       |
 | bots                  | 必填；每项包含 appId、secret、可选 transport/api/interactions |
 | webhook               | 统一 HTTP 监听：listen=true、host=127.0.0.1、port=3000        |
 | commands.prefix       | `/`，可为空，不能包含空白                                     |

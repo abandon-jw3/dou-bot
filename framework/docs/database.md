@@ -1,10 +1,65 @@
-# PostgreSQL
+# 数据库（PostgreSQL 与 SQLite）
 
-配置共享连接池，在自己的 Service 中查询数据。
+框架支持 **PostgreSQL**（多实例/生产高并发）和 Node 24 内置 **SQLite**（单机零运维，基于 `node:sqlite`）两种持久化后端，用于保存账号下的群地址与发送归属，并向业务服务提供共享连接。
 
-## 配置与迁移
+## 选择数据库后端
 
-- 必填：`host`、`user`、`database`、`password`。空密码需要明确传入 `''`。
+| 场景                                   | 配置方式                                                              | 业务注入 Token   |
+| -------------------------------------- | --------------------------------------------------------------------- | ---------------- |
+| 单机 / Docker 单实例、零外部数据库运维 | `database: { type: 'sqlite', path: './data/dou-bot.db' }`             | `SqliteDatabase` |
+| 多实例共享路由、已有 PostgreSQL 集群   | `database: { host, user, password, database }`（`type?: 'postgres'`） | `Database`       |
+
+## SQLite 配置与使用（内置 `node:sqlite`）
+
+- 必填：`type: 'sqlite'`、`path`（文件路径或 `':memory:'`）。
+- 默认：`busyTimeoutMs: 5000`、`wal: true`（文件库自动开启 WAL 模式与外键约束）、`autoMigrate: true`（启动时自动幂等初始化 `dou_bot_*` 框架表；文件所在目录不存在会自动创建）。
+- 如需严格显式迁移，可设置 `autoMigrate: false` 并在启动前调用 `await migrateDatabase({ type: 'sqlite', path })`。
+- 若数据库中的 `dou_bot_schema_version` 与当前框架版本不兼容，无论 `autoMigrate` 真假都会报 `DATABASE_SCHEMA` 拒绝启动。
+
+```ts
+import { Injectable, SqliteDatabase } from 'dou-bot';
+
+@Injectable()
+export class Profiles {
+  constructor(private readonly sqlite: SqliteDatabase) {}
+
+  onModuleInit(): void {
+    this.sqlite.raw.exec(`
+      CREATE TABLE IF NOT EXISTS bot_profiles (
+        app_id TEXT NOT NULL,
+        scene TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        server TEXT NOT NULL,
+        PRIMARY KEY (app_id, scene, user_id)
+      )
+    `);
+  }
+
+  server(appId: string, scene: 'group' | 'private', userId: string): string | undefined {
+    const row = this.sqlite.raw
+      .prepare('SELECT server FROM bot_profiles WHERE app_id = ? AND scene = ? AND user_id = ?')
+      .get(appId, scene, userId) as { server: string } | undefined;
+    return row?.server;
+  }
+
+  save(appId: string, scene: 'group' | 'private', userId: string, server: string): void {
+    this.sqlite.transaction((db) => {
+      db.prepare(
+        `INSERT INTO bot_profiles (app_id, scene, user_id, server) VALUES (?, ?, ?, ?)
+         ON CONFLICT (app_id, scene, user_id) DO UPDATE SET server = excluded.server`,
+      ).run(appId, scene, userId, server);
+    });
+  }
+}
+```
+
+- `sqlite.raw` 为 Node 原生 `DatabaseSync`，由框架负责关闭，业务不要调用 `sqlite.raw.close()`。
+- `sqlite.transaction(db => ...)` 为同步事务（顶层 `BEGIN IMMEDIATE`，嵌套使用 `SAVEPOINT`），禁止传入 `async` 回调，否则立即回滚并抛出 `HANDLER_CONTRACT`。
+- SQLite 面向单进程部署，不适合多实例横向扩展共享同一份文件。
+
+## PostgreSQL 配置与迁移
+
+- 必填：`host`、`user`、`database`、`password`。空密码需要明确传入 `''`（`type?: 'postgres'` 可省略）。
 - 默认：端口 5432、连接池 25、连接超时 5 秒、SQL 超时 10 秒、空闲连接超时 30 秒。
 - SSL 默认关闭；远程连接可配置 `ssl: true`，或提供 CA 配置。
 - 框架默认使用独立 `dou_bot` schema，可通过 `schema` 修改。
@@ -21,8 +76,6 @@ await migrateDatabase({
 ```
 
 迁移需单独执行。操作使用事务和数据库锁，可重复运行；不兼容的结构版本会拒绝启动。
-
-## 在服务中使用
 
 ```ts
 import { Database, Injectable } from 'dou-bot';
@@ -45,22 +98,13 @@ export class Profiles {
 }
 ```
 
-- 使用参数化 SQL；示例 bot_profiles 表由业务迁移创建，主键包含 app_id、scene、user_id，server 为文本字段。
 - 多条 SQL 的事务使用 `db.transaction(async client => { ... })`；同一事务使用同一个 client。
-- 事务失败通过 Promise 返回，框架不会自动重试回调。外部接口请求尽量放在事务之外，减少连接占用。
-- 可以把 `db.pool` 交给支持 node-postgres 的 ORM，例如 Drizzle。框架不绑定 ORM。
-- 手动 `pool.connect()` 后必须归还连接；不要调用 `pool.end()`，最终关闭由框架负责。
+- 可以把 `db.pool` 交给支持 node-postgres 的 ORM，例如 Drizzle。手动 `pool.connect()` 后必须归还连接；不要调用 `pool.end()`。
 - 默认连接池上限按应用计，不按机器人数量倍增。
 
-## 错误与关闭
+## 错误与保存范围
 
-- `DATABASE_SCHEMA`：结构缺失、不完整或版本不支持，检查显式迁移。
-- `DATABASE`：连接、认证、权限或查询失败，检查数据库服务与配置。
-- 关闭时先等待在途工作；超过总期限会断开连接，包括尚未完成认证的连接。
-
-## 保存范围
-
-- 保存机器人 AppID、账号下的群 OpenID、显式发送归属。
-- 不保存 Secret、Access Token、消息正文、角色快照。
-- 不保存消息任务、冷却或执行去重。
-- 运行时数据库失败会报告错误；选路不回退为随机账号。目标账号已明确时，QQ 回复与发送仍按该账号状态处理。
+- `DATABASE_SCHEMA`：结构缺失、不完整或版本不支持。
+- `DATABASE`：连接、认证、文件权限或查询失败。
+- 保存机器人 AppID、账号下的群 OpenID、显式发送归属；不保存 Secret、Access Token、消息正文、角色快照、消息任务、冷却或执行去重。
+- 生产模式下注入与当前后端不匹配的令牌（例如在 SQLite 模式下注入 `Database`）会在启动阶段报错；离线测试工具（`dou-bot/testing`）同时提供 `Database` 与懒加载的 `:memory:` `SqliteDatabase`。

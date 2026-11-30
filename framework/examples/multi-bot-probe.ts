@@ -15,9 +15,9 @@ import {
 import type {
   AppOptions,
   BotTarget,
-  DatabaseOptions,
   GroupTarget,
   MessageContext,
+  PostgresDatabaseOptions,
   SendResult,
 } from '../src/index.js';
 
@@ -33,7 +33,7 @@ const SETTINGS = Symbol('multi-bot-probe-settings');
 /** Read only the supplied file values: never fall back to TEST_DATABASE_* or another project's environment. */
 export function probeDatabase(
   values: Readonly<Record<string, string | undefined>>,
-): DatabaseOptions {
+): PostgresDatabaseOptions {
   const required = (name: string, empty = false): string => {
     const value = values[name];
     if (value === undefined || (!empty && !value.trim()) || value.startsWith('your-'))
@@ -60,7 +60,7 @@ export function probeDatabase(
 }
 
 export function probeOptions(values: Readonly<Record<string, string | undefined>>): {
-  options: AppOptions;
+  options: AppOptions & { database: PostgresDatabaseOptions };
   accounts: Readonly<Record<ProbeAccount, string>>;
   timeoutMs: number;
 } {

@@ -2,37 +2,44 @@
 
 ## 数据库与 ORM
 
-- `AppOptions.database` 必填 host、user、database、password；空密码显式传 `''`。
-- 默认端口 5432、连接池 25、连接超时 5 秒、SQL 超时 10 秒。
-- 首次部署单独调用 `migrateDatabase(database)`。普通启动检查结构，不自动建表或迁移业务数据。
-- `database.schema` 默认 `dou_bot`，只指定框架表所在命名空间；业务表由自己的迁移管理。
-- 注入 `Database` 使用参数化 SQL；连接池按应用共享，不随机器人数量倍增。
+`AppOptions.database` 支持两种后端：
+
+1. **SQLite（推荐用于单机部署，基于 Node 24 内置 `node:sqlite`）**
+   - 配置：`{ type: 'sqlite', path: './data/dou-bot.db' }`（也支持 `':memory:'`）；可选 `busyTimeoutMs`（默认 `5000`）、`wal`（默认 `true`）、`autoMigrate`（默认 `true`，启动时自动创建 `dou_bot_*` 框架表并自动建父目录）。
+   - 设为 `autoMigrate: false` 时，需先调用 `await migrateDatabase({ type: 'sqlite', path })`。
+   - 业务服务注入 `SqliteDatabase`，通过 `sqlite.raw`（原生 `DatabaseSync`）执行参数化 SQL，通过 `sqlite.transaction(db => ...)` 执行**同步**事务（禁止传入 `async` 回调，支持嵌套 `SAVEPOINT`）。不要调用 `sqlite.raw.close()`。
 
 ```ts
-import { Database, Injectable } from 'dou-bot';
+import { Injectable, SqliteDatabase } from 'dou-bot';
 
 @Injectable()
 export class Profiles {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly sqlite: SqliteDatabase) {}
 
-  async server(appId: string, scene: 'group' | 'private', userId: string) {
-    const result = await this.database.query<{ server: string }>(
-      'SELECT server FROM bot_profiles WHERE app_id = $1 AND scene = $2 AND user_id = $3',
-      [appId, scene, userId],
+  onModuleInit(): void {
+    this.sqlite.raw.exec(
+      'CREATE TABLE IF NOT EXISTS bot_profiles (app_id TEXT NOT NULL, scene TEXT NOT NULL, user_id TEXT NOT NULL, server TEXT NOT NULL, PRIMARY KEY (app_id, scene, user_id))',
     );
-    return result.rows[0]?.server;
+  }
+
+  server(appId: string, scene: 'group' | 'private', userId: string): string | undefined {
+    const row = this.sqlite.raw
+      .prepare('SELECT server FROM bot_profiles WHERE app_id = ? AND scene = ? AND user_id = ?')
+      .get(appId, scene, userId) as { server: string } | undefined;
+    return row?.server;
   }
 }
 ```
 
-- 将 Profiles 注册到业务模块的 providers；`bot_profiles` 是需要自行迁移创建的业务表。
-- 示例用户配置按 appId、scene、userId 唯一；群内独立配置还需加入 groupId。
-- 已有 ORM 沿用项目方案。支持 node-postgres 的 ORM（如 Drizzle）可复用 `Database.pool`，在业务 Service 中封装。
-- 复用框架池时不要调用 ORM 的断开方法或 `pool.end()`；单独创建的业务连接池由业务负责关闭。
-- 手动 `pool.connect()` 借用连接后，在 finally 中归还。
-- `database.transaction(async client => { ... })` 内所有查询使用该 client；ORM 事务使用其 tx 对象。
-- 事务失败不自动重试，外部 HTTP 放在事务之外；取消信号也不意味着已提交的数据会回滚。
-- 框架保存群地址和发送归属；业务表、订阅、任务持久化与幂等由应用负责。
+2. **PostgreSQL（适用于多实例共享或已有 PG 集群）**
+   - 配置：`host`、`user`、`database`、`password` 必填（空密码显式传 `''`，`type?: 'postgres'` 可省略）；默认端口 5432、连接池 25、连接超时 5 秒、SQL 超时 10 秒。
+   - 首次部署单独调用 `migrateDatabase(database)`。普通启动检查结构，不自动建表或迁移业务数据。
+   - `database.schema` 默认 `dou_bot`，只指定框架表所在命名空间；业务表由自己的迁移管理。
+   - 注入 `Database` 使用参数化 SQL；支持 node-postgres 的 ORM（如 Drizzle）可复用 `Database.pool`。不要调用 `pool.end()`，手动 `pool.connect()` 后须在 `finally` 归还。
+   - `database.transaction(async client => { ... })` 内所有查询使用该 client；事务失败不自动重试，外部 HTTP 放在事务之外。
+
+- 业务记录按 `appId`、`scene`、`userId`（群维度加 `groupId`）区分；框架仅保存群地址和发送归属，业务表、订阅与任务持久化由应用负责。
+- 生产中注入与当前后端不匹配的令牌（如 SQLite 模式注入 `Database`）会在启动时报 `DEPENDENCY`；测试夹具同时提供 `Database` 与懒加载 `:memory:` `SqliteDatabase`。
 
 ## 排查延迟与排队
 

@@ -17,6 +17,7 @@ import {
   OnAttachment,
   Role,
   Slot,
+  SqliteDatabase,
   UseMiddleware,
   User,
   button,
@@ -107,7 +108,7 @@ function completion(harness: TestHarness, result: TestAdmission): Promise<void> 
 }
 void completion;
 
-// Validate public AppOptions & WebhookTransportOptions without opening real connections.
+// Validate public AppOptions (PostgreSQL & SQLite) without opening real connections.
 const webhook = { type: 'webhook', verifyTimeoutMs: 250 } satisfies WebhookTransportOptions;
 const unstarted = await AppFactory.create(Root, {
   database: { host: '127.0.0.1', user: 'offline', password: '', database: 'offline' },
@@ -115,7 +116,21 @@ const unstarted = await AppFactory.create(Root, {
   webhook: { listen: false },
 });
 await unstarted.close();
+@Injectable()
+class SqliteStore {
+  constructor(readonly db: SqliteDatabase) {}
+}
+
+@Module({ providers: [SqliteStore] })
+class SqliteRoot {}
+
+const unstartedSqlite = await AppFactory.create(SqliteRoot, {
+  database: { type: 'sqlite', path: ':memory:' },
+  bots: [{ appId: 'sqlite-config', secret: 'offline-secret' }],
+});
+await unstartedSqlite.close();
 assert.equal(typeof migrateDatabase, 'function');
+assert.equal(typeof SqliteDatabase, 'function');
 
 const collected: DiagnosticsSpan[] = [];
 const diagnostics: DiagnosticsOptions = {

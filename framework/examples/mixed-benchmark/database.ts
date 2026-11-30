@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { FrameworkError, migrateDatabase } from '../../src/index.js';
-import type { DatabaseOptions } from '../../src/index.js';
+import type { DatabaseOptions, PostgresDatabaseOptions } from '../../src/index.js';
 import type { Clock } from '../../src/core/clock.js';
 import { PostgresDatabase, databaseSettings, poolConfig } from '../../src/database/postgres.js';
 import type { Persistence } from '../../src/database/postgres.js';
@@ -13,7 +13,7 @@ import { accountFor, Histogram, plannedMeta, record } from './common.js';
 import type { Meta, Profile } from './common.js';
 
 /** Explicit disposable fixture only; no .env, TEST_DATABASE_* or business database fallback. */
-export function benchmarkDatabaseOptions(value: unknown, max: number): DatabaseOptions {
+export function benchmarkDatabaseOptions(value: unknown, max: number): PostgresDatabaseOptions {
   assert.ok(record(value), 'Invalid benchmark database configuration');
   assert.deepEqual(Object.keys(value).sort(), [
     'database',

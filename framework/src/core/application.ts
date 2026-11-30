@@ -2,7 +2,7 @@ import { Manager, Handle } from './bot-manager.js';
 import { Sender } from './message-sender.js';
 import { createServer } from 'node:http';
 import type { RequestListener, Server } from 'node:http';
-import { BotManager, Database, GroupRoutes, MessageSender } from '../contracts.js';
+import { BotManager, Database, GroupRoutes, MessageSender, SqliteDatabase } from '../contracts.js';
 import type {
   Application as ApplicationContract,
   ApplicationSnapshot,
@@ -21,7 +21,7 @@ import { errorOf, FrameworkError } from './errors.js';
 import { bounded } from './utils.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
-import { PostgresDatabase } from '../database/postgres.js';
+import { createPersistence } from '../database/index.js';
 import type { Persistence } from '../database/postgres.js';
 import { PersistentGroupRoutes } from './group-routes.js';
 import { ExecutionPool } from './execution-pool.js';
@@ -76,7 +76,7 @@ export class Application implements ApplicationContract {
     const shared = this.config.shared;
     const sensitive = () =>
       [
-        this.config.database.password,
+        ...(this.config.database.type === 'postgres' ? [this.config.database.password] : []),
         ...this.config.bots.flatMap((config) => [config.secret]),
         ...this.handles.values(),
       ].flatMap((value) =>
@@ -91,7 +91,7 @@ export class Application implements ApplicationContract {
     );
     this.store =
       ports.persistence ??
-      new PostgresDatabase(
+      createPersistence(
         this.config.database,
         (error) => this.reporter.report(error, { phase: 'database' }),
         this.clock,
@@ -128,19 +128,16 @@ export class Application implements ApplicationContract {
       this.observer,
     );
     const catalog = new CommandCatalog(shared.prefix);
-    this.container = new Container(
-      root,
-      new Map<InjectionToken, unknown>([
-        [BotManager, this.bots],
-        [MessageSender, sender],
-        [Database, this.store.database],
-        [GroupRoutes, this.routes],
-        [LOGGER, this.reporter.logger],
-        [COMMAND_CATALOG, catalog],
-      ]),
-      this.clock,
-      shared.providers,
-    );
+    const builtins = new Map<InjectionToken, unknown>([
+      [BotManager, this.bots],
+      [MessageSender, sender],
+      [GroupRoutes, this.routes],
+      [LOGGER, this.reporter.logger],
+      [COMMAND_CATALOG, catalog],
+    ]);
+    if (this.store.database) builtins.set(Database, this.store.database);
+    if (this.store.sqlite) builtins.set(SqliteDatabase, this.store.sqlite);
+    this.container = new Container(root, builtins, this.clock, shared.providers);
     this.dispatcher = new Dispatcher(this.container, shared.prefix, shared.invalidInput, catalog, {
       clock: this.clock,
       cooldownMaxEntries: shared.execution.cooldownMaxEntries,
@@ -360,7 +357,6 @@ export class Application implements ApplicationContract {
     );
   }
   snapshot(): ApplicationSnapshot {
-    const pool = this.store.database.pool;
     return Object.freeze({
       status: this.state,
       bots: Object.freeze(
@@ -370,11 +366,7 @@ export class Application implements ApplicationContract {
       ),
       inbound: Object.freeze(this.incoming.snapshot()),
       outbound: this.outgoing.snapshot(),
-      database: Object.freeze({
-        total: pool.totalCount,
-        idle: pool.idleCount,
-        waiting: pool.waitingCount,
-      }),
+      database: this.store.snapshot(),
     });
   }
   close(): Promise<void> {

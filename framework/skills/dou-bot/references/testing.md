@@ -31,8 +31,8 @@ await test('查询命令解析参数', async (t) => {
 ```
 
 - 用项目的 tsc 配置编译，再执行生成的测试 JavaScript，确保参数装饰器与构造元数据参与测试。
-- 工具替代 QQ 网络和框架持久化，无需真实 QQ 凭证或 PostgreSQL。
-- 业务 SQL、HTTP、外部 WS 仍需通过 DI 替换；测试工具不会自动拦截任意外部请求。
+- 工具替代 QQ 网络和框架持久化，无需真实 QQ 凭证或外置数据库；若业务服务注入 `SqliteDatabase`，测试夹具会自动提供独立的内存 `:memory:` SQLite 实例并在 `app.close()` 时回收。
+- PostgreSQL 业务 SQL、HTTP、外部 WS 仍需通过 DI 替换；测试工具不会自动拦截任意外部请求。
 - messages 检查发送目标和内容，acknowledgments 检查按钮确认，errors 检查错误。
 - 用 respond 返回受控 QQ HTTP 响应，可验证发送失败。
 

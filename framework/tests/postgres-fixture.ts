@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
-import type { DatabaseOptions } from '../src/index.js';
+import type { PostgresDatabaseOptions } from '../src/index.js';
 import { migrateDatabase } from '../src/index.js';
 import { PostgresDatabase, databaseSettings, poolConfig } from '../src/database/postgres.js';
 import { until } from './helpers.js';
@@ -17,17 +17,17 @@ export async function withPostgres(
   run: (fixture: {
     store: PostgresDatabase;
     control: Pool;
-    options: DatabaseOptions;
+    options: PostgresDatabaseOptions;
     reports: unknown[];
   }) => Promise<void>,
   overrides: Pick<
-    DatabaseOptions,
+    PostgresDatabaseOptions,
     'max' | 'connectionTimeoutMs' | 'statementTimeoutMs' | 'idleTimeoutMs'
   > = {},
 ): Promise<void> {
   assert.ok(configured, 'Configure dedicated TEST_DATABASE_HOST, USER and NAME');
   const schema = `dou_bot_test_${randomUUID().replaceAll('-', '')}`;
-  const options: DatabaseOptions = {
+  const options: PostgresDatabaseOptions = {
     host: process.env.TEST_DATABASE_HOST!,
     port: Number(process.env.TEST_DATABASE_PORT ?? 5432),
     user: process.env.TEST_DATABASE_USER!,

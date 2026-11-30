@@ -2,7 +2,7 @@ import { Pool } from 'pg';
 import { Socket } from 'node:net';
 import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from 'pg';
 import { Database } from '../contracts.js';
-import type { Awaitable, DatabaseOptions } from '../contracts.js';
+import type { Awaitable, PostgresDatabaseOptions, SqliteDatabase } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import { integer, keys } from '../core/config-validation.js';
 import { bounded, isRecord, nonempty } from '../core/utils.js';
@@ -10,11 +10,14 @@ import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 
 export const SCHEMA_VERSION = 1;
-export type DatabaseSettings = Required<DatabaseOptions>;
-export function databaseSettings(input: DatabaseOptions): DatabaseSettings {
+export type DatabaseSettings = Required<Omit<PostgresDatabaseOptions, 'type'>> & {
+  readonly type: 'postgres';
+};
+export function databaseSettings(input: PostgresDatabaseOptions): DatabaseSettings {
   keys(
     input,
     [
+      'type',
       'host',
       'user',
       'password',
@@ -29,6 +32,8 @@ export function databaseSettings(input: DatabaseOptions): DatabaseSettings {
     ],
     'database',
   );
+  if (input.type !== undefined && input.type !== 'postgres')
+    throw new FrameworkError('CONFIG', 'Invalid database.type');
   nonempty(input.host, 'database.host');
   nonempty(input.user, 'database.user');
   nonempty(input.database, 'database.database');
@@ -46,6 +51,7 @@ export function databaseSettings(input: DatabaseOptions): DatabaseSettings {
     ssl = Object.freeze({ ...ssl });
   }
   return Object.freeze({
+    type: 'postgres' as const,
     host: input.host,
     user: input.user,
     password: input.password,
@@ -83,7 +89,9 @@ export function poolConfig(settings: DatabaseSettings): PoolConfig {
 }
 
 export interface Persistence {
-  readonly database: Database;
+  readonly database?: Database;
+  readonly sqlite?: SqliteDatabase;
+  snapshot(): { readonly total: number; readonly idle: number; readonly waiting: number };
   open(): Promise<void>;
   registerBots(appIds: readonly string[]): Promise<void>;
   observe(appId: string, groupId: string): Promise<void>;
@@ -245,6 +253,13 @@ export class PostgresDatabase extends Database implements Persistence {
   async unbind(groupId: string): Promise<void> {
     await this.query(`DELETE FROM "${this.schema}".group_bindings WHERE group_id=$1`, [groupId]);
   }
+  snapshot(): { readonly total: number; readonly idle: number; readonly waiting: number } {
+    return Object.freeze({
+      total: this.pool.totalCount,
+      idle: this.pool.idleCount,
+      waiting: this.pool.waitingCount,
+    });
+  }
   close(deadline: number): Promise<void> {
     this.closing ??= this.finish(deadline);
     return this.closing;
@@ -276,7 +291,7 @@ export class PostgresDatabase extends Database implements Persistence {
 }
 
 /** Explicit, transactional, serialized migration. Application.start never creates or alters tables. */
-export async function migrateDatabase(options: DatabaseOptions): Promise<void> {
+export async function migratePostgres(options: PostgresDatabaseOptions): Promise<void> {
   const settings = databaseSettings(options);
   const pool = new Pool(poolConfig(settings));
   pool.on('error', () => {});

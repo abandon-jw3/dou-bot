@@ -1,19 +1,46 @@
-# PostgreSQL 数据库
+# 数据库（SQLite 与 PostgreSQL）
 
-框架需要 PostgreSQL，用于保存账号下的群地址和发送归属；所有机器人共用一个连接池。
+框架用于保存账号下的群地址和发送归属，并向业务服务提供共享数据库连接。从 **1.2.0** 起支持两种后端：
 
-## 首次初始化
+- **SQLite（推荐单机部署）**：基于 Node 24 内置 `node:sqlite`，单文件零外置依赖，业务注入 `SqliteDatabase`。
+- **PostgreSQL（适用于多实例共享）**：共享连接池，业务注入 `Database`。
+
+## SQLite 配置与使用
+
+单机或 Docker 单实例部署只需指定数据库文件路径（或 `':memory:'`）：
+
+```ts
+const app = await AppFactory.create(AppModule, {
+  database: { type: 'sqlite', path: './data/dou-bot.db' },
+  bots: [{ appId, secret }],
+});
+```
+
+| 字段          | 默认值 / 要求                                         |
+| ------------- | ----------------------------------------------------- |
+| type          | 必填，固定 `'sqlite'`                                 |
+| path          | 必填，数据库文件路径或 `':memory:'`（自动创建父目录） |
+| busyTimeoutMs | 5000（锁等待毫秒数）                                  |
+| wal           | true（文件库自动启用 WAL 模式与外键约束）             |
+| autoMigrate   | true（启动时自动幂等初始化 `dou_bot_*` 框架表）       |
+
+- 如需严格显式迁移，设置 `autoMigrate: false` 并在启动前调用 `await migrateDatabase({ type: 'sqlite', path })`。
+- 业务服务注入 `SqliteDatabase`，通过 `sqlite.raw`（原生 `DatabaseSync`）执行参数化 SQL，使用 `sqlite.transaction(db => ...)` 执行**同步**事务（支持嵌套 `SAVEPOINT`，禁止 `async` 回调）。不要手动调用 `sqlite.raw.close()`。
+- 离线测试（`dou-bot/testing`）会自动为注入 `SqliteDatabase` 的服务提供独立的 `:memory:` 实例，并在 `app.close()` 时回收。
+
+## PostgreSQL 首次初始化
 
 - 准备数据库及具备建表权限的账号，在本地环境中配置连接参数。
 - 执行 `migrateDatabase(database)`；[快速开始](./quick-start.md) 的入口提供 `--init-database`。
 - 正常启动只检查结构，不自动建表；缺少结构时报 `DATABASE_SCHEMA`。
 - 默认 schema 为 `dou_bot`，可通过 `database.schema` 指定。
-- 迁移使用事务和数据库锁，可重复执行；备份与权限仍由部署环境管理。
+- 迁移使用事务和数据库锁，可重复运行；备份与权限仍由部署环境管理。
 
-## 连接选项
+### PostgreSQL 连接选项
 
 | 字段                           | 默认值 / 要求                          |
 | ------------------------------ | -------------------------------------- |
+| type                           | 可选，`'postgres'`（缺省即走 PG）      |
 | host、user、database、password | 必填；空密码明确传 `''`                |
 | port                           | 5432                                   |
 | max                            | 25，整个应用共用                       |
@@ -22,9 +49,9 @@
 | idleTimeoutMs                  | 30000                                  |
 | ssl                            | false；远程连接按环境配置 `true` 或 CA |
 
-框架不自动读取 PostgreSQL 环境变量；在应用入口把环境配置传给它。
+框架不自动读取 PostgreSQL 环境变量；在应用入口把配置传给它。
 
-## 查询业务数据
+### 查询业务数据（PostgreSQL）
 
 服务注入 `Database`，使用参数化 SQL。以下业务表需由自己的迁移创建：
 
@@ -50,5 +77,5 @@ CREATE TABLE bot_profiles (
 
 - 框架保存 AppID、群 OpenID 和显式归属；不保存 Secret、Token 或消息正文。
 - 消息队列、去重、冷却和 prompt 仍在内存中；重启不会恢复未完成任务。
-- 连接故障报 `DATABASE`；关闭超过总期限会中止未完成 SQL。
+- 连接/打开失败报 `DATABASE`；结构版本不兼容报 `DATABASE_SCHEMA`。
 - 连接池等待数见 [容量监测](./capacity.md)。
