@@ -2,7 +2,7 @@
 
 ## 选择起点
 
-- 在应用目录用 `npm install --save-exact dou-bot@1.2.0` 安装 SDK。
+- 在应用目录用 `npm install --save-exact dou-bot@1.3.0` 安装 SDK。
 - 准备配置文件（如 `config.json` 或 `.env`），填写 QQ 凭证与数据库配置：单机推荐使用内置 SQLite（`{ type: 'sqlite', path: './data/dou-bot.db' }`，零外置依赖）；多实例共享使用 PostgreSQL 并先执行 `migrateDatabase`。
 - 已有项目沿用自己的目录和脚本，只添加需要的模块。
 
@@ -27,7 +27,7 @@
 - 注入类用值导入，接口和其他类型用 `import type`。
 - 基础设施模块标记 `@Module({ global: true })` 并在根模块导入一次后，其导出项对全部业务模块可见，无需重复 `imports`。
 - Provider、Guard、中间件通常是共享单例；不要在字段上保存当前用户、群或 ctx。
-- 可注入 `BotManager`、`MessageSender`、`GroupRoutes`、`SqliteDatabase`（SQLite 模式）、`Database`（PostgreSQL 模式）、`LOGGER`。
+- 可注入 `BotManager`、`MessageSender`、`GroupRoutes`、`GroupMembers`、`SqliteDatabase`（SQLite 模式）、`Database`（PostgreSQL 模式）、`LOGGER`。
 - 当前账号 API 用 `ctx.client`；后台选择账号用 `BotManager`，不直接注入 `QQClient/QQApi`。
 
 可复制 [命令模块](../assets/minimal-module.ts) 和 [对应测试](../assets/minimal-module.test.ts)。它演示服务、配置注入、权限、参数和帮助。

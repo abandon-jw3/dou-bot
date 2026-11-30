@@ -38,8 +38,18 @@ export class Profiles {
    - 注入 `Database` 使用参数化 SQL；支持 node-postgres 的 ORM（如 Drizzle）可复用 `Database.pool`。不要调用 `pool.end()`，手动 `pool.connect()` 后须在 `finally` 归还。
    - `database.transaction(async client => { ... })` 内所有查询使用该 client；事务失败不自动重试，外部 HTTP 放在事务之外。
 
-- 业务记录按 `appId`、`scene`、`userId`（群维度加 `groupId`）区分；框架仅保存群地址和发送归属，业务表、订阅与任务持久化由应用负责。
+- 业务记录按 `appId`、`scene`、`userId`（群维度加 `groupId`）区分；框架保存群地址、发送归属及近 30 天群活跃成员，其余业务表、订阅与任务持久化由应用负责。
 - 生产中注入与当前后端不匹配的令牌（如 SQLite 模式注入 `Database`）会在启动时报 `DEPENDENCY`；测试夹具同时提供 `Database` 与懒加载 `:memory:` `SqliteDatabase`。
+
+## 群活跃成员缓存（`GroupMembers`）
+
+- 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`（不存 `memberRole` 或私聊用户）；收到 QQ `GROUP_MEMBER_REMOVE` 事件时自动删除对应缓存（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）。
+- 业务注入只读令牌 `GroupMembers`，传入群目标 `GroupTarget`（如 `ctx.target`）：
+  - `list(target, { limit?, offset? })`：按最近活跃倒序分页返回有效成员；
+  - `get(target, userId)`：查单个有效成员（超时或退群返回 `undefined`）；
+  - `count(target)`：查有效成员数。
+- 可在 `AppOptions.groupMembers` 调整 `enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
+- PostgreSQL 从旧版 `1.2.x` 升级至 `1.3.0` 时，启动新版前重新运行一次 `migrateDatabase(database)` 即可从 v1 平滑升级到 v2（SQLite 默认 `autoMigrate: true` 自动升级）。
 
 ## 排查延迟与排队
 

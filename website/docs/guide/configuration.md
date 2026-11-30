@@ -15,6 +15,7 @@
 | commands.invalidInput | report；reply 同时回复参数错误提示                            |
 | execution / outbound  | 入站与出站预算，见下表                                        |
 | diagnostics           | 默认关闭，见 [性能观测](./diagnostics.md)                     |
+| groupMembers          | 默认开启，近 30 天群活跃成员缓存，见 [数据库](./database.md)  |
 | context / prompts     | 上下文数据与对话等待，见下表                                  |
 | logger / onError      | 日志实现与同步/异步错误回调                                   |
 | providers             | 应用级 Provider（如启动前加载的配置对象），对全部模块可见     |

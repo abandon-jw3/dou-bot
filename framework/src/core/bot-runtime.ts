@@ -13,6 +13,8 @@ import { Execution } from './execution.js';
 import type { ExecutionPool } from './execution-pool.js';
 import type { OutboundQueue } from './outbound.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
+import { groupMemberRemoval } from './group-members.js';
+import type { PersistentGroupMembers } from './group-members.js';
 import { FrameworkError } from './errors.js';
 import { ErrorReporter } from './logging.js';
 import { bounded } from './utils.js';
@@ -52,6 +54,7 @@ export class BotRuntime {
     readonly config: ResolvedOptions,
     private readonly dispatcher: Dispatcher,
     routes: PersistentGroupRoutes,
+    members: PersistentGroupMembers,
     private readonly outgoing: OutboundQueue,
     incoming: ExecutionPool,
     private readonly clock: Clock,
@@ -105,40 +108,114 @@ export class BotRuntime {
       this.reporter,
       (task) => {
         if (task.controller.signal.aborted) return Promise.resolve();
-        // Private/raw events need no storage work or extra async boundary.
-        if (
-          task.event.kind === 'event' ||
-          task.event.target.scene !== 'group' ||
-          routes.hasLearned(config.appId, task.event.target.groupId)
-        )
-          return dispatcher.dispatch(task);
-        const learning = observer?.start(
-          'route.learn',
-          task.diagnosticContext,
-          task.controller.signal,
+        const event = task.event;
+        const groupTargetId =
+          event.kind !== 'event' && event.target.scene === 'group'
+            ? event.target.groupId
+            : undefined;
+        const needRoute =
+          groupTargetId !== undefined && !routes.hasLearned(config.appId, groupTargetId);
+        const memberMessage =
+          event.kind === 'message' &&
+          event.target.scene === 'group' &&
+          members.needsSync(
+            config.appId,
+            event.target.groupId,
+            event.userId,
+            event.identity.user.username,
+          )
+            ? {
+                groupId: event.target.groupId,
+                userId: event.userId,
+                username: event.identity.user.username,
+                receivedAt: event.receivedAt,
+              }
+            : undefined;
+        const removal =
+          event.kind === 'event' && members.enabled ? groupMemberRemoval(event.raw) : undefined;
+        // Private/raw events with nothing to persist need no storage work or extra async boundary.
+        if (!needRoute && !memberMessage && !removal) return dispatcher.dispatch(task);
+        const jobs: Promise<void>[] = [];
+        if (needRoute) {
+          const learning = observer?.start(
+            'route.learn',
+            task.diagnosticContext,
+            task.controller.signal,
+          );
+          jobs.push(
+            bounded(
+              routes.observe(config.appId, groupTargetId),
+              Infinity,
+              task.controller.signal,
+              clock,
+            )
+              .catch((error: unknown) => {
+                learning?.fail(error, task.controller.signal);
+                task.report(error, 'routing');
+              })
+              .then(() => {
+                learning?.end();
+              }),
+          );
+        }
+        if (memberMessage) {
+          jobs.push(
+            bounded(
+              members.observe(
+                config.appId,
+                memberMessage.groupId,
+                memberMessage.userId,
+                memberMessage.username,
+                memberMessage.receivedAt,
+              ),
+              Infinity,
+              task.controller.signal,
+              clock,
+            ).catch((error: unknown) => {
+              task.report(error, 'database');
+            }),
+          );
+        }
+        if (removal) {
+          jobs.push(
+            bounded(
+              members.remove(config.appId, removal.groupId, removal.userId),
+              Infinity,
+              task.controller.signal,
+              clock,
+            ).catch((error: unknown) => {
+              task.report(error, 'database');
+            }),
+          );
+        }
+        const pending = jobs.length === 1 ? jobs[0]! : Promise.all(jobs);
+        return pending.then(() =>
+          task.controller.signal.aborted ? undefined : dispatcher.dispatch(task),
         );
-        return bounded(
-          routes.observe(config.appId, task.event.target.groupId),
-          Infinity,
-          task.controller.signal,
-          clock,
-        )
-          .catch((error: unknown) => {
-            learning?.fail(error, task.controller.signal);
-            task.report(error, 'routing');
-          })
-          .then(() => {
-            learning?.end();
-            return task.controller.signal.aborted ? undefined : dispatcher.dispatch(task);
-          });
       },
-      (event) =>
-        dispatcher.handles(event) ||
-        (event.kind !== 'event' &&
-        event.target.scene === 'group' &&
-        !routes.hasObserved(config.appId, event.target.groupId)
-          ? 'observe'
-          : false),
+      (event) => {
+        if (dispatcher.handles(event)) return true;
+        if (
+          event.kind !== 'event' &&
+          event.target.scene === 'group' &&
+          !routes.hasObserved(config.appId, event.target.groupId)
+        )
+          return 'observe';
+        if (
+          event.kind === 'message' &&
+          event.target.scene === 'group' &&
+          members.needsAdmit(
+            config.appId,
+            event.target.groupId,
+            event.userId,
+            event.identity.user.username,
+          )
+        )
+          return 'observe';
+        if (event.kind === 'event' && members.enabled && groupMemberRemoval(event.raw))
+          return 'observe';
+        return false;
+      },
       clock,
       incoming,
       observer,

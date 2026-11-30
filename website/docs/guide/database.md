@@ -73,9 +73,16 @@ CREATE TABLE bot_profiles (
 - 失败会拒绝 Promise，不自动重试事务；网络请求尽量放在事务之外。
 - `db.pool` 可交给支持 node-postgres 的 ORM。手动借用连接需归还，不调用 `pool.end()`。
 
+## 群活跃成员缓存（`GroupMembers`）
+
+- 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`，不存储 `memberRole` 或私聊用户。
+- 业务通过注入只读令牌 `GroupMembers` 查询：`list(target, { limit?, offset? })`、`get(target, userId)`、`count(target)`；查询始终按 `ttlMs` 过滤过期记录。
+- 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架自动删除对应成员缓存并同步失效进程内写节流缓存（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）。
+- 存量 PostgreSQL 从 `1.2.x` 升级至 `1.3.0` 时，启动新版前重新执行一次 `migrateDatabase(database)` 即可平滑升级至 v2（SQLite 默认 `autoMigrate: true` 自动完成升级）。
+
 ## 保存与关闭边界
 
-- 框架保存 AppID、群 OpenID 和显式归属；不保存 Secret、Token 或消息正文。
+- 框架保存 AppID、群 OpenID、显式归属及近 30 天群活跃成员；不保存 Secret、Token、角色快照、私聊用户或消息正文。
 - 消息队列、去重、冷却和 prompt 仍在内存中；重启不会恢复未完成任务。
 - 连接/打开失败报 `DATABASE`；结构版本不兼容报 `DATABASE_SCHEMA`。
 - 连接池等待数见 [容量监测](./capacity.md)。

@@ -9,6 +9,7 @@ import {
   Ctx,
   Database,
   Group,
+  GroupMembers,
   GroupRoutes,
   Images,
   Injectable,
@@ -172,6 +173,12 @@ try {
   const target: BotTarget = { appId: 'b', scene: 'group', groupId: 'group-b' };
   await h.app.get(MessageSender).sendMessage(target, 'background');
   assert.equal((await h.app.get(GroupRoutes).resolve('group-a')).appId, 'a');
+  const members = h.app.get(GroupMembers);
+  assert.equal(await members.count({ appId: 'a', scene: 'group', groupId: 'group-a' }), 1);
+  assert.equal(
+    (await members.get({ appId: 'a', scene: 'group', groupId: 'group-a' }, 'same'))?.userId,
+    'same',
+  );
 
   const buttons = Array.from({ length: 5 }, (_, i) => button.callback(String(i), String(i)));
   await h.app.bots

@@ -2,14 +2,19 @@ import { Pool } from 'pg';
 import { Socket } from 'node:net';
 import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from 'pg';
 import { Database } from '../contracts.js';
-import type { Awaitable, PostgresDatabaseOptions, SqliteDatabase } from '../contracts.js';
+import type {
+  Awaitable,
+  GroupMember,
+  PostgresDatabaseOptions,
+  SqliteDatabase,
+} from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import { integer, keys } from '../core/config-validation.js';
 import { bounded, isRecord, nonempty } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export type DatabaseSettings = Required<Omit<PostgresDatabaseOptions, 'type'>> & {
   readonly type: 'postgres';
 };
@@ -99,7 +104,47 @@ export interface Persistence {
   lookup(groupId: string): Promise<{ explicit?: string; candidates: readonly string[] }>;
   bind(appId: string, groupId: string): Promise<void>;
   unbind(groupId: string): Promise<void>;
+  upsertGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    username: string | undefined,
+    lastActiveAt: number,
+  ): Promise<void>;
+  removeGroupMember(appId: string, groupId: string, userId: string): Promise<void>;
+  getGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    minLastActiveAt: number,
+  ): Promise<GroupMember | undefined>;
+  listGroupMembers(
+    appId: string,
+    groupId: string,
+    minLastActiveAt: number,
+    limit?: number,
+    offset?: number,
+  ): Promise<readonly GroupMember[]>;
+  countGroupMembers(appId: string, groupId: string, minLastActiveAt: number): Promise<number>;
+  pruneGroupMembers(beforeLastActiveAt: number): Promise<number>;
   close(deadline: number): Promise<void>;
+}
+
+interface GroupMemberRow {
+  app_id: string;
+  group_id: string;
+  user_id: string;
+  username: string | null;
+  last_active_at: string | number;
+}
+function toGroupMember(row: GroupMemberRow): GroupMember {
+  return Object.freeze({
+    appId: row.app_id,
+    groupId: row.group_id,
+    userId: row.user_id,
+    ...(row.username === null ? {} : { username: row.username }),
+    lastActiveAt: Number(row.last_active_at),
+  });
 }
 
 /** One application owns one pool. SQL identifiers come only from validated schema configuration. */
@@ -253,6 +298,89 @@ export class PostgresDatabase extends Database implements Persistence {
   async unbind(groupId: string): Promise<void> {
     await this.query(`DELETE FROM "${this.schema}".group_bindings WHERE group_id=$1`, [groupId]);
   }
+  async upsertGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    username: string | undefined,
+    lastActiveAt: number,
+  ): Promise<void> {
+    await this.query(
+      `INSERT INTO "${this.schema}".group_members (app_id, group_id, user_id, username, last_active_at)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
+         username = COALESCE(EXCLUDED.username, "${this.schema}".group_members.username),
+         last_active_at = GREATEST("${this.schema}".group_members.last_active_at, EXCLUDED.last_active_at)`,
+      [appId, groupId, userId, username ?? null, lastActiveAt],
+    );
+  }
+  async removeGroupMember(appId: string, groupId: string, userId: string): Promise<void> {
+    await this.query(
+      `DELETE FROM "${this.schema}".group_members WHERE app_id=$1 AND group_id=$2 AND user_id=$3`,
+      [appId, groupId, userId],
+    );
+  }
+  async getGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    minLastActiveAt: number,
+  ): Promise<GroupMember | undefined> {
+    const result = await this.query<GroupMemberRow>(
+      `SELECT app_id, group_id, user_id, username, last_active_at
+       FROM "${this.schema}".group_members
+       WHERE app_id=$1 AND group_id=$2 AND user_id=$3 AND last_active_at>=$4`,
+      [appId, groupId, userId, minLastActiveAt],
+    );
+    const row = result.rows[0];
+    return row ? toGroupMember(row) : undefined;
+  }
+  async listGroupMembers(
+    appId: string,
+    groupId: string,
+    minLastActiveAt: number,
+    limit?: number,
+    offset?: number,
+  ): Promise<readonly GroupMember[]> {
+    const values: unknown[] = [appId, groupId, minLastActiveAt];
+    let sql = `SELECT app_id, group_id, user_id, username, last_active_at
+               FROM "${this.schema}".group_members
+               WHERE app_id=$1 AND group_id=$2 AND last_active_at>=$3
+               ORDER BY last_active_at DESC, user_id ASC`;
+    if (limit !== undefined) {
+      values.push(limit);
+      sql += ` LIMIT $${values.length}`;
+    }
+    if (offset !== undefined) {
+      values.push(offset);
+      sql += ` OFFSET $${values.length}`;
+    }
+    const result = await this.query<GroupMemberRow>(sql, values);
+    return Object.freeze(result.rows.map(toGroupMember));
+  }
+  async countGroupMembers(
+    appId: string,
+    groupId: string,
+    minLastActiveAt: number,
+  ): Promise<number> {
+    const result = await this.query<{ count: number }>(
+      `SELECT count(*)::integer AS count
+       FROM "${this.schema}".group_members
+       WHERE app_id=$1 AND group_id=$2 AND last_active_at>=$3`,
+      [appId, groupId, minLastActiveAt],
+    );
+    return result.rows[0]?.count ?? 0;
+  }
+  async pruneGroupMembers(beforeLastActiveAt: number): Promise<number> {
+    const result = await this.query(
+      `DELETE FROM "${this.schema}".group_members
+       WHERE ctid IN (
+         SELECT ctid FROM "${this.schema}".group_members WHERE last_active_at<$1 LIMIT 5000
+       )`,
+      [beforeLastActiveAt],
+    );
+    return result.rowCount ?? 0;
+  }
   snapshot(): { readonly total: number; readonly idle: number; readonly waiting: number } {
     return Object.freeze({
       total: this.pool.totalCount,
@@ -315,9 +443,10 @@ export async function migratePostgres(options: PostgresDatabaseOptions): Promise
     const version = await client.query<{ version: number }>(
       `SELECT version FROM ${schema}.schema_version WHERE singleton=true`,
     );
-    if (version.rows.length && version.rows[0]?.version !== SCHEMA_VERSION)
+    const current = version.rows[0]?.version;
+    if (current !== undefined && current !== 1 && current !== SCHEMA_VERSION)
       throw new FrameworkError('DATABASE_SCHEMA', 'Unsupported framework migration version');
-    if (!version.rows.length) {
+    if (current === undefined) {
       await client.query(
         `CREATE TABLE ${schema}.bots (app_id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())`,
       );
@@ -328,9 +457,26 @@ export async function migratePostgres(options: PostgresDatabaseOptions): Promise
       await client.query(
         `CREATE TABLE ${schema}.group_bindings (group_id text PRIMARY KEY, app_id text NOT NULL, FOREIGN KEY(app_id,group_id) REFERENCES ${schema}.group_addresses(app_id,group_id))`,
       );
-      await client.query(`INSERT INTO ${schema}.schema_version (version) VALUES ($1)`, [
-        SCHEMA_VERSION,
-      ]);
+    }
+    if (current === undefined || current === 1) {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${schema}.group_members (app_id text NOT NULL REFERENCES ${schema}.bots(app_id), group_id text NOT NULL, user_id text NOT NULL, username text, last_active_at bigint NOT NULL, PRIMARY KEY(app_id,group_id,user_id))`,
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS idx_group_members_active ON ${schema}.group_members (app_id, group_id, last_active_at DESC, user_id ASC)`,
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS idx_group_members_prune ON ${schema}.group_members (last_active_at)`,
+      );
+      if (current === undefined) {
+        await client.query(`INSERT INTO ${schema}.schema_version (version) VALUES ($1)`, [
+          SCHEMA_VERSION,
+        ]);
+      } else {
+        await client.query(`UPDATE ${schema}.schema_version SET version=$1 WHERE singleton=true`, [
+          SCHEMA_VERSION,
+        ]);
+      }
     }
     await client.query('COMMIT');
   } catch (error) {

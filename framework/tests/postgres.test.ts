@@ -6,6 +6,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import { Pool } from 'pg';
 import {
   Database,
+  GroupMembers,
   GroupRoutes,
   MessageSender,
   Module,
@@ -14,10 +15,11 @@ import {
   migrateDatabase,
   FrameworkError,
 } from '../src/index.js';
-import type { DatabaseOptions } from '../src/index.js';
+import type { DatabaseOptions, GroupTarget } from '../src/index.js';
 import { Application } from '../src/core/application.js';
 import { PostgresDatabase, databaseSettings, poolConfig } from '../src/database/postgres.js';
 import { createFixtures } from '../src/testing/fixtures.js';
+import { FakeClock } from './fake-clock.js';
 import { deferred, until } from './helpers.js';
 
 const present = ['HOST', 'USER', 'NAME'].every((key) =>
@@ -260,6 +262,166 @@ await test(
       await assert.rejects(store.query('SELECT 1'), code('INVALID_STATE'));
     } finally {
       await store.close(Infinity).catch(() => {});
+      await cleanup.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+      await cleanup.end();
+    }
+  },
+);
+
+await test(
+  'PostgreSQL migrates v1 schema to v2 and persists, removes, expires and prunes GroupMembers',
+  { skip: !present, timeout: 15000 },
+  async () => {
+    const schema = `dou_bot_test_${randomUUID().replaceAll('-', '')}`;
+    const database: DatabaseOptions = {
+      host: process.env.TEST_DATABASE_HOST!,
+      user: process.env.TEST_DATABASE_USER!,
+      database: process.env.TEST_DATABASE_NAME!,
+      password: process.env.TEST_DATABASE_PASSWORD ?? '',
+      port: Number(process.env.TEST_DATABASE_PORT ?? 5432),
+      ssl: process.env.TEST_DATABASE_SSL === 'true',
+      schema,
+    };
+    const cleanup = new Pool(poolConfig(databaseSettings(database)));
+    cleanup.on('error', () => {});
+    const apps: Application[] = [];
+    try {
+      // Seed a legacy v1 schema before upgrading to v2.
+      await cleanup.query(`CREATE SCHEMA "${schema}"`);
+      await cleanup.query(
+        `CREATE TABLE "${schema}".schema_version (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), version integer NOT NULL)`,
+      );
+      await cleanup.query(
+        `CREATE TABLE "${schema}".bots (app_id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())`,
+      );
+      await cleanup.query(
+        `CREATE TABLE "${schema}".group_addresses (app_id text NOT NULL REFERENCES "${schema}".bots(app_id), group_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(app_id,group_id))`,
+      );
+      await cleanup.query(
+        `CREATE TABLE "${schema}".group_bindings (group_id text PRIMARY KEY, app_id text NOT NULL, FOREIGN KEY(app_id,group_id) REFERENCES "${schema}".group_addresses(app_id,group_id))`,
+      );
+      await cleanup.query(`INSERT INTO "${schema}".schema_version (version) VALUES (1)`);
+      await cleanup.query(`INSERT INTO "${schema}".bots (app_id) VALUES ('a')`);
+      await cleanup.query(
+        `INSERT INTO "${schema}".group_addresses (app_id, group_id) VALUES ('a', 'legacy-g')`,
+      );
+
+      // Opening an unmigrated v1 schema must fail with DATABASE_SCHEMA.
+      const unmigrated = new PostgresDatabase(databaseSettings(database), () => {});
+      await assert.rejects(unmigrated.open(), code('DATABASE_SCHEMA'));
+      await unmigrated.close(Infinity);
+
+      // Incremental v1 -> v2 migration is idempotent and preserves existing v1 rows.
+      await migrateDatabase(database);
+      await migrateDatabase(database);
+
+      @Module({})
+      class Root {}
+      const clock = new FakeClock();
+      const fixture = createFixtures({});
+      const app = await Application.create(
+        Root,
+        {
+          database,
+          bots: [{ appId: 'a', secret: 'fixture' }],
+          logger: { debug() {}, info() {}, warn() {}, error() {} },
+        },
+        {
+          clock,
+          fetch: fixture.fetcher,
+          transport: () => ({ start: async () => {}, stop: async () => {} }),
+        },
+      );
+      apps.push(app);
+      await app.start();
+      assert.equal((await app.get(GroupRoutes).resolve('legacy-g')).appId, 'a');
+
+      const members = app.get(GroupMembers);
+      const target: GroupTarget = { scene: 'group', appId: 'a', groupId: 'g1' };
+      const accept = (payload: unknown) =>
+        app.runtime('a').execution.accept(payload, Buffer.byteLength(JSON.stringify(payload)));
+
+      accept({
+        op: 0,
+        t: 'GROUP_MESSAGE_CREATE',
+        d: {
+          id: 'm1',
+          group_openid: 'g1',
+          content: 'hi',
+          author: { member_openid: 'u1', username: 'Alice' },
+        },
+      });
+      clock.jumpWall(1000);
+      accept({
+        op: 0,
+        t: 'GROUP_AT_MESSAGE_CREATE',
+        d: {
+          id: 'm2',
+          group_openid: 'g1',
+          content: 'hi',
+          author: { member_openid: 'u2', username: 'Bob' },
+        },
+      });
+      await app.runtime('a').execution.idle();
+
+      assert.equal(await members.count(target), 2);
+      const listed = await members.list(target);
+      assert.deepEqual(
+        listed.map((m) => [m.userId, m.username, typeof m.lastActiveAt]),
+        [
+          ['u2', 'Bob', 'number'],
+          ['u1', 'Alice', 'number'],
+        ],
+      );
+      assert.deepEqual(
+        (await members.list(target, { limit: 1, offset: 1 })).map((m) => m.userId),
+        ['u1'],
+      );
+
+      // Username omission preserves existing username via COALESCE; explicit '' updates it.
+      await clock.advance(6 * 60 * 60 * 1000);
+      accept({
+        op: 0,
+        t: 'GROUP_MESSAGE_CREATE',
+        d: { id: 'm3', group_openid: 'g1', content: 'hi', author: { member_openid: 'u1' } },
+      });
+      await app.runtime('a').execution.idle();
+      assert.equal((await members.get(target, 'u1'))?.username, 'Alice');
+
+      // GROUP_MEMBER_REMOVE removes u2 from PostgreSQL immediately.
+      accept({
+        op: 0,
+        t: 'GROUP_MEMBER_REMOVE',
+        id: 'rem-pg-1',
+        d: { timestamp: 1784276759, group_openid: 'g1', member_openid: 'u2' },
+      });
+      await app.runtime('a').execution.idle();
+      assert.equal(await members.get(target, 'u2'), undefined);
+      assert.equal(await members.count(target), 1);
+
+      // Jump past 30 days: u1 expires on read and is physically pruned on next write after pruneIntervalMs.
+      clock.jumpWall(30 * 24 * 60 * 60 * 1000 + 1);
+      assert.equal(await members.count(target), 0);
+      assert.equal(await members.get(target, 'u1'), undefined);
+      await clock.advance(6 * 60 * 60 * 1000);
+      accept({
+        op: 0,
+        t: 'GROUP_MESSAGE_CREATE',
+        d: {
+          id: 'm4',
+          group_openid: 'g1',
+          content: 'hi',
+          author: { member_openid: 'u3', username: '' },
+        },
+      });
+      await app.runtime('a').execution.idle();
+      assert.equal((await members.get(target, 'u3'))?.username, '');
+      const rawRows = await cleanup.query<{ user_id: string }>(
+        `SELECT user_id FROM "${schema}".group_members ORDER BY user_id`,
+      );
+      assert.deepEqual(rawRows.rows, [{ user_id: 'u3' }]);
+    } finally {
+      for (const app of apps) await app.close().catch(() => {});
       await cleanup.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
       await cleanup.end();
     }

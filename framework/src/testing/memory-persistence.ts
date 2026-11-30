@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Pool } from 'pg';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { Database, SqliteDatabase } from '../contracts.js';
+import type { GroupMember } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import type { Persistence } from '../database/postgres.js';
 import { runSqliteTransaction } from '../database/sqlite.js';
@@ -10,6 +11,7 @@ import { runSqliteTransaction } from '../database/sqlite.js';
 export class MemoryPersistence implements Persistence {
   private readonly groups = new Map<string, Set<string>>();
   private readonly bindings = new Map<string, string>();
+  private readonly members = new Map<string, GroupMember>();
   private sqliteConnection: DatabaseSync | undefined;
   private closed = false;
   private readonly txState = { depth: 0, seq: 0 };
@@ -92,6 +94,86 @@ export class MemoryPersistence implements Persistence {
   unbind(groupId: string): Promise<void> {
     this.bindings.delete(groupId);
     return Promise.resolve();
+  }
+  upsertGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    username: string | undefined,
+    lastActiveAt: number,
+  ): Promise<void> {
+    const key = `${appId}\0${groupId}\0${userId}`;
+    const existing = this.members.get(key);
+    const resolvedUsername = username !== undefined ? username : existing?.username;
+    this.members.set(
+      key,
+      Object.freeze({
+        appId,
+        groupId,
+        userId,
+        ...(resolvedUsername === undefined ? {} : { username: resolvedUsername }),
+        lastActiveAt:
+          existing === undefined ? lastActiveAt : Math.max(existing.lastActiveAt, lastActiveAt),
+      }),
+    );
+    return Promise.resolve();
+  }
+  removeGroupMember(appId: string, groupId: string, userId: string): Promise<void> {
+    this.members.delete(`${appId}\0${groupId}\0${userId}`);
+    return Promise.resolve();
+  }
+  getGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    minLastActiveAt: number,
+  ): Promise<GroupMember | undefined> {
+    const member = this.members.get(`${appId}\0${groupId}\0${userId}`);
+    return Promise.resolve(member && member.lastActiveAt >= minLastActiveAt ? member : undefined);
+  }
+  listGroupMembers(
+    appId: string,
+    groupId: string,
+    minLastActiveAt: number,
+    limit?: number,
+    offset?: number,
+  ): Promise<readonly GroupMember[]> {
+    const matched: GroupMember[] = [];
+    for (const member of this.members.values())
+      if (
+        member.appId === appId &&
+        member.groupId === groupId &&
+        member.lastActiveAt >= minLastActiveAt
+      )
+        matched.push(member);
+    matched.sort(
+      (a, b) =>
+        b.lastActiveAt - a.lastActiveAt || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0),
+    );
+    const start = offset ?? 0;
+    const sliced = limit === undefined ? matched.slice(start) : matched.slice(start, start + limit);
+    return Promise.resolve(Object.freeze(sliced));
+  }
+  countGroupMembers(appId: string, groupId: string, minLastActiveAt: number): Promise<number> {
+    let count = 0;
+    for (const member of this.members.values())
+      if (
+        member.appId === appId &&
+        member.groupId === groupId &&
+        member.lastActiveAt >= minLastActiveAt
+      )
+        count++;
+    return Promise.resolve(count);
+  }
+  pruneGroupMembers(beforeLastActiveAt: number): Promise<number> {
+    let deleted = 0;
+    for (const [key, member] of this.members) {
+      if (member.lastActiveAt < beforeLastActiveAt) {
+        this.members.delete(key);
+        deleted++;
+      }
+    }
+    return Promise.resolve(deleted);
   }
   async close(): Promise<void> {
     this.closed = true;

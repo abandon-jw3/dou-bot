@@ -2,24 +2,24 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
-**本页面向 dou-bot 1.2.0。**
+**本页面向 dou-bot 1.3.0。**
 
 ## 功能
 
-| 功能         | 用法                                                                                               |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| 多机器人     | 一个应用共享业务服务，每个账号独立连接；[指南](docs/multi-bot.md)                                  |
-| 命令与参数   | Arg、Slot（先于 Arg）、Option、Rest、Route、多命令名与自动帮助；[指南](docs/command-parameters.md) |
-| 按钮回调     | `@OnButton(string \| RegExp \| string[])`，直接返回消息或 `ctx.reply()` 被动回复（`event_id`）     |
-| 图片与文件   | 同条图片、追问收附件、自动处理上传；[指南](docs/command-parameters.md#附件参数)                    |
-| 消息按钮     | `keyboard(btns, 4)` 每行最多 4 个；`keyboard(btns, [2, 3])` 首行 2 个、后续每行最多 3 个           |
-| 用户与群信息 | User、UserId、Group、GroupId、Role；[指南](docs/command-parameters.md#身份参数)                    |
-| 权限与冷却   | 内置限制、自定义 Guard、调用频率；[指南](docs/access-control.md)                                   |
-| 多轮对话     | 等待下一条输入，支持超时与取消；[指南](docs/prompts.md)                                            |
-| 上下文与模块 | 全局模块、`AppOptions.providers/middlewares/onHandlerError`；[指南](docs/context-middleware.md)    |
-| 数据库       | PostgreSQL、共享连接池、持久化群地址；[指南](docs/database.md)                                     |
-| 运行监测     | 有界队列、取消、排空和容量快照；[指南](docs/capacity.md)                                           |
-| 阶段性能     | 可选耗时指标、采样执行链和有界导出；[指南](docs/diagnostics.md)                                    |
+| 功能         | 用法                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| 多机器人     | 一个应用共享业务服务，每个账号独立连接；[指南](docs/multi-bot.md)                                       |
+| 命令与参数   | Arg、Slot（先于 Arg）、Option、Rest、Route、多命令名与自动帮助；[指南](docs/command-parameters.md)      |
+| 按钮回调     | `@OnButton(string \| RegExp \| string[])`，直接返回消息或 `ctx.reply()` 被动回复（`event_id`）          |
+| 图片与文件   | 同条图片、追问收附件、自动处理上传；[指南](docs/command-parameters.md#附件参数)                         |
+| 消息按钮     | `keyboard(btns, 4)` 每行最多 4 个；`keyboard(btns, [2, 3])` 首行 2 个、后续每行最多 3 个                |
+| 用户与群信息 | User、UserId、Group、GroupId、Role；[指南](docs/command-parameters.md#身份参数)                         |
+| 权限与冷却   | 内置限制、自定义 Guard、调用频率；[指南](docs/access-control.md)                                        |
+| 多轮对话     | 等待下一条输入，支持超时与取消；[指南](docs/prompts.md)                                                 |
+| 上下文与模块 | 全局模块、`AppOptions.providers/middlewares/onHandlerError`；[指南](docs/context-middleware.md)         |
+| 数据库       | SQLite（内置）与 PostgreSQL、群地址路由、近 30 天群活跃成员（`GroupMembers`）；[指南](docs/database.md) |
+| 运行监测     | 有界队列、取消、排空和容量快照；[指南](docs/capacity.md)                                                |
+| 阶段性能     | 可选耗时指标、采样执行链和有界导出；[指南](docs/diagnostics.md)                                         |
 
 ## 运行第一个机器人
 
@@ -28,7 +28,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@1.2.0
+npm install --save-exact dou-bot@1.3.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置：

@@ -7,6 +7,7 @@ import { hasControlCharacters } from './utils.js';
 import { resolveDatabaseSettings } from '../database/index.js';
 import { outboundSettings } from './outbound.js';
 import { diagnosticsSettings } from '../diagnostics/observer.js';
+import { groupMembersSettings } from './group-members.js';
 export type RequiredExecution = Required<ExecutionOptions>;
 export function resolveApplication(options: AppOptions) {
   keys(
@@ -18,6 +19,7 @@ export function resolveApplication(options: AppOptions) {
       'execution',
       'outbound',
       'diagnostics',
+      'groupMembers',
       'context',
       'prompts',
       'webhook',
@@ -86,6 +88,7 @@ export function resolveApplication(options: AppOptions) {
     shared,
     outbound: outboundSettings(options.outbound),
     diagnostics: diagnosticsSettings(options.diagnostics),
+    groupMembers: groupMembersSettings(options.groupMembers),
     webhook: Object.freeze({
       listen: webhook.listen ?? true,
       host: webhook.host ?? '127.0.0.1',

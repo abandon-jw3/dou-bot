@@ -16,7 +16,7 @@ export class SingleTestApplication implements TestApplication {
   ) {}
   static async create(
     root: Type,
-    options: SingleBotOptions & Pick<AppOptions, 'outbound' | 'diagnostics'>,
+    options: SingleBotOptions & Pick<AppOptions, 'outbound' | 'diagnostics' | 'groupMembers'>,
     ports: RuntimePorts = {},
   ): Promise<SingleTestApplication> {
     const { appId, secret, transport, api, interactions, ...shared } = options;

@@ -90,3 +90,4 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 - 对象只读，昵称可能缺失或为空；按钮不推断昵称或角色。
 - 身份信息不代替授权，权限用法见 [权限与交互](runtime.md)。
 - 保存用户配置时带上 ctx.appId、场景和 OpenID；群内独立配置还要区分群，不用日常 QQ 号代替。
+- 如需查询某群近 30 天发送过消息的成员，直接注入只读令牌 `GroupMembers`（`list` / `get` / `count`），用法见 [数据与运行](operations.md#群活跃成员缓存groupmembers)。

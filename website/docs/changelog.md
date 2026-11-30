@@ -1,5 +1,13 @@
 # 更新日志
 
+## 1.3.0
+
+新增内置群活跃成员缓存（`GroupMembers`）与退群自动删除能力，默认开启并同时适配 SQLite、PostgreSQL 与离线测试：
+
+- **默认群活跃成员缓存**：自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`，不存 `memberRole` 或私聊用户；进程内有界 LRU 写节流，查询直读持久化层以保证多实例一致。
+- **纯只读 `GroupMembers` 依赖注入令牌**：业务服务可注入 `GroupMembers`，通过 `list(target, { limit?, offset? })`、`get(target, userId)`、`count(target)` 查询有效成员，并支持 `AppOptions.groupMembers` 调整开关、TTL、刷新/清理间隔与缓存上限。
+- **退群自动删除与平滑迁移**：框架层自动处理 `GROUP_MEMBER_REMOVE` 事件删除对应成员缓存并失效写节流（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）；数据库结构升级至 `v2`，支持存量 `v1`（SQLite 自动迁移、PostgreSQL 运行 `migrateDatabase`）平滑升级。
+
 ## 1.2.0
 
 新增基于 Node 24 内置 `node:sqlite` 的单机持久化后端，与 PostgreSQL 双引擎并存且 100% 向后兼容：

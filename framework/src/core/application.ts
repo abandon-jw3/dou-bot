@@ -2,7 +2,14 @@ import { Manager, Handle } from './bot-manager.js';
 import { Sender } from './message-sender.js';
 import { createServer } from 'node:http';
 import type { RequestListener, Server } from 'node:http';
-import { BotManager, Database, GroupRoutes, MessageSender, SqliteDatabase } from '../contracts.js';
+import {
+  BotManager,
+  Database,
+  GroupMembers,
+  GroupRoutes,
+  MessageSender,
+  SqliteDatabase,
+} from '../contracts.js';
 import type {
   Application as ApplicationContract,
   ApplicationSnapshot,
@@ -24,6 +31,7 @@ import type { Clock } from './clock.js';
 import { createPersistence } from '../database/index.js';
 import type { Persistence } from '../database/postgres.js';
 import { PersistentGroupRoutes } from './group-routes.js';
+import { PersistentGroupMembers } from './group-members.js';
 import { ExecutionPool } from './execution-pool.js';
 import { OutboundQueue } from './outbound.js';
 import { BotRuntime } from './bot-runtime.js';
@@ -50,6 +58,7 @@ export class Application implements ApplicationContract {
   readonly outgoing: OutboundQueue;
   readonly store: Persistence;
   private readonly routes: PersistentGroupRoutes;
+  private readonly members: PersistentGroupMembers;
   private readonly handles = new Map<string, Handle>();
   private readonly reporter: ErrorReporter;
   private readonly clock: Clock;
@@ -101,6 +110,13 @@ export class Application implements ApplicationContract {
       new Set(this.config.bots.map((bot) => bot.appId)),
       () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
     );
+    this.members = new PersistentGroupMembers(
+      this.store,
+      this.config.groupMembers,
+      () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
+      (error) => this.reporter.report(error, { phase: 'database' }),
+      this.clock,
+    );
     this.incoming = new ExecutionPool(shared.execution);
     this.outgoing = new OutboundQueue(this.config.outbound, this.clock, this.observer);
     this.bots = new Manager(this.handles);
@@ -132,6 +148,7 @@ export class Application implements ApplicationContract {
       [BotManager, this.bots],
       [MessageSender, sender],
       [GroupRoutes, this.routes],
+      [GroupMembers, this.members],
       [LOGGER, this.reporter.logger],
       [COMMAND_CATALOG, catalog],
     ]);
@@ -155,6 +172,7 @@ export class Application implements ApplicationContract {
               config,
               this.dispatcher,
               this.routes,
+              this.members,
               this.outgoing,
               this.incoming,
               this.clock,
@@ -422,6 +440,7 @@ export class Application implements ApplicationContract {
     server?.closeAllConnections();
     await this.container.destroy(deadline).catch((error: unknown) => errors.push(error));
     this.routes.clear();
+    this.members.clear();
     this.databaseReady = false;
     await this.store.close(deadline).catch((error: unknown) => errors.push(error));
     if (this.observer) await this.observer.close(deadline);

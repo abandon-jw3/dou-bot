@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteDatabase } from '../contracts.js';
-import type { SqliteDatabaseOptions } from '../contracts.js';
+import type { GroupMember, SqliteDatabaseOptions } from '../contracts.js';
 import { integer, keys } from '../core/config-validation.js';
 import { FrameworkError } from '../core/errors.js';
 import { hasControlCharacters } from '../core/utils.js';
@@ -66,7 +66,7 @@ function applySchema(db: DatabaseSync): void {
     const row = db
       .prepare('SELECT version FROM dou_bot_schema_version WHERE singleton = 1')
       .get() as { version: number } | undefined;
-    if (row && row.version !== SCHEMA_VERSION)
+    if (row && row.version !== 1 && row.version !== SCHEMA_VERSION)
       throw new FrameworkError('DATABASE_SCHEMA', 'Unsupported framework migration version');
     if (!row) {
       db.exec(`
@@ -88,9 +88,31 @@ function applySchema(db: DatabaseSync): void {
           FOREIGN KEY (app_id, group_id) REFERENCES dou_bot_group_addresses(app_id, group_id)
         );
       `);
-      db.prepare('INSERT INTO dou_bot_schema_version (singleton, version) VALUES (1, ?)').run(
-        SCHEMA_VERSION,
-      );
+    }
+    if (!row || row.version === 1) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS dou_bot_group_members (
+          app_id TEXT NOT NULL REFERENCES dou_bot_bots(app_id),
+          group_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          username TEXT,
+          last_active_at INTEGER NOT NULL,
+          PRIMARY KEY (app_id, group_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_dou_bot_group_members_active
+          ON dou_bot_group_members (app_id, group_id, last_active_at DESC, user_id ASC);
+        CREATE INDEX IF NOT EXISTS idx_dou_bot_group_members_prune
+          ON dou_bot_group_members (last_active_at);
+      `);
+      if (!row) {
+        db.prepare('INSERT INTO dou_bot_schema_version (singleton, version) VALUES (1, ?)').run(
+          SCHEMA_VERSION,
+        );
+      } else {
+        db.prepare('UPDATE dou_bot_schema_version SET version = ? WHERE singleton = 1').run(
+          SCHEMA_VERSION,
+        );
+      }
     }
     db.exec('COMMIT');
   } catch (error) {
@@ -310,6 +332,155 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
         .prepare('DELETE FROM dou_bot_group_bindings WHERE group_id = ?')
         .run(groupId);
       return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  upsertGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    username: string | undefined,
+    lastActiveAt: number,
+  ): Promise<void> {
+    try {
+      this.assertReady()
+        .prepare(
+          `INSERT INTO dou_bot_group_members (app_id, group_id, user_id, username, last_active_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
+             username = COALESCE(excluded.username, dou_bot_group_members.username),
+             last_active_at = MAX(dou_bot_group_members.last_active_at, excluded.last_active_at)`,
+        )
+        .run(appId, groupId, userId, username ?? null, lastActiveAt);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  removeGroupMember(appId: string, groupId: string, userId: string): Promise<void> {
+    try {
+      this.assertReady()
+        .prepare(
+          'DELETE FROM dou_bot_group_members WHERE app_id = ? AND group_id = ? AND user_id = ?',
+        )
+        .run(appId, groupId, userId);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  getGroupMember(
+    appId: string,
+    groupId: string,
+    userId: string,
+    minLastActiveAt: number,
+  ): Promise<GroupMember | undefined> {
+    try {
+      const row = this.assertReady()
+        .prepare(
+          `SELECT app_id, group_id, user_id, username, last_active_at
+           FROM dou_bot_group_members
+           WHERE app_id = ? AND group_id = ? AND user_id = ? AND last_active_at >= ?`,
+        )
+        .get(appId, groupId, userId, minLastActiveAt) as
+        | {
+            app_id: string;
+            group_id: string;
+            user_id: string;
+            username: string | null;
+            last_active_at: number;
+          }
+        | undefined;
+      if (!row) return Promise.resolve(undefined);
+      return Promise.resolve(
+        Object.freeze({
+          appId: row.app_id,
+          groupId: row.group_id,
+          userId: row.user_id,
+          ...(row.username === null ? {} : { username: row.username }),
+          lastActiveAt: Number(row.last_active_at),
+        }),
+      );
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  listGroupMembers(
+    appId: string,
+    groupId: string,
+    minLastActiveAt: number,
+    limit?: number,
+    offset?: number,
+  ): Promise<readonly GroupMember[]> {
+    try {
+      const params: (string | number)[] = [appId, groupId, minLastActiveAt];
+      let sql = `SELECT app_id, group_id, user_id, username, last_active_at
+                 FROM dou_bot_group_members
+                 WHERE app_id = ? AND group_id = ? AND last_active_at >= ?
+                 ORDER BY last_active_at DESC, user_id ASC`;
+      if (limit !== undefined) {
+        sql += ' LIMIT ?';
+        params.push(limit);
+      } else if (offset !== undefined) {
+        sql += ' LIMIT -1';
+      }
+      if (offset !== undefined) {
+        sql += ' OFFSET ?';
+        params.push(offset);
+      }
+      const rows = this.assertReady()
+        .prepare(sql)
+        .all(...params) as {
+        app_id: string;
+        group_id: string;
+        user_id: string;
+        username: string | null;
+        last_active_at: number;
+      }[];
+      return Promise.resolve(
+        Object.freeze(
+          rows.map((row) =>
+            Object.freeze({
+              appId: row.app_id,
+              groupId: row.group_id,
+              userId: row.user_id,
+              ...(row.username === null ? {} : { username: row.username }),
+              lastActiveAt: Number(row.last_active_at),
+            }),
+          ),
+        ),
+      );
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  countGroupMembers(appId: string, groupId: string, minLastActiveAt: number): Promise<number> {
+    try {
+      const row = this.assertReady()
+        .prepare(
+          `SELECT COUNT(*) AS count
+           FROM dou_bot_group_members
+           WHERE app_id = ? AND group_id = ? AND last_active_at >= ?`,
+        )
+        .get(appId, groupId, minLastActiveAt) as { count: number } | undefined;
+      return Promise.resolve(Number(row?.count ?? 0));
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  pruneGroupMembers(beforeLastActiveAt: number): Promise<number> {
+    try {
+      const result = this.assertReady()
+        .prepare('DELETE FROM dou_bot_group_members WHERE last_active_at < ?')
+        .run(beforeLastActiveAt);
+      return Promise.resolve(Number(result.changes));
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }

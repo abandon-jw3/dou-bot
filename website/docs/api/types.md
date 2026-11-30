@@ -116,6 +116,7 @@ export interface AppOptions {
   execution?: ExecutionOptions;
   outbound?: OutboundOptions;
   diagnostics?: DiagnosticsOptions;
+  groupMembers?: GroupMembersOptions;
   context?: ContextOptions;
   prompts?: PromptConfig;
   webhook?: {
@@ -922,6 +923,57 @@ export interface GroupInfo {
 export declare function GroupManagersOnly(
   options?: AccessOptions,
 ): ClassDecorator & MethodDecorator;
+```
+
+### GroupMember {#root-GroupMember}
+
+```ts
+export interface GroupMember {
+  readonly appId: string;
+  readonly groupId: string;
+  readonly userId: string;
+  readonly username?: string;
+  readonly lastActiveAt: number;
+}
+```
+
+### GroupMemberListOptions {#root-GroupMemberListOptions}
+
+```ts
+export interface GroupMemberListOptions {
+  limit?: number;
+  offset?: number;
+}
+```
+
+### GroupMembers {#root-GroupMembers}
+
+```ts
+export declare abstract class GroupMembers {
+  abstract list(
+    target: GroupTarget,
+    options?: GroupMemberListOptions,
+  ): Promise<readonly GroupMember[]>;
+  abstract get(target: GroupTarget, userId: string): Promise<GroupMember | undefined>;
+  abstract count(target: GroupTarget): Promise<number>;
+}
+```
+
+### GroupMembersOptions {#root-GroupMembersOptions}
+
+```ts
+export interface GroupMembersOptions {
+  /** Defaults to true. Set false to disable automatic group member caching. */
+  enabled?: boolean;
+  /** Active window in milliseconds. Defaults to 30 days (2592000000 ms). */
+  ttlMs?: number;
+  /** Minimum interval between DB timestamp refreshes for an unchanged member. Defaults to 6 hours. */
+  refreshIntervalMs?: number;
+  /** Opportunistic cleanup interval for expired rows; 0 disables automatic pruning. Defaults to 6 hours. */
+  pruneIntervalMs?: number;
+  /** Maximum in-memory write-throttle entries. Defaults to 50000. */
+  maxCacheEntries?: number;
+}
 ```
 
 ### GroupMessageContext {#root-GroupMessageContext}

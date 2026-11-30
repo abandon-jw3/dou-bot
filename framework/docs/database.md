@@ -102,9 +102,16 @@ export class Profiles {
 - 可以把 `db.pool` 交给支持 node-postgres 的 ORM，例如 Drizzle。手动 `pool.connect()` 后必须归还连接；不要调用 `pool.end()`。
 - 默认连接池上限按应用计，不按机器人数量倍增。
 
+## 群活跃成员缓存（`GroupMembers`）
+
+- 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`，不存储 `memberRole` 或私聊用户。
+- 业务通过注入只读令牌 `GroupMembers` 查询：`list(target, { limit?, offset? })`、`get(target, userId)`、`count(target)`；查询始终过滤超过 `ttlMs` 的记录。
+- 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架自动删除对应成员缓存并同步失效进程内写节流缓存（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）；是否收到该事件取决于 QQ 开放平台账号权限与事件配置。
+- 可通过 `AppOptions.groupMembers` 调整 `enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
+
 ## 错误与保存范围
 
 - `DATABASE_SCHEMA`：结构缺失、不完整或版本不支持。
 - `DATABASE`：连接、认证、文件权限或查询失败。
-- 保存机器人 AppID、账号下的群 OpenID、显式发送归属；不保存 Secret、Access Token、消息正文、角色快照、消息任务、冷却或执行去重。
+- 保存机器人 AppID、账号下的群 OpenID、显式发送归属及近 30 天群活跃成员（`appId`、`groupId`、`userId`、`username`、`lastActiveAt`）；不保存 Secret、Access Token、消息正文、角色快照、私聊用户、消息任务、冷却或执行去重。
 - 生产模式下注入与当前后端不匹配的令牌（例如在 SQLite 模式下注入 `Database`）会在启动阶段报错；离线测试工具（`dou-bot/testing`）同时提供 `Database` 与懒加载的 `:memory:` `SqliteDatabase`。

@@ -342,6 +342,18 @@ export interface OutboundOptions {
   queueCapacity?: number;
   queueMaxBytes?: number;
 }
+export interface GroupMembersOptions {
+  /** Defaults to true. Set false to disable automatic group member caching. */
+  enabled?: boolean;
+  /** Active window in milliseconds. Defaults to 30 days (2592000000 ms). */
+  ttlMs?: number;
+  /** Minimum interval between DB timestamp refreshes for an unchanged member. Defaults to 6 hours. */
+  refreshIntervalMs?: number;
+  /** Opportunistic cleanup interval for expired rows; 0 disables automatic pruning. Defaults to 6 hours. */
+  pruneIntervalMs?: number;
+  /** Maximum in-memory write-throttle entries. Defaults to 50000. */
+  maxCacheEntries?: number;
+}
 export interface AppOptions {
   database: DatabaseOptions;
   bots: readonly BotOptions[];
@@ -349,6 +361,7 @@ export interface AppOptions {
   execution?: ExecutionOptions;
   outbound?: OutboundOptions;
   diagnostics?: DiagnosticsOptions;
+  groupMembers?: GroupMembersOptions;
   context?: ContextOptions;
   prompts?: PromptConfig;
   webhook?: { listen?: boolean; host?: string; port?: number };
@@ -495,6 +508,27 @@ export abstract class GroupRoutes {
   abstract bind(target: GroupTarget): Promise<void>;
   /** Remove the explicit preference, keeping learned addresses. */
   abstract unbind(groupId: string): Promise<void>;
+}
+/** Cached record of a group member who sent a message within the active window. */
+export interface GroupMember {
+  readonly appId: string;
+  readonly groupId: string;
+  readonly userId: string;
+  readonly username?: string;
+  readonly lastActiveAt: number;
+}
+export interface GroupMemberListOptions {
+  limit?: number;
+  offset?: number;
+}
+/** Read-only view of recently active group members scoped to one bot account and group. */
+export abstract class GroupMembers {
+  abstract list(
+    target: GroupTarget,
+    options?: GroupMemberListOptions,
+  ): Promise<readonly GroupMember[]>;
+  abstract get(target: GroupTarget, userId: string): Promise<GroupMember | undefined>;
+  abstract count(target: GroupTarget): Promise<number>;
 }
 
 export type MessageTarget =

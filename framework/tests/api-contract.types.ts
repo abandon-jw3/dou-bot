@@ -172,6 +172,20 @@ function inspectApplication(app: runtime.Application): void {
   const sender = app.get(runtime.MessageSender);
   // @ts-expect-error Private proactive sending must select an account.
   sender.sendMessage({ scene: 'private', userId: 'u' }, 'x').catch(() => {});
+  const members = app.get(runtime.GroupMembers);
+  // @ts-expect-error GroupMembers is strictly read-only on the public API.
+  void members.remove;
+  // @ts-expect-error GroupMembers queries require a group target.
+  members.list({ scene: 'private', appId: 'a', userId: 'u' }).catch(() => {});
+  members
+    .get({ scene: 'group', appId: 'a', groupId: 'g' }, 'u')
+    .then((member) => {
+      if (member) {
+        // @ts-expect-error GroupMember records are readonly.
+        member.username = 'changed';
+      }
+    })
+    .catch(() => {});
   // @ts-expect-error Context addresses cannot lose the owning account.
   const incomplete: runtime.BotTarget = { scene: 'group', groupId: 'g' };
   void incomplete;
