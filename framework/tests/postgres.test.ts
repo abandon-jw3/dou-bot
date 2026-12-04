@@ -416,6 +416,8 @@ await test(
       });
       await app.runtime('a').execution.idle();
       assert.equal((await members.get(target, 'u3'))?.username, '');
+      // Close drains background pruning before inspecting raw PostgreSQL rows.
+      await app.close();
       const rawRows = await cleanup.query<{ user_id: string }>(
         `SELECT user_id FROM "${schema}".group_members ORDER BY user_id`,
       );

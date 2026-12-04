@@ -10,7 +10,7 @@
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
 npm pkg set type=module
-npm install --save-exact dou-bot@1.3.1
+npm install --save-exact dou-bot@1.3.2
 npm install --save-dev --save-exact typescript@5.9.3 @types/node@24.19.0
 ```
 
