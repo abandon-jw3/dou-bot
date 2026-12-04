@@ -46,14 +46,14 @@ await test('查询命令解析参数', async (t) => {
 
 每条新事件使用不同 ID，只在测试重复投递时复用。常用事件字段：
 
-| 场景     | 数据                                                                                                                                            |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 私聊     | C2C_MESSAGE_CREATE；d.id、d.author.user_openid、d.content                                                                                       |
-| 群聊     | GROUP_MESSAGE_CREATE 或 GROUP_AT_MESSAGE_CREATE；另带 d.group_openid、d.author.member_openid                                                    |
-| 群角色   | 当前消息 d.author.member_role：member/admin/owner，也覆盖缺失情况                                                                               |
-| 群按钮   | INTERACTION_CREATE；顶层 `id`（被动回复 `event_id`）、d.id、chat_type:1、group_openid、group_member_openid、data.resolved.button_id/button_data |
-| 私聊按钮 | INTERACTION_CREATE；顶层 `id`（被动回复 `event_id`）、chat_type:2、user_openid 及对应按钮数据                                                   |
-| 群员退群 | GROUP_MEMBER_REMOVE；d.group_openid、d.member_openid（框架自动删除对应 `GroupMembers` 缓存）                                                    |
+| 场景     | 数据                                                                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 私聊     | C2C_MESSAGE_CREATE；d.id、d.author.user_openid、d.content                                                                                            |
+| 群聊     | GROUP_MESSAGE_CREATE 或 GROUP_AT_MESSAGE_CREATE；另带 d.group_openid、d.author.member_openid                                                         |
+| 群角色   | 当前消息 d.author.member_role：member/admin/owner，也覆盖缺失情况                                                                                    |
+| 群按钮   | INTERACTION_CREATE；顶层 `id`（被动回复 `event_id`）、d.id、chat_type:1、group_openid、group_member_openid、data.resolved.button_id/button_data      |
+| 私聊按钮 | INTERACTION_CREATE；顶层 `id`（被动回复 `event_id`）、chat_type:2、user_openid 及对应按钮数据                                                        |
+| 群员退群 | GROUP_MEMBER_REMOVE；d.group_openid、d.member_openid（框架自动删除对应 `GroupMembers` 缓存；无业务 `@On` 时 `dispatch` 后需 `await flush()` 再断言） |
 
 ## 测试多账号和追问
 
@@ -64,6 +64,7 @@ await test('查询命令解析参数', async (t) => {
 - `createTestApplication` 是单账号测试视图；其中 app.client 是测试便利入口，不是生产 Application 的成员。
 - 追问用 enqueue 发起 → 等问题出现在 messages → enqueue 回答 → 等 done/flush → 关闭应用。
 - 不要先 await 发起命令的 dispatch，否则它还在等尚未发送的回答；见 [附件测试](../assets/attachments-module.test.ts)。
+- 仅触发框架内部观察的事件（未命中命令/附件的普通群消息学习群路由与活跃成员、无业务 `@On` 的 `GROUP_MEMBER_REMOVE`）`dispatch` 返回 `'ignored'` 且不等待后台落库，断言 `GroupMembers` 或 `GroupRoutes` 前需 `await bot.flush()`（多账号为 `await h.flush()`）。
 
 ## 按症状排查
 
@@ -71,10 +72,11 @@ await test('查询命令解析参数', async (t) => {
 | --------------------------- | ---------------------------------------------------------------------------------- |
 | 装饰器或注入失败            | 编译配置、值导入、providers/imports/exports                                        |
 | 命令没有回复                | Controller 注册、前缀、实际事件类型、Guard 和 onError                              |
-| 加 Slot/Option 后旧输入报错 | 正文是否需要 Rest，输入是否歧义或重复                                              |
+| 加 Slot/Option 后旧输入报错 | 旧输入是否含 `-x`/`--foo` 选项形态（需引号或放 `--` 后），是否命中 Slot 歧义或重复 |
 | 管理员操作被拒绝            | 当前事件是否有角色；按钮权限不能当作角色资料                                       |
 | prompt 一直等待             | 账号、会话、用户是否一致，QQ 是否投递了回答                                        |
 | 按钮已确认但没有结果        | OnButton 模式/ID、Guard/冷却、事件 `id`（`event_id`）、`onHandlerError` 和 QQ 错误 |
+| HANDLER_CONTRACT            | 调用 `ctx.prompt()`/`ctx.reply()` 后又 `return` 消息，或回调/事务返回了非法类型    |
 | INVALID_STATE               | 重复等待、应用关闭、复用了已结束上下文，或按钮缺少 `event_id` 却调用 `reply()`     |
 | RESOURCE_LIMIT 或排队增长   | 请求是否迟迟未结束、等待数量与配置容量                                             |
 | 导出或配置类型不存在        | `npm ls dou-bot`、锁文件与实际安装包声明                                           |

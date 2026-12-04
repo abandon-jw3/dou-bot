@@ -10,7 +10,7 @@ createMultiTestApplication(root: Type, options?: MultiTestOptions): Promise<Mult
 
 - bots 指定测试账号，默认一个 offline-app；不填写 Secret。
 - 支持应用的业务配置、执行/出站预算和 diagnostics。
-- `respond(request)` 可替换 QQ HTTP 响应；业务自己的网络/SQL 仍需注入替身。
+- `respond(request)` 可替换 QQ HTTP 响应；注入 `SqliteDatabase` 的服务会自动获得独立的 `:memory:` 实例执行真实 SQL，PostgreSQL `Database` 与业务外部 HTTP 仍需注入替身。
 
 | 成员                     | 用法                              |
 | ------------------------ | --------------------------------- |
@@ -33,16 +33,16 @@ createTestApplication(root: Type, options?: TestOptions): Promise<TestHarness>
 - 单账号测试视图，dispatch/enqueue 不需要 appId。
 - `h.app` 为 TestApplication；snapshot 返回一个 BotSnapshot，不是应用汇总。
 - `h.app.client` 是测试便利入口，正式 Application 不提供这个成员。
-- messages 不带 appId；需要验证账号选择时使用多账号入口。
+- messages 不带 appId，且 TestOptions 不含 outbound（支持顶层 appId、api、interactions）；需要验证多账号或出站预算时使用多账号入口。
 
 ## TestHarness
 
 两种入口都遵循以下接纳规则：
 
-| status                                   | 含义                              |
-| ---------------------------------------- | --------------------------------- |
-| accepted / duplicate                     | 有 done Promise；可等待原执行完成 |
-| ignored / overloaded / stopping / failed | 本次未开始新执行，没有 done       |
+| status                                   | 含义                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| accepted / duplicate                     | 有 done Promise；可等待原执行完成                                                                        |
+| ignored / overloaded / stopping / failed | 没有 done；仅做群地址学习、活跃成员记录或无 `@On` 退群清理的事件也返回 ignored，断言前需 `await flush()` |
 
 - accepted 不表示业务成功，完成后还要检查消息和 errors。
 - 多轮测试用 enqueue 发起，等问题出现，再 enqueue 回答；不要先等待首条 dispatch。

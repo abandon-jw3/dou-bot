@@ -2,14 +2,14 @@
 
 ## 启动顺序
 
-| 操作 / 钩子                     | 时机                                      |
-| ------------------------------- | ----------------------------------------- |
-| `AppFactory.create()`           | 检查配置、模块图与路由声明，创建应用对象  |
-| `app.start()`                   | 打开数据库、检查结构、构造共享服务        |
-| `onModuleInit(signal)`          | 初始化业务资源；账号尚未启动              |
-| `onApplicationReady(signal)`    | 可用账号已启动，可连接外部 WS、启动定时器 |
-| `onApplicationStopping(signal)` | 停止接纳新工作，关闭业务事件来源          |
-| `onModuleDestroy(signal)`       | 在途工作排空后释放资源                    |
+| 操作 / 钩子                     | 时机                                                         |
+| ------------------------------- | ------------------------------------------------------------ |
+| `AppFactory.create()`           | 检查配置、模块图与路由声明，创建应用对象                     |
+| `app.start()`                   | 打开数据库（SQLite 默认自动迁移，PG 检查结构）、构造共享服务 |
+| `onModuleInit(signal)`          | 初始化业务资源；账号尚未启动                                 |
+| `onApplicationReady(signal)`    | 可用账号已启动，可连接外部 WS、启动定时器                    |
+| `onApplicationStopping(signal)` | 停止接纳新工作，关闭业务事件来源                             |
+| `onModuleDestroy(signal)`       | 在途工作排空后释放资源                                       |
 
 - 钩子放在已注册的 Provider/Controller，支持同步或异步；模块类不自动实例化。
 - 业务服务在 start 时初始化；start 成功后使用 `app.get(...)`。

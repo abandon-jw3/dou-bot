@@ -25,7 +25,7 @@ async register(@Ctx() ctx: MessageContext): Promise<void> {
 ```
 
 - 每轮使用新回答的 `message.prompt()` 和 `message.reply()`，回复引用最近的输入。
-- 已手动回复的流程返回 void，避免再自动发送一条返回值消息。
+- 调用过 `ctx.prompt()` 或 `ctx.reply()` 的处理器必须返回 `void`（超时或取消分支若需提示，请调用 `await ctx.reply(...)` 后 `return`）；再次 `return` 非 `undefined` 消息会抛 `HANDLER_CONTRACT` 且不会发送该返回值。
 - 结果为 received、timeout 或 cancelled；只有 received 带 message。
 - 图片或文件的 content 可能为空，仍是 received；附件通过 `message.attachments` 读取。
 - 输入不符合要求时，回复后结束，或在有次数上限的流程里再次提问。文件筛选见 [附件指南](attachments-identity.md)。

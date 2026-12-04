@@ -4,16 +4,16 @@
 
 ## 参数 API
 
-| 装饰器                    | 用途                                   | 注入值                 |
-| ------------------------- | -------------------------------------- | ---------------------- |
-| `@Arg(index)`             | 按位置取值，下标从 0 开始（Slot 之后） | `string \| undefined`  |
-| `@Arg(index, options)`    | 按位置取值并校验                       | 指定类型或 `undefined` |
-| `@Option(name, options?)` | 读取 `--page 2`、`-p 2`                | 指定类型或 `undefined` |
-| `@Slot(name, options)`    | 从任意位置匹配一个词（先于 Arg）       | `string \| undefined`  |
-| `@Rest(options?)`         | 收集剩余普通参数                       | `string[]`             |
-| `@Args()`                 | 获取全部分词，不参与消费               | `string[]`             |
-| `@Route()`                | 注入本次命中的规范命令名或按钮 ID      | `string`               |
-| `@Ctx()`                  | 回复、提问或读取消息信息               | `MessageContext`       |
+| 装饰器                    | 用途                                           | 注入值                 |
+| ------------------------- | ---------------------------------------------- | ---------------------- |
+| `@Arg(index)`             | 按位置取值，下标从 0 开始（Slot 之后）         | `string \| undefined`  |
+| `@Arg(index, options)`    | 按位置取值并校验                               | 指定类型或 `undefined` |
+| `@Option(name, options?)` | 读取 `--page 2`、`-p 2`                        | 指定类型或 `undefined` |
+| `@Slot(name, options)`    | 从任意位置匹配一个词（先于 Arg）               | `string \| undefined`  |
+| `@Rest(options?)`         | 收集剩余普通参数                               | `string[]`             |
+| `@Args()`                 | 获取全部分词，不参与消费                       | `string[]`             |
+| `@Route()`                | 注入本次命中的规范命令名、按钮 ID 或附件路由名 | `string`               |
+| `@Ctx()`                  | 回复、提问或读取消息信息                       | `MessageContext`       |
 
 ## 可运行示例
 
@@ -72,7 +72,7 @@ query(
 
 - `@Slot()` 先于 `@Arg()` 匹配：例如同时声明 `@Slot('server')` 和 `@Arg(0) name` 时，`/角色 梦江南 小明`、`/角色 小明 梦江南`、`/角色 小明` 都能直接通过 `@Arg(0)` 得到 `小明`。
 - `@Command(['名称1', '名称2'])` 可将多个主命令名绑定到同一个处理器，并通过 `@Route()` 读取本次命中的主命令名（单命令别名仍注入规范主命令名）。
-- `@OnButton(id | RegExp | readonly string[])` 支持精确按钮 ID、数组或正则模式（先匹配精确 ID，再按注册顺序匹配正则）；处理器可直接返回 `MessageInput` 或调用 `ctx.reply()` 通过 `event_id` 发送被动回复，并通过 `@Route()` 读取实际按钮 ID。
+- `@OnButton(id | RegExp | readonly string[])` 支持精确按钮 ID、数组或正则模式（先匹配精确 ID；正则按导入模块在先、控制器按注册顺序、同一控制器内按方法名字母序匹配）；处理器可直接返回 `MessageInput` 或调用 `ctx.reply()` 通过 `event_id` 发送被动回复，并通过 `@Route()` 读取实际按钮 ID。
 - 每个命令最多一个 Rest，声明位置不影响收集顺序。
 - Rest 和 Args 使用普通数组参数，不写 `...rest`。
 - Args 保留完整分词，包括选项和 `--`；它不消费参数，也不能代替 Rest。
@@ -110,7 +110,7 @@ query(
 - 导入 `HelpModule` 后，用 `/help 查询` 查看参数说明。
 - 设置 `commands.invalidInput: 'reply'`，向用户回复输入错误和用法；默认只记录错误。
 - 输入错误不执行处理器，也不占冷却。
-- 匹配器抛错或返回错误类型属于程序错误，只上报。
+- 匹配器抛错或返回错误类型属于程序契约错误（`HANDLER_CONTRACT`），未配置 `onHandlerError` 时只上报。
 - 重复声明、无效默认值等配置问题在创建应用时报告。
 
 ## Slot 归一化
@@ -284,7 +284,7 @@ accept(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): string {
 ### 参数和权限
 
 - Attachments 注入当前处理器匹配集合，Images 再筛选图片；ctx.attachments 保留整条消息的附件。
-- 支持 Ctx、附件和身份参数，不支持文字参数，不进入命令帮助。
+- 支持 `Ctx`、`Route`、`ContextValue`、附件和身份参数，不支持文字参数，不进入命令帮助。
 - 支持 Guard、场景/用户/角色限制、Cooldown 和 await prompt。
 - 数量错误不占冷却；返回消息自动回复，手动 reply/prompt 后返回 void。
 - 自定义 Guard 用 kind === 'attachment' 读取 matchedAttachments；route 为 attachment:控制器名.方法名。

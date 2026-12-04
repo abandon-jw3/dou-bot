@@ -1,18 +1,18 @@
 # 发送消息与图片
 
-- 简单回复：从命令返回字符串或消息对象。
-- 分步回复：`await ctx.reply()`，随后返回 `void`。
+- 简单回复：从命令、按钮或附件处理器返回字符串或消息对象。
+- 分步回复：`await ctx.reply()`，随后必须返回 `void`（调用 `ctx.reply()` 或 `ctx.prompt()` 后再返回非 `undefined` 消息值会报 `HANDLER_CONTRACT`）。
 
 <<< @/../examples/messages/app.module.ts
 
 ## 选择发送方式
 
-| 方式                                                | 用途                           |
-| --------------------------------------------------- | ------------------------------ |
-| 命令返回消息                                        | 自动引用当前命令消息           |
-| ctx.reply(message)                                  | 引用当前消息，自动管理回复序号 |
-| ctx.send(message)                                   | 无引用发送，受账号权限限制     |
-| MessageSender.sendMessage(target, message, options) | 从服务向明确目标发送           |
+| 方式                                                 | 用途                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------ |
+| 处理器返回消息                                       | 消息路由引用当前消息，按钮路由通过 `event_id` 被动回复 |
+| ctx.reply(message)                                   | 被动回复当前消息或按钮事件，自动管理引用与回复序号     |
+| ctx.send(message)                                    | 无引用主动发送，受账号主动发送权限与配额限制           |
+| MessageSender.sendMessage(target, message, options?) | 从服务向明确 `BotTarget` 或已学习归属的群目标发送      |
 
 上下文方法要在处理器内 await；定时任务注入 MessageSender 并传入完整 BotTarget，不保存旧 Context。
 
@@ -22,7 +22,7 @@
 
 - HTTP(S) URL。
 - Uint8Array 或 Node Buffer；本地文件先用 `readFile()` 读取。
-- 同一机器人账号、API 环境和目标下仍有效的 UploadedImage。
+- 同一机器人账号、API 环境和目标下通过 `QQClient.uploadImage` 预上传且仍有效的 UploadedImage。
 
 注意：
 

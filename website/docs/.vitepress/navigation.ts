@@ -76,7 +76,7 @@ export const sidebar: DefaultTheme.Sidebar = {
       text: '接入与运行',
       items: [
         { text: '多机器人与主动发送', link: '/guide/multi-bot' },
-        { text: 'PostgreSQL 数据库', link: '/guide/database' },
+        { text: 'SQLite 与 PostgreSQL', link: '/guide/database' },
         {
           text: 'WebSocket 接入',
           link: '/guide/ws',

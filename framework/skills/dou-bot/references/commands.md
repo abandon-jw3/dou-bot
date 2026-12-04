@@ -65,7 +65,7 @@ export function City(): ParameterDecorator {
 - `type` 默认 string，也可用 integer、number、boolean。TypeScript 类型标注不会自动转换输入。
 - `required` 与 `default` 不能同时使用；可选参数无默认值时为 undefined，包括 boolean。
 - 默认值需满足类型、choices 和范围。数值范围用于 integer/number，choices 使用同类型的字符串或数字。
-- 未知或重复选项报错，不支持 `-dp2` 或自动生成 `--no-detail`。
+- 长选项名须以 ASCII 字母开头（仅含字母、数字、`_`、`-`，中文展示名写在 `options.name`），`alias` 为单个 ASCII 字母；未知或重复选项报错，不支持 `-dp2` 或自动生成 `--no-detail`。
 
 ## 接收剩余正文
 
@@ -73,7 +73,7 @@ export function City(): ParameterDecorator {
 - `@Slot` 先消费命中的无序关键词，之后 `@Arg(0)`、`@Arg(1)` 按剩余普通参数下标取值；例如同时声明 `@Server() server` 和 `@Arg(0) name` 时，`/角色 双梦 小明`、`/角色 小明 双梦` 和 `/角色 小明` 都能直接通过 `@Arg(0)` 拿到 `小明`，不再需要用 `@Rest()` 手动取 `rest[0]`。
 - Rest 收集仍未消费的剩余词，不接收错误、歧义或重复参数。
 - 未接收的普通文字默认忽略；Rest 只在业务需要读取自由正文时声明，缺参、类型错误、重复匹配和未知选项仍会报错。
-- 只用 `Arg(index)`、Args、Ctx 的命令允许额外词；Args 不能代替 Rest 消费它们。
+- 未声明 `Option`、`Slot`、`Rest` 且 `Arg` 未带 `options` 时不解析 `--`/`-x` 选项，所有分词按位置原样读取；`Args` 返回含选项与 `--` 的完整分词快照，`Rest` 只收集未消费的普通词。
 - 每条命令最多一个 Rest，参数写数组，不写 `...remaining`。
 - 类似选项的正文可加引号、开头转义或放在 `--` 后；`--` 后仍可匹配 Slot。
 - Args、Rest 和原消息不会被 Slot.normalize 改写。
@@ -83,4 +83,4 @@ export function City(): ParameterDecorator {
 - 模块 imports 加入 `HelpModule`，用户可发送 `/help 查询` 查看单个命令用法；命令名必填且不带前缀（不带参数不会列出全部命令）。
 - 用 `name`、`description`、`choices` 写清含义；继承后覆写处理器时重新声明路由。
 - 设置 `commands.invalidInput: 'reply'` 自动回复输入错误；默认 report 只上报。
-- 业务异常与兜底回复推荐统一配置 `AppOptions.onHandlerError`（返回消息或 `{ reply?, report? }`），不在每个控制器方法里重复写 `try/catch`；未知异常同时交给 `onError` 或日志。
+- 业务异常与兜底回复推荐统一配置 `AppOptions.onHandlerError(error, context)`（返回消息或 `{ reply?, report? }`），不在每个控制器方法里重复写 `try/catch`；它覆盖中间件、Guard、`ContextValue`、冷却及处理器异常（参数解析错误 `PARAMETER_PARSE` 独立由 `invalidInput` 控制，不进入 `onHandlerError`），未知异常同时交给 `onError` 或日志。

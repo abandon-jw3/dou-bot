@@ -12,7 +12,7 @@
 ## SQLite 配置与使用（内置 `node:sqlite`）
 
 - 必填：`type: 'sqlite'`、`path`（文件路径或 `':memory:'`）。
-- 默认：`busyTimeoutMs: 5000`、`wal: true`（文件库自动开启 WAL 模式与外键约束）、`autoMigrate: true`（启动时自动幂等初始化 `dou_bot_*` 框架表；文件所在目录不存在会自动创建）。
+- 默认：`busyTimeoutMs: 5000`、`wal: true`（文件库自动开启 WAL 模式；外键约束在所有模式下始终开启）、`autoMigrate: true`（启动时自动幂等初始化 `dou_bot_*` 框架表；文件所在目录不存在会自动创建）。
 - 如需严格显式迁移，可设置 `autoMigrate: false` 并在启动前调用 `await migrateDatabase({ type: 'sqlite', path })`。
 - 若数据库中的 `dou_bot_schema_version` 与当前框架版本不兼容，无论 `autoMigrate` 真假都会报 `DATABASE_SCHEMA` 拒绝启动。
 
@@ -106,7 +106,7 @@ export class Profiles {
 
 - 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`，不存储 `memberRole` 或私聊用户。
 - 业务通过注入只读令牌 `GroupMembers` 查询：`list(target, { limit?, offset? })`、`get(target, userId)`、`count(target)`；查询始终过滤超过 `ttlMs` 的记录。
-- 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架自动删除对应成员缓存并同步失效进程内写节流缓存（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）；是否收到该事件取决于 QQ 开放平台账号权限与事件配置。
+- 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架在调用业务 `@On('GROUP_MEMBER_REMOVE')` 之前自动删除对应成员缓存并同步失效进程内写节流缓存；WS 模式默认 `intents` 不含退群事件，如需接收须具备开放平台权限并显式配置 `intents: (1 << 24) | (1 << 25) | (1 << 26)`（或使用 Webhook）。
 - 可通过 `AppOptions.groupMembers` 调整 `enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
 
 ## 错误与保存范围

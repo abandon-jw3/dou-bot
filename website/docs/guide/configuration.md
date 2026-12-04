@@ -6,21 +6,21 @@
 
 ## 应用配置
 
-| 字段                  | 默认 / 用途                                                   |
-| --------------------- | ------------------------------------------------------------- |
-| database              | 必填，见 [数据库（SQLite / PostgreSQL）](./database.md)       |
-| bots                  | 必填；每项包含 appId、secret、可选 transport/api/interactions |
-| webhook               | 统一 HTTP 监听：listen=true、host=127.0.0.1、port=3000        |
-| commands.prefix       | `/`，可为空，不能包含空白                                     |
-| commands.invalidInput | report；reply 同时回复参数错误提示                            |
-| execution / outbound  | 入站与出站预算，见下表                                        |
-| diagnostics           | 默认关闭，见 [性能观测](./diagnostics.md)                     |
-| groupMembers          | 默认开启，近 30 天群活跃成员缓存，见 [数据库](./database.md)  |
-| context / prompts     | 上下文数据与对话等待，见下表                                  |
-| logger / onError      | 日志实现与同步/异步错误回调                                   |
-| providers             | 应用级 Provider（如启动前加载的配置对象），对全部模块可见     |
-| middlewares           | 应用级全局上下文中间件，自动应用于全部命令、按钮和附件路由    |
-| onHandlerError        | 统一处理器异常钩子，返回消息或 `{ reply?, report? }`          |
+| 字段                  | 默认 / 用途                                                                                         |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| database              | 必填，见 [数据库（SQLite / PostgreSQL）](./database.md)                                             |
+| bots                  | 必填；每项包含 appId、secret、可选 transport/api/interactions                                       |
+| webhook               | 统一 HTTP 监听：listen=true、host=127.0.0.1、port=3000                                              |
+| commands.prefix       | `/`，可为空，不能包含空白                                                                           |
+| commands.invalidInput | report；reply 同时回复参数错误提示                                                                  |
+| execution / outbound  | 入站与出站预算，见下表                                                                              |
+| diagnostics           | 默认关闭，见 [性能观测](./diagnostics.md)                                                           |
+| groupMembers          | 默认开启，近 30 天群活跃成员缓存，见下表与 [数据库](./database.md)                                  |
+| context / prompts     | 上下文数据与对话等待，见下表                                                                        |
+| logger / onError      | 日志实现与同步/异步错误回调                                                                         |
+| providers             | 应用级 Provider（如启动前加载的配置对象），对全部模块可见                                           |
+| middlewares           | 应用级全局上下文中间件，自动应用于全部命令、按钮和附件路由                                          |
+| onHandlerError        | 拦截受控路由异常（不含 `PARAMETER_PARSE` 与 `@On`），见 [错误 API](../api/errors.md#onhandlererror) |
 
 ## 账号配置
 
@@ -118,6 +118,16 @@
 - 单次 prompt 可覆盖 timeoutMs、cancelWords，不能超过全局最长期限。
 - 实际等待容量同时受事件、字节和缓存预算限制。
 
+## 群活跃成员缓存
+
+| groupMembers 字段 | 默认值              | 作用                                   |
+| ----------------- | ------------------- | -------------------------------------- |
+| enabled           | true                | 是否自动记录群活跃成员并响应退群移除   |
+| ttlMs             | 2592000000（30 天） | 活跃有效期（1～365 天，查询实时过滤）  |
+| refreshIntervalMs | 21600000（6 小时）  | 同一未变成员刷新活跃时间戳的最小间隔   |
+| pruneIntervalMs   | 21600000（6 小时）  | 顺带清理过期行的间隔，`0` 禁用自动清理 |
+| maxCacheEntries   | 50000               | 进程内写节流 LRU 条目上限              |
+
 ## 上下文数据
 
 | context 字段     | 默认值 | 作用                            |
@@ -141,4 +151,4 @@ onError(error, context) {
 ```
 
 - 只记录必要字段，不记录完整原始事件或凭证。
-- 回调超时后应用改用兜底日志，详见 [错误 API](../api/errors.md)。
+- 回调抛错或超过期限后当前报告器禁用该自定义回调；框架日志始终正常写入 `options.logger`（未配置时输出兜底日志），详见 [错误 API](../api/errors.md)。

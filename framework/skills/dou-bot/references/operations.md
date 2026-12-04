@@ -43,7 +43,7 @@ export class Profiles {
 
 ## 群活跃成员缓存（`GroupMembers`）
 
-- 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`（不存 `memberRole` 或私聊用户）；收到 QQ `GROUP_MEMBER_REMOVE` 事件时自动删除对应缓存（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）。
+- 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`（不存 `memberRole` 或私聊用户）。收到 QQ `GROUP_MEMBER_REMOVE` 事件时框架会先删除对应缓存再触发业务 `@On('GROUP_MEMBER_REMOVE')`（在 `@On` 内查询该成员已为 `undefined`）；注意需在开放平台开通群成员事件权限，且 WS 模式默认 `intents` 为 `(1 << 25) | (1 << 26)`，须显式配置 `transport: { type: 'ws', intents: (1 << 24) | (1 << 25) | (1 << 26) }`（或使用 Webhook）才会收到退群事件。
 - 业务注入只读令牌 `GroupMembers`，传入群目标 `GroupTarget`（如 `ctx.target`）：
   - `list(target, { limit?, offset? })`：按最近活跃倒序分页返回有效成员；
   - `get(target, userId)`：查单个有效成员（超时或退群返回 `undefined`）；

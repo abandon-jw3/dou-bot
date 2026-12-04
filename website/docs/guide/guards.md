@@ -40,7 +40,7 @@ class AppModule {}
 
 - 支持同步返回或 Promise；不要返回 `{ allow: true }`。
 - 拒绝不调用处理器、不占冷却，也不触发 onError。
-- 抛错或返回非法值会停止执行并上报，不向用户回显异常。
+- 抛错或返回非法值会停止执行且默认只上报，不向用户回显内部异常（可通过 `AppOptions.onHandlerError` 统一拦截定制提示）。
 - Guard 默认单例，当前用户数据放在方法局部变量中。
 
 ## 读取请求信息
@@ -93,7 +93,7 @@ export class SettingsController {
 - 规则累加，方法不能放宽模块或类限制；重复声明会重复执行。
 - 覆写方法需重新声明路由，方法级规则使用新声明。
 - 原始 On 不受这条链保护，也不能直接声明 Guard 或 Cooldown。
-- 帮助列表不按 Guard 隐藏命令；HelpModule 有独立的模块范围。
+- 命令帮助查询不按 Guard 隐藏命令；HelpModule 有独立的模块范围。
 
 ## 命令冷却
 
@@ -120,7 +120,7 @@ export class SettingsController {
 
 - 自动 ACK 只确认收到点击，不表示权限通过或业务成功。
 - 手动确认模式下，Guard/冷却拒绝或检查出错由框架补偿确认；进入处理器后由业务 `await ctx.ack()`。
-- 按钮提示通过普通发送，仍受 QQ 权限限制。
+- 按钮提示在事件携带 `event_id` 时通过 `event_id` 被动回复，不消耗主动消息配额。
 - 群角色规则支持命令和附件处理器；按钮点击资格用原生 `permission`。
 - prompt 后续回答不重跑 Guard、不重新扣冷却。
 - 外部异步任务应配合取消信号，关闭后迟到的放行不会继续业务。

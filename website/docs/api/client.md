@@ -11,7 +11,7 @@
 - 私聊目标必须包含 appId；群目标可按持久化归属解析。
 - GroupRoutes 提供 list(groupId)、resolve(groupId)、bind(target)、unbind(groupId)。
 - 无归属/归属歧义分别报 ROUTE_NOT_FOUND / ROUTE_AMBIGUOUS；账号不可用报 BOT_UNAVAILABLE。
-- 同一真实群的不同账号 OpenID 不能混用，见 [多机器人](../guide/multi-bot.md)。
+- 同一真实群的不同账号 OpenID 不能混用，见 [多机器人](../guide/multi-bot.md)；近 30 天群活跃成员查询见 [GroupMembers](./runtime.md#groupmembers)。
 
 ## QQClient
 
@@ -52,8 +52,8 @@ request<T = unknown>(method: HttpMethod, path: string, options?: ApiRequestOptio
 ```
 
 - HttpMethod 为 GET、POST、PUT、PATCH 或 DELETE。
-- path 是同源 API 路径；options 支持 query、body、signal、timeoutMs。
-- ApiResponse 包含 data、status 和可选 traceId。
+- path 必须是以单个 `/` 开头的同源相对路径（不含协议、域名或 `#`）；options 支持 query、body、signal、timeoutMs。
+- ApiResponse 包含 data、status 和可选 traceId；`request` 要求响应为非空 JSON（`204` 或非 JSON 文本抛 `PROTOCOL`，撤回消息与交互确认请调用上面的具名方法）。
 - request 是底层 HTTP 能力，不替应用补齐任意接口的业务约束。
 - 特别是手动构造按钮、消息引用或上传参数时，调用方需确保原始协议正确。
 - 泛型 T 仅影响静态类型，不能代替对外部响应的校验。

@@ -203,11 +203,13 @@ await Promise.all([
       const first = payload.keyboard?.content?.rows[0]?.buttons[0];
       assert.equal(first?.render_data.label, '确认');
       assert.equal(first?.render_data.visited_label, '确认');
+      const eventId = `event-click-${++sequence}`;
       await bot.dispatch({
         op: 0,
+        id: eventId,
         t: 'INTERACTION_CREATE',
         d: {
-          id: `click-${++sequence}`,
+          id: `click-${sequence}`,
           chat_type: scene === 'group' ? 1 : 2,
           ...(scene === 'group'
             ? { group_openid: 'GROUP_OPENID', group_member_openid: 'USER_OPENID' }
@@ -218,6 +220,7 @@ await Promise.all([
       assert.equal(bot.acknowledgments.length, 1);
       assert.equal(bot.acknowledgments[0]?.code, 0);
       assert.equal(bot.messages.at(-1)?.payload.content, '确认成功。');
+      assert.equal(bot.messages.at(-1)?.payload.event_id, eventId);
       assert.equal(bot.messages.at(-1)?.payload.msg_id, undefined);
     }),
   ),

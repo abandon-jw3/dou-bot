@@ -86,7 +86,7 @@ report(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): string {
 - 不支持扩展名通配符或复合后缀，也不从 URL 推断文件名。
 - 省略条件时接收所有带附件的消息；纯文字不触发。
 - `@Attachments()` 收到本处理器匹配的集合，`@Images()` 再筛选图片；`ctx.attachments` 仍是整条消息的附件。
-- 支持 Ctx、附件和 [身份参数](./identity.md)、Guard、冷却及 prompt；不支持文字参数，不出现在命令帮助中。
+- 支持 `Ctx`、`Route`、`ContextValue`、附件和 [身份参数](./identity.md)，以及上下文中间件、Guard、冷却和 `prompt`；不支持文字参数，不出现在命令帮助中。
 - 附件路由的提示由自身 `invalidInput` 控制，与 `commands.invalidInput` 独立。
 
 ## 多个入口的优先级

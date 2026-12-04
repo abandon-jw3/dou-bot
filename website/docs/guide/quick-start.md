@@ -4,7 +4,7 @@
 
 ## 1. 创建项目并安装
 
-准备 Node.js **24.21.0**、PostgreSQL，以及机器人的 AppID 和 AppSecret。
+准备 Node.js **24.21.0**、机器人的 AppID 和 AppSecret，以及 PostgreSQL（单机部署也可改用内置 SQLite，见 [数据库指南](./database.md)）。
 
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
@@ -31,39 +31,42 @@ DATABASE_NAME=bot
 DATABASE_PASSWORD=your-database-password
 ```
 
-- 先在 PostgreSQL 中创建数据库和账号；填写已有的数据库名称。
+- 使用 PostgreSQL 时先创建数据库和账号；若改用单机 SQLite，直接向 `AppFactory.create` 传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }` 即可跳过外部数据库配置。
 - `.env` 只保存在自己的运行环境，不提交凭证。
 
 ## 3. 编写入口与第一个指令
 
-创建 `src/bot.controller.ts`：
+创建 `src/hello.controller.ts` 与 `src/app.module.ts`：
 
 ```ts
-import { Arg, Command, Controller } from 'dou-bot';
+import { Arg, Command, Controller, Module } from 'dou-bot';
 
 @Controller()
-export class BotController {
+export class HelloController {
   @Command('hello')
   hello(@Arg(0) name = '朋友'): string {
     return `你好，${name}！`;
   }
 }
+
+@Module({ controllers: [HelloController] })
+export class AppModule {}
 ```
 
 - `@Command('hello')` 注册指令，默认用 `/hello` 触发。
 - `@Arg(0)` 读取第一个参数；没填写时使用“朋友”。
-- 返回字符串会自动回复；新增控制器时注册到根模块的 `controllers`。
-- `src/app.module.ts` 与 `src/main.ts` 完整写法见 [完整 hello 示例](../examples/hello.md)。
+- 返回字符串会自动回复；新增控制器时注册到模块的 `controllers`。
+- 按 [完整 hello 示例](../examples/hello.md) 创建 `src/main.ts`（示例额外拆分了 `GreetingService` 并导入 `HelpModule`）。
 
 ## 4. 初始化数据库并启动
 
 ```sh
 npm run build
-node --env-file=.env dist/migrate.js
+node --env-file=.env dist/main.js --init-database
 npm start
 ```
 
-- 首次运行先调用 `migrateDatabase(database)` 初始化框架表；正常启动不自动迁移。
+- PostgreSQL 首次运行先执行 `--init-database`（内部调用 `migrateDatabase(database)`）初始化框架表，正常启动不自动建表；SQLite 默认 `autoMigrate: true`，启动时自动建表无需单独迁移。
 - 启动后私聊发送 `/hello 小明`；群聊先 @机器人再发送。
 - 按 Ctrl+C 优雅停机。
 

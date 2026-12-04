@@ -22,7 +22,7 @@
 ## 自动回复与手动回复
 
 - 返回字符串或 `MessageInput`：自动回复当前消息。
-- `await ctx.reply()`：手动回复，随后返回 `void`，避免重复发送。
+- `await ctx.reply()`：手动回复，随后必须返回 `void`（调用 `ctx.reply()` 或 `ctx.prompt()` 后再返回非 `undefined` 消息值会报 `HANDLER_CONTRACT`，且不发送返回内容）。
 - 使用参数装饰器声明输入来源，见 [参数指南](./parameters.md)。
 
 ## HelpModule
@@ -41,4 +41,4 @@
 
 - `commands.invalidInput: 'report'`（默认）：记录错误。
 - `commands.invalidInput: 'reply'`：同时回复缺参、类型错误等输入提示。
-- 业务异常只上报，不把内部堆栈回复给用户。
+- 业务异常默认只上报，不把内部堆栈回复给用户；可通过 `AppOptions.onHandlerError` 统一定制异常回复与上报策略。

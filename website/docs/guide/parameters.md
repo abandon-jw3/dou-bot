@@ -4,16 +4,16 @@
 
 ## 参数 API
 
-| 装饰器                    | 用途                                   | 注入值                 |
-| ------------------------- | -------------------------------------- | ---------------------- |
-| `@Arg(index)`             | 按位置取值，下标从 0 开始（Slot 之后） | `string \| undefined`  |
-| `@Arg(index, options)`    | 按位置取值并校验                       | 指定类型或 `undefined` |
-| `@Option(name, options?)` | 读取 `--page 2`、`-p 2`                | 指定类型或 `undefined` |
-| `@Slot(name, options)`    | 从任意位置匹配一个词（先于 Arg）       | `string \| undefined`  |
-| `@Rest(options?)`         | 收集剩余普通参数                       | `string[]`             |
-| `@Args()`                 | 获取全部分词，不参与消费               | `string[]`             |
-| `@Route()`                | 注入本次命中的规范命令名或按钮 ID      | `string`               |
-| `@Ctx()`                  | 回复、提问或读取消息信息               | `MessageContext`       |
+| 装饰器                    | 用途                                           | 注入值                 |
+| ------------------------- | ---------------------------------------------- | ---------------------- |
+| `@Arg(index)`             | 按位置取值，下标从 0 开始（Slot 之后）         | `string \| undefined`  |
+| `@Arg(index, options)`    | 按位置取值并校验                               | 指定类型或 `undefined` |
+| `@Option(name, options?)` | 读取 `--page 2`、`-p 2`                        | 指定类型或 `undefined` |
+| `@Slot(name, options)`    | 从任意位置匹配一个词（先于 Arg）               | `string \| undefined`  |
+| `@Rest(options?)`         | 收集剩余普通参数                               | `string[]`             |
+| `@Args()`                 | 获取全部分词，不参与消费                       | `string[]`             |
+| `@Route()`                | 注入本次命中的规范命令名、按钮 ID 或附件路由名 | `string`               |
+| `@Ctx()`                  | 回复、提问或读取消息信息                       | `MessageContext`       |
 
 ## 可运行示例
 
@@ -129,5 +129,5 @@ server: string
 - 导入 `HelpModule` 后，用 `/help 查询` 查看参数说明。
 - 设置 `commands.invalidInput: 'reply'`，向用户回复输入错误和用法；默认只记录错误。
 - 输入错误不执行处理器，也不占冷却。
-- 匹配器抛错或返回错误类型属于程序错误，只上报。
+- 匹配器或归一化函数抛错、返回错误类型属于程序契约错误（`HANDLER_CONTRACT`），不自动回复输入提示；未配置 `onHandlerError` 时只上报。
 - 重复声明、无效默认值等配置问题在创建应用时报告。

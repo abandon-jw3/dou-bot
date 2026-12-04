@@ -49,7 +49,7 @@
 
 **中间件 → Guard → 文字/归一化/附件/身份参数 → ContextValue → 冷却 → 处理器**。
 
-- ContextValue 不消费输入，也不进入帮助列表。
+- ContextValue 不消费输入，也不出现在命令帮助中。
 - prepare 只能完成准备，不能用 false、消息或 next 控制后续流程。
 - 准备或参数注入失败不占冷却；处理器内加载失败不退还冷却。
 - 错误阶段为 middleware / context，超时为 CONTEXT_TIMEOUT；不会自动回复输入错误提示。

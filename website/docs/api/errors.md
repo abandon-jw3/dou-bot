@@ -41,11 +41,22 @@ new FrameworkError(code: FrameworkErrorCode, message: string, options?: ErrorOpt
 - 跨账号发送时 appId 是发送账号，sourceAppId 可记录来源账号；数据库和初始化错误可能没有账号。
 - 阶段包括 database、routing、middleware、context、bootstrap、transport、protocol、queue、observer、command、button、attachment、send、interaction-ack、guard、cooldown、prompt、shutdown。
 - onError(error, context) 可以同步或异步。
-- 默认回调期限 1000ms；超时后当前应用禁用该自定义回调，使用兜底日志。
+- 默认回调期限 1000ms；回调抛错或超时后当前报告器禁用该自定义回调（框架日志仍正常写入 `options.logger`，未提供时输出兜底日志）。
 - 回调抛错不会递归调用自己。
 - 正常 Guard 拒绝不是错误。
 - 受管操作失败即使被业务 catch，也可能已经由错误渠道记录。
 - errors 中有记录、接纳结果为 accepted，以及用户收到错误提示，可以同时成立。
+
+## onHandlerError {#onhandlererror}
+
+```ts
+onHandlerError?: (error: Error, context: HandlerErrorContext) => Awaitable<HandlerErrorResult>
+```
+
+- 通过 `AppOptions.onHandlerError` 注册，统一拦截 `@Command`、`@OnButton`、`@OnAttachment` 在 `middleware`、`guard`、非输入参数契约（如 `@Slot` 回调抛错）、`context`、`cooldown` 及处理器执行/返回发送阶段的异常。
+- 不拦截 `PARAMETER_PARSE` 输入解析错误（完全由 `invalidInput` 控制）以及 `@On` 原始观察器、接入层或后台独立发送错误。
+- `HandlerErrorContext` 提供 `phase`、`appId`、`scene`、`userId`、可选 `groupId`、`controller`、`method`、`route` 与 `replied`（是否已调用过 `ctx.reply()` 或 `ctx.prompt()`）。
+- 返回 `MessageInput` 或 `{ reply?, report? }`：`report: false` 抑制向 `onError`/日志上报原错误；当 `replied === false` 且未取消时，框架将 `reply` 作为被动回复发出（命令/附件引用消息，按钮通过 `event_id` 回复）。
 
 ## Logger 与 LOGGER
 

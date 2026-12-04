@@ -1,7 +1,6 @@
 import {
   Command,
   Controller,
-  Ctx,
   Group,
   GroupId,
   HelpModule,
@@ -14,7 +13,7 @@ import {
   keyboard,
   markdown,
 } from 'dou-bot';
-import type { ButtonContext, GroupInfo, GroupRole, UserInfo } from 'dou-bot';
+import type { GroupInfo, GroupRole, UserInfo } from 'dou-bot';
 
 @Controller()
 class Identity {
@@ -37,13 +36,8 @@ class Identity {
   }
 
   @OnButton('who')
-  async clicked(
-    @UserId() userId: string,
-    @GroupId() groupId: string | undefined,
-    @Ctx() ctx: ButtonContext,
-  ): Promise<void> {
-    await ctx.ack();
-    await ctx.send(`操作者：${userId}；群：${groupId ?? '私聊'}。`);
+  clicked(@UserId() userId: string, @GroupId() groupId: string | undefined): string {
+    return `操作者：${userId}；群：${groupId ?? '私聊'}。`;
   }
 }
 

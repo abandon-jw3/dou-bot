@@ -77,8 +77,10 @@ function configurationError(error: unknown): boolean {
 const names = (files: readonly Attachment[]) => files.map((entry) => entry.filename);
 function selected(files: readonly Attachment[], kind: AttachmentKind): readonly Attachment[] {
   const result = selectAttachments(files, { kind });
+  assert.ok(Object.isFrozen(result));
   assert.equal(result.status, 'valid');
   if (result.status !== 'valid') assert.fail('Unexpected selection failure');
+  assert.ok(Object.isFrozen(result.attachments));
   return result.attachments;
 }
 
@@ -90,6 +92,9 @@ await test('synthetic protocol mixtures retain classification and top-level comm
       @Images() images: readonly Attachment[],
       @Ctx() ctx: MessageContext,
     ): string {
+      assert.ok(Object.isFrozen(all));
+      assert.ok(Object.isFrozen(images));
+      assert.ok(Object.isFrozen(selectAttachments(all, { minCount: 99 })));
       assert.equal(all.length, ctx.attachments.length);
       assert.equal(images[0]?.contentType, ' Image/JPEG ; charset=binary');
       assert.equal(images[0], all[0]);

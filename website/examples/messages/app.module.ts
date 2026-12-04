@@ -1,6 +1,11 @@
 import { Command, Controller, Ctx, Module, image, markdown, text } from 'dou-bot';
 import type { ImageMessage, MarkdownMessage, MessageContext, TextMessage } from 'dou-bot';
-import { fixtureImage } from './fixture-image.ts';
+
+// 1×1 示例 PNG；本地图片文件可用 await readFile('./card.png') 读取为 Buffer。
+const samplePng = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+  'base64',
+);
 
 @Controller()
 export class MessageController {
@@ -8,7 +13,7 @@ export class MessageController {
     return text('你好，这是文本消息。');
   }
   @Command('image') image(): ImageMessage {
-    return image(fixtureImage(), { caption: '本地生成的彩色方格' });
+    return image(samplePng, { caption: '本地生成的示例图片' });
   }
   @Command('markdown') markdown(): MarkdownMessage {
     return markdown('**你好**，这是原始 Markdown。');

@@ -6,13 +6,12 @@
 
 ```sh
 npm ci
-npm run check
 npm run build
-npm run database:migrate
+node --env-file=.env dist/main.js --init-database # 仅 PostgreSQL 或 autoMigrate=false 需要
 npm start
 ```
 
-- 首次部署先创建数据库，再调用 `migrateDatabase` 显式迁移；普通启动不建表。
+- PostgreSQL 首次部署或表结构升级前先创建数据库并调用 `migrateDatabase` 显式迁移（普通启动不建表）；SQLite 默认 `autoMigrate: true`，启动时自动建目录与迁移框架表。
 - 将完整应用目录、锁文件和 dist 一起部署，在目标环境运行 npm ci 安装依赖。
 - .env 只保存在部署环境。生产账号按业务所需权限配置。
 

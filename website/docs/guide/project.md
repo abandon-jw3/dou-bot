@@ -17,7 +17,7 @@ my-qq-bot/
 
 ## 增加功能模块
 
-- Controller 接收命令、按钮或附件；Service 处理业务。
+- Controller 接收命令、按钮、附件或原始事件；Service 处理业务。
 - 在 `@Module()` 的 `controllers`、`providers` 中注册对应类。
 - 共享服务通过 `exports` 导出，使用方通过 `imports` 引入模块。
 - 文件放在同一目录不会自动注册；Controller 不作为共享 Provider。

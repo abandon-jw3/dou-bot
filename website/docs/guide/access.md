@@ -95,7 +95,7 @@ const card = markdown('**群管理**', {
 - callback、command、link 均可设置，点击资格由 QQ 检查。
 - 没有单独的“仅群主”按钮权限选项。
 - 命令按钮的文字可被手动输入，对应命令仍需自己的 Guard。
-- ACK 只确认收到点击；按钮业务回复用 `ctx.send()`。
+- ACK 只确认收到点击；按钮业务结果可直接返回消息或调用 `ctx.reply()`（通过 `event_id` 被动回复），也可使用 `ctx.send()` 主动发送。
 
 ## 可运行示例
 

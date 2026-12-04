@@ -193,7 +193,11 @@ export class Dispatcher {
     )
       task.ack(0, location(route)).catch(() => {});
     if (!message || task.controller.signal.aborted || task.manualReplies) return;
-    await task.send(message, task.event.kind === 'message', location(route));
+    await task.send(
+      message,
+      task.event.kind === 'message' || Boolean(task.event.raw.id),
+      location(route),
+    );
   }
 
   private matchButton(buttonId: string): Route | undefined {
@@ -333,14 +337,14 @@ export class Dispatcher {
     } catch (error) {
       observation?.fail(error, task.controller.signal);
       if (total) outcome = diagnosticOutcome(error, task.controller.signal);
+      const isInputError = parsing && error instanceof CommandInputError;
       const isInputReply =
-        parsing &&
-        error instanceof CommandInputError &&
+        isInputError &&
         (matched === undefined ? this.invalidInput : route.metadata.attachment?.invalidInput) ===
           'reply';
       let shouldReport = true;
       let errorReply: MessageInput | undefined;
-      if (!isInputReply && this.onHandlerError && task.event.kind !== 'event') {
+      if (!isInputError && this.onHandlerError && task.event.kind !== 'event') {
         const errorContext: HandlerErrorContext = Object.freeze({
           phase,
           appId: task.appId,

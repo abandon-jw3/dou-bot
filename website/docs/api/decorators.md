@@ -79,7 +79,7 @@ OnAttachment(options?: OnAttachmentOptions): MethodDecorator
 
 - 用于控制器实例方法；filename、extension、kind 必须命中同一附件，省略条件时匹配全部附件。
 - invalidInput 默认 report，可设 reply；返回消息自动回复，手动回复后返回 void。
-- 支持 Guard、冷却、附件/身份参数和 prompt；不支持文字参数。
+- 支持 Ctx、Route、ContextValue、附件/身份参数、上下文中间件、Guard、冷却和 prompt；不支持文字参数。
 - 多个匹配处理器独立顺序执行，prompt 和已识别命令优先。
 
 [用法与示例](../guide/attachments.md#用户直接上传文件)。
@@ -216,7 +216,7 @@ On(eventName: string): MethodDecorator
 OnButton(pattern: string | RegExp | readonly string[]): MethodDecorator
 ```
 
-- 用于控制器实例方法；支持单个按钮 ID、按钮 ID 数组或 `RegExp`（先匹配精确 ID，再按注册顺序匹配正则）。
+- 用于控制器实例方法；支持单个按钮 ID、按钮 ID 数组或 `RegExp`（先匹配精确 ID；正则按导入模块在先、控制器按注册顺序、同一控制器内按方法名字母序匹配）。
 - 支持 Ctx、Route、ContextValue 和身份参数；可直接返回字符串或消息对象，或调用 `ctx.reply()` 通过 `event_id` 发送被动回复，也可使用 `ctx.send()` 主动发送。
 - 不处理 link/command 按钮；确认方式见按钮指南。
 
@@ -305,14 +305,14 @@ Rest(options?: RestOptions): ParameterDecorator
 
 ## Route {#route}
 
-注入当前命中的规范命令名或按钮 ID。
+注入当前命中的规范命令名、按钮 ID 或附件路由名。
 
 ```ts
 Route(): ParameterDecorator
 ```
 
 - 用于 Command、OnButton、OnAttachment 参数，注入 `string`，无配置项。
-- 单命令（含别名）注入规范主命令名；多命令 `@Command([...])` 注入命中的主命令名；按钮处理器注入实际 `buttonId`。
+- 单命令（含别名）注入规范主命令名；多命令 `@Command([...])` 注入命中的主命令名（别名命中时取首项）；按钮处理器注入实际 `buttonId`；附件处理器注入 `attachment:控制器名.方法名`。
 - 不消费文字或附件，不出现在命令帮助中。
 
 [用法与示例](../guide/parameters.md)。

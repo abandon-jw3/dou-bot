@@ -71,22 +71,22 @@ export function selectAttachmentValues(
   kind: AttachmentKind,
   counts: AttachmentCounts,
 ): AttachmentSelectionResult {
-  const selected = filterAttachmentValues(attachments, kind);
+  const selected = Object.freeze(filterAttachmentValues(attachments, kind));
   if (selected.length < counts.minCount)
-    return {
+    return Object.freeze({
       status: 'invalid',
       reason: 'too-few',
       count: selected.length,
       limit: counts.minCount,
-    };
+    });
   if (counts.maxCount !== undefined && selected.length > counts.maxCount)
-    return {
+    return Object.freeze({
       status: 'invalid',
       reason: 'too-many',
       count: selected.length,
       limit: counts.maxCount,
-    };
-  return { status: 'valid', attachments: selected };
+    });
+  return Object.freeze({ status: 'valid', attachments: selected });
 }
 
 /** Synchronous selection of normalized attachments, without waiting, sending or reporting errors. */

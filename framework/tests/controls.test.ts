@@ -475,7 +475,7 @@ await test('handler failure retains cooldown and full capacity cannot evict anot
   assert.equal(h.errors[1]!.context.phase, 'cooldown');
 });
 
-await test('button gates confirm receipt in auto and manual modes, and hints never use interaction IDs as reply references', async (t) => {
+await test('button gates confirm receipt in auto and manual modes, and hints use passive event_id instead of interaction IDs', async (t) => {
   for (const acknowledge of ['auto', 'manual'] as const) {
     let allowed = false;
     let calls = 0;
@@ -515,7 +515,9 @@ await test('button gates confirm receipt in auto and manual modes, and hints nev
       h.messages.map((m) => m.payload.content),
       ['无权限', '冷却中'],
     );
-    assert.ok(h.messages.every((m) => !('msg_id' in m.payload) && !('event_id' in m.payload)));
+    assert.ok(
+      h.messages.every((m) => !('msg_id' in m.payload) && m.payload.event_id?.startsWith('event-')),
+    );
     assert.equal(h.errors.length, 0);
   }
 });

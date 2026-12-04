@@ -80,11 +80,13 @@ for (const group of [false, true]) {
       `用户：user；群：${group ? 'group' : '私聊'}；角色：${group ? 'admin' : '未知或不适用'}。`,
     );
     await bot.dispatch(message('/身份按钮', group));
+    const eventId = `event-identity-click-${next++}`;
     await bot.dispatch({
       op: 0,
+      id: eventId,
       t: 'INTERACTION_CREATE',
       d: {
-        id: `docs-identity-click-${next++}`,
+        id: `docs-identity-click-${next}`,
         chat_type: group ? 1 : 2,
         ...(group
           ? { group_openid: 'group', group_member_openid: 'operator' }
@@ -96,6 +98,7 @@ for (const group of [false, true]) {
       bot.messages[2]?.payload.content,
       `操作者：operator；群：${group ? 'group' : '私聊'}。`,
     );
+    assert.equal(bot.messages[2]?.payload.event_id, eventId);
     assert.equal(bot.acknowledgments.length, 1);
     assert.equal(bot.errors.length, 0);
   });

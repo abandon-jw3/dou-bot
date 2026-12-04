@@ -5,9 +5,14 @@ import {
   GroupOnly,
   GroupRoles,
   Module,
+  OnButton,
   PrivateOnly,
   UsersOnly,
+  button,
+  keyboard,
+  markdown,
 } from 'dou-bot';
+import type { MarkdownMessage } from 'dou-bot';
 
 @Controller()
 export class AccessController {
@@ -39,6 +44,26 @@ export class AccessController {
   @GroupManagersOnly()
   managers(): string {
     return '当前发送者是群主或管理员。';
+  }
+
+  @Command('card')
+  @GroupOnly()
+  card(): MarkdownMessage {
+    return markdown('**群管理面板**', {
+      keyboard: keyboard([
+        [
+          button.callback('group:settings', '确认设置', 'confirm', {
+            permission: { type: 'managers' },
+          }),
+        ],
+      ]),
+    });
+  }
+
+  @OnButton('group:settings')
+  @GroupOnly()
+  confirmSettings(): string {
+    return '已确认群管理设置。';
   }
   // 群角色由 QQ 事件提供；缺失或未知角色不会被猜测成管理员。
 }

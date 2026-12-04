@@ -1,6 +1,6 @@
 # 数据库（SQLite 与 PostgreSQL）
 
-框架用于保存账号下的群地址和发送归属，并向业务服务提供共享数据库连接。从 **1.2.0** 起支持两种后端：
+框架用于保存账号下的群地址、发送归属与近 30 天群活跃成员，并向业务服务提供共享数据库连接。从 **1.2.0** 起支持两种后端：
 
 - **SQLite（推荐单机部署）**：基于 Node 24 内置 `node:sqlite`，单文件零外置依赖，业务注入 `SqliteDatabase`。
 - **PostgreSQL（适用于多实例共享）**：共享连接池，业务注入 `Database`。
@@ -16,13 +16,13 @@ const app = await AppFactory.create(AppModule, {
 });
 ```
 
-| 字段          | 默认值 / 要求                                         |
-| ------------- | ----------------------------------------------------- |
-| type          | 必填，固定 `'sqlite'`                                 |
-| path          | 必填，数据库文件路径或 `':memory:'`（自动创建父目录） |
-| busyTimeoutMs | 5000（锁等待毫秒数）                                  |
-| wal           | true（文件库自动启用 WAL 模式与外键约束）             |
-| autoMigrate   | true（启动时自动幂等初始化 `dou_bot_*` 框架表）       |
+| 字段          | 默认值 / 要求                                                 |
+| ------------- | ------------------------------------------------------------- |
+| type          | 必填，固定 `'sqlite'`                                         |
+| path          | 必填，数据库文件路径或 `':memory:'`（自动创建父目录）         |
+| busyTimeoutMs | 5000（锁等待毫秒数）                                          |
+| wal           | true（文件库自动启用 WAL 模式；外键约束在所有模式下始终开启） |
+| autoMigrate   | true（启动时自动幂等初始化 `dou_bot_*` 框架表）               |
 
 - 如需严格显式迁移，设置 `autoMigrate: false` 并在启动前调用 `await migrateDatabase({ type: 'sqlite', path })`。
 - 业务服务注入 `SqliteDatabase`，通过 `sqlite.raw`（原生 `DatabaseSync`）执行参数化 SQL，使用 `sqlite.transaction(db => ...)` 执行**同步**事务（支持嵌套 `SAVEPOINT`，禁止 `async` 回调）。不要手动调用 `sqlite.raw.close()`。
@@ -43,6 +43,7 @@ const app = await AppFactory.create(AppModule, {
 | type                           | 可选，`'postgres'`（缺省即走 PG）      |
 | host、user、database、password | 必填；空密码明确传 `''`                |
 | port                           | 5432                                   |
+| schema                         | `'dou_bot'`（框架表所在 schema）       |
 | max                            | 25，整个应用共用                       |
 | connectionTimeoutMs            | 5000                                   |
 | statementTimeoutMs             | 10000                                  |
@@ -77,7 +78,8 @@ CREATE TABLE bot_profiles (
 
 - 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`，不存储 `memberRole` 或私聊用户。
 - 业务通过注入只读令牌 `GroupMembers` 查询：`list(target, { limit?, offset? })`、`get(target, userId)`、`count(target)`；查询始终按 `ttlMs` 过滤过期记录。
-- 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架自动删除对应成员缓存并同步失效进程内写节流缓存（不阻断业务 `@On('GROUP_MEMBER_REMOVE')`）。
+- 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架在调用业务 `@On('GROUP_MEMBER_REMOVE')` 之前自动删除对应成员缓存并同步失效进程内写节流缓存；WS 模式默认 `intents` 不含退群事件，如需接收须具备开放平台权限并显式配置 `intents: (1 << 24) | (1 << 25) | (1 << 26)`（或使用 Webhook）。
+- 可通过 `AppOptions.groupMembers` 调整配置（见 [完整配置](./configuration.md#群活跃成员缓存)）：`enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
 - 存量 PostgreSQL 从 `1.2.x` 升级至 `1.3.0` 时，启动新版前重新执行一次 `migrateDatabase(database)` 即可平滑升级至 v2（SQLite 默认 `autoMigrate: true` 自动完成升级）。
 
 ## 保存与关闭边界

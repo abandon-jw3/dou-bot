@@ -20,7 +20,7 @@
 
 新增基于 Node 24 内置 `node:sqlite` 的单机持久化后端，与 PostgreSQL 双引擎并存且 100% 向后兼容：
 
-- **SQLite 后端**：`AppOptions.database` 支持 `{ type: 'sqlite', path, busyTimeoutMs?, wal?, autoMigrate? }`（兼容文件库与 `:memory:`），自动创建父目录、启用 WAL 与外键约束，并默认自动幂等初始化 `dou_bot_*` 框架表。
+- **SQLite 后端**：`AppOptions.database` 支持 `{ type: 'sqlite', path, busyTimeoutMs?, wal?, autoMigrate? }`（兼容文件库与 `:memory:`），自动创建父目录、始终开启外键约束、文件库默认启用 WAL，并默认自动幂等初始化 `dou_bot_*` 框架表。
 - **`SqliteDatabase` 依赖注入令牌**：业务服务可注入 `SqliteDatabase` 获取框架托管的原生 `DatabaseSync`（`.raw`）与同步事务封装（`.transaction()`，支持嵌套 `SAVEPOINT` 并拒绝 `async` 回调）。
 - **统一迁移与离线测试支持**：`migrateDatabase()` 同时支持 PostgreSQL 与 SQLite；`dou-bot/testing` 懒加载提供独立 `:memory:` `SqliteDatabase`，无需外置数据库即可完整测试业务 SQL。
 
@@ -50,4 +50,4 @@
 
 - 运行环境要求 Node.js `>=24.0.0 <25`（推荐 24.21.0），持久化支持内置 SQLite 或 PostgreSQL。
 - 消息和按钮权限取决于 QQ 账号配置；角色缺失时拒绝受角色限制的操作。
-- 群地址持久化到数据库；消息任务、对话、冷却和去重保存在内存中，不跨进程重启保留，关键业务需自行保证持久化与幂等。
+- 群地址、显式归属与近 30 天群活跃成员持久化到数据库；消息任务、对话、冷却和去重保存在内存中，不跨进程重启保留，关键业务需自行保证持久化与幂等。

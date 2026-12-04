@@ -10,7 +10,7 @@
 
 <<< @/../examples/prompt/app.module.ts
 
-- 每次 prompt 都要 `await`，处理器最后返回 `void`。
+- 每次 prompt 都要 `await`，处理器最后必须返回 `void`（调用 `prompt` 或 `reply` 后若再返回非 `undefined` 消息值，会报 `HANDLER_CONTRACT` 且不发送返回内容）。
 - 下一轮使用 `answer.message.prompt()`；回复使用 `answer.message.reply()`，引用最新输入。
 - 处理器结束后 Context 失效，不能用于长期任务。
 

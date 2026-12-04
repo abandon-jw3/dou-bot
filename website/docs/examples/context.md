@@ -2,7 +2,7 @@
 
 - 用 set 注册已准备的数据，用 provide 注册按需加载器。
 - 通过 ContextValue 注入参数，通过 ctx.state.get 在方法中读取。
-- 中间件仅演示本地数据；正式启动仍需框架的 PostgreSQL，离线测试不连接数据库。
+- 中间件仅演示本地数据；正式启动使用内置 SQLite 或 PostgreSQL 保存框架状态，离线测试不连接外部数据库。
 
 ## 添加到你的项目
 

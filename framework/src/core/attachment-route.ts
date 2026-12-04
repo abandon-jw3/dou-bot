@@ -30,7 +30,7 @@ export class AttachmentRoute {
   }
 
   select(attachments: readonly Attachment[]): readonly Attachment[] {
-    return attachments.filter((attachment) => this.matchesOne(attachment));
+    return Object.freeze(attachments.filter((attachment) => this.matchesOne(attachment)));
   }
 
   /** Admission needs only existence, not an allocated selection array. */

@@ -10,7 +10,7 @@
 - dispatch/enqueue 的第一个参数是 appId，messages 记录包含发送账号。
 - 验证同一事件 ID 在两个账号下独立，以及停止一个账号不影响另一个。
 - 完整断言见 [多机器人通知示例](../examples/multi-bot.md)。
-- 测试入口替换框架持久化与 QQ 网络；业务 SQL/HTTP 需提供自己的替身。
+- 测试入口替换框架持久化与 QQ 网络：注入 `SqliteDatabase` 的服务会自动获得独立的 `:memory:` 实例，可直接执行真实业务 SQL；PostgreSQL `Database` 与业务外部 HTTP 需提供自己的替身。
 
 ## 最小测试
 
@@ -81,7 +81,7 @@ const groupEvent = {
 - acknowledgments 保存 interactionId 与确认 code。
 - errors 保存 Error 与 ErrorContext；事件被接纳不代表业务成功。
 - enqueue 立即返回接纳状态；被接纳或去重的结果带 done。
-- dispatch 等待该事件对应的处理完成；flush 等待整个队列空闲。
+- dispatch 等待已接纳事件处理完成；仅触发群地址学习、活跃成员记录或无 `@On` 退群清理的观察型事件返回 `ignored`（无 `done`），断言 `GroupRoutes` / `GroupMembers` 前需调用 `await flush()`。
 
 - `respond` 可模拟 QQ 发送失败或限流；覆盖的请求不进入默认 messages 记录。
 - 自己的外部请求需另行替换，可通过 DI 注入测试数据源。

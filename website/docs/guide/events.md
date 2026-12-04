@@ -13,7 +13,7 @@
 
 ## 原始数据与类型
 
-- 通过 `@Ctx()` 注入 `QQEventContext`，可读 eventName、raw、receivedAt、signal、client。
+- 通过 `@Ctx()` 注入 `QQEventContext`，可读 appId、eventName、可选 eventId、raw、receivedAt、signal、client。
 - `raw.d` 默认为 unknown，读取前先检查结构。
 - 群普通消息为 GROUP_MESSAGE_CREATE，群 @ 消息为 GROUP_AT_MESSAGE_CREATE，私聊为 C2C_MESSAGE_CREATE。
 - 注册观察器不会增加 QQ 账号的事件权限。

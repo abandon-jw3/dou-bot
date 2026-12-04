@@ -78,8 +78,8 @@ export class ConfirmationController {
 ```
 
 - 注册到模块的 controllers。真实订单或管理操作还需检查操作者、当前业务状态和授权。
-- `@OnButton` 支持单个 ID、ID 数组或 `RegExp`（先匹配精确 ID，再按注册顺序匹配正则），可用 `@Route()` 读取实际 `buttonId`；`ctx.data` 是业务字符串，不自动解析 JSON，也不是权限凭证。
-- 按钮处理器直接返回消息或调用 `ctx.reply()` 会通过事件 `event_id` 发送被动回复（缺少 `event_id` 时报 `INVALID_STATE`）；需要主动发送时使用 `ctx.send()` 并返回 `void`。
+- `@OnButton` 支持单个 ID、ID 数组或 `RegExp`（先匹配精确 ID；正则跨控制器按模块导入与控制器注册顺序、同一控制器内按方法名字典序匹配，避免重叠正则），可用 `@Route()` 读取实际 `buttonId`；`ctx.data` 是业务字符串，不自动解析 JSON，也不是权限凭证。
+- 按钮处理器直接返回消息、调用 `ctx.reply()`、`onHandlerError` 返回 `reply`，以及按钮上的 Guard 拒绝 `message` 与 `@Cooldown` 提示，在事件携带 `event_id` 时均通过 `event_id` 发送被动回复（直接返回或调用 `ctx.reply()` 时缺少 `event_id` 报 `INVALID_STATE`）；需要主动发送时使用 `ctx.send()` 并返回 `void`。
 - link 打开链接；command 发送包含应用前缀的命令，不进入 OnButton。
 - 群管理者按钮用 `permission: { type: 'managers' }`，仅发到群聊；不据此推断操作者的 Role。
 - 默认自动确认只表示“收到点击”。manual 模式进入处理器后调用 `await ctx.ack()`；Guard/冷却拒绝时框架会补偿确认。
@@ -103,5 +103,5 @@ export class ConfirmationController {
 - `@On('事件名')` 适合观察 QQ 原始事件，参数使用 `@Ctx() ctx: QQEventContext`，返回 void。
 - 原始 On 不执行入口 Guard、中间件或冷却，也没有消息 reply；自动处理文件用 OnAttachment。
 - 外部请求传入 `ctx.signal` 并等待完成；执行结束后不再使用旧 Context。
-- 异常处理推荐在应用入口配置 `AppOptions.onHandlerError(error, context)`：返回消息或 `{ reply?, report? }` 统一映射业务提示（`report: false`）与通用兜底文案，避免在每个控制器重复 `try/catch`；未知异常仍交给 `onError` 或日志，不将凭证、完整响应或堆栈发到聊天中。
+- 异常处理推荐在应用入口配置 `AppOptions.onHandlerError(error, context)`：返回消息或 `{ reply?, report? }` 统一映射业务提示（`report: false`）与通用兜底文案（同时覆盖 `middleware`/`guard`/`context`/`cooldown` 阶段故障，参数解析错误由 `invalidInput` 独立控制）；未知异常仍交给 `onError` 或日志，不将凭证、完整响应或堆栈发到聊天中。
 - 若处理器内已手动 `ctx.reply()`，框架不会再发送 `onHandlerError` 的 `reply` 避免重复回复。

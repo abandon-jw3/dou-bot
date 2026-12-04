@@ -5,13 +5,13 @@
 
 ## 消息助手
 
-| API                         | 参数与默认                             | 返回            |
-| --------------------------- | -------------------------------------- | --------------- |
-| text(content)               | 文本字符串                             | TextMessage     |
-| image(source, options?)     | ImageSource；options.caption 可选      | ImageMessage    |
-| markdown(content, options?) | 原始 Markdown；options.keyboard 可选   | MarkdownMessage |
-| keyboard(rows)              | 非空二维按钮数组；每行 1～5 个按钮     | Keyboard        |
-| keyboard(btns, perRow?)     | 一维按钮数组；行宽默认 1，也可按行指定 | Keyboard        |
+| API                         | 参数与默认                                              | 返回            |
+| --------------------------- | ------------------------------------------------------- | --------------- |
+| text(content)               | 文本字符串                                              | TextMessage     |
+| image(source, options?)     | ImageSource；options.caption 可选                       | ImageMessage    |
+| markdown(content, options?) | 原始 Markdown；options.keyboard 可选                    | MarkdownMessage |
+| keyboard(rows)              | 非空二维按钮数组；每行 1～5 个按钮                      | Keyboard        |
+| keyboard(btns, perRow?)     | 非空一维按钮数组；行宽默认 1（1～5 整数），也可按行指定 | Keyboard        |
 
 - MessageInput 是 string 或上述三类消息对象。
 - ImageSource 是 HTTP(S) URL、Uint8Array 或 UploadedImage；字符串不表示文件路径。
@@ -27,7 +27,7 @@
 | button.command(label, command, options?)    | 命令文本；options.enter 默认 false | KeyboardButton |
 | button.callback(id, label, data?, options?) | 回调 ID；data 默认空字符串         | KeyboardButton |
 
-- ButtonOptions 可指定 id、visitedLabel、style、permission。
+- ButtonOptions 可指定 id（同一键盘内唯一）、visitedLabel、style、permission。
 - callback 的 ID 已经由首参提供，其 CallbackButtonOptions 不允许再指定 id。
 - visitedLabel 默认为原 label；显式空字符串会保留。
 - style 为 secondary（默认）或 primary。
@@ -40,7 +40,7 @@
 
 - 目标为 `{ scene: 'group', groupId }` 或 `{ scene: 'private', userId }`，身份均为对应场景的 OpenID。
 - RequestOptions 提供 signal、timeoutMs。
-- SendOptions 在此基础上可提供 reply: `{ messageId, sequence }`。
+- SendOptions 在此基础上可提供 reply: `{ messageId, sequence }`（引用消息，`sequence` 为正整数）或 `{ eventId }`（按钮事件被动回复）。
 - 一般回复优先使用 ctx.reply，让框架管理引用和序号；手动传入引用时由调用者保证其属于正确会话。
 
 ## UploadedImage 与 SendResult

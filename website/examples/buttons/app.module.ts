@@ -15,14 +15,11 @@ export class ButtonController {
     });
   }
   @OnButton('docs:confirm')
-  async confirm(@Ctx() ctx: ButtonContext): Promise<void> {
-    // 默认 auto 已确认收到事件。回调 data 是不可信输入，需要业务自己检查。
-    if (ctx.data !== 'confirm') {
-      await ctx.send('不认识的操作。');
-      return;
-    }
-    // 按钮上下文没有 reply；普通 send 能否发送仍由 QQ 平台权限决定。
-    await ctx.send('确认成功。');
+  confirm(@Ctx() ctx: ButtonContext): string {
+    // 默认 auto 已确认收到事件；回调 data 是不可信输入，需业务自行检查。
+    // 直接返回消息或调用 ctx.reply() 均通过按钮事件 event_id 被动回复。
+    if (ctx.data !== 'confirm') return '不认识的操作。';
+    return '确认成功。';
   }
 }
 @Module({ controllers: [ButtonController] })

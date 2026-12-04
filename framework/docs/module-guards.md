@@ -43,7 +43,7 @@ export class SettingsController {
 - 规则累加，方法不能放宽模块或类限制；重复声明会重复执行。
 - 覆写方法需重新声明路由，方法级规则使用新声明。
 - 原始 On 不受这条链保护，也不能直接声明 Guard 或 Cooldown。
-- 帮助列表不按 Guard 隐藏命令；HelpModule 有独立的模块范围。
+- 命令帮助查询不按 Guard 隐藏命令；HelpModule 有独立的模块范围。
 
 ## 模块类装饰器写法
 
