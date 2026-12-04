@@ -32,22 +32,9 @@ export class CommandCatalog {
     const usage = entry.arguments.help().usage;
     return `用法：${this.prefix}${entry.metadata.name}${usage ? ` ${usage}` : ''}`;
   }
-  render(name?: string): string {
-    if (name === undefined) {
-      const entries = [...new Set(this.entries.values())].sort((a, b) =>
-        a.metadata.name < b.metadata.name ? -1 : a.metadata.name > b.metadata.name ? 1 : 0,
-      );
-      return [
-        '可用命令：',
-        ...entries.map(
-          ({ metadata }) =>
-            `${this.prefix}${metadata.name}${metadata.options.description ? `：${metadata.options.description}` : ''}`,
-        ),
-        `使用 ${this.prefix}help <命令名> 查看详细用法。`,
-      ].join('\n');
-    }
+  render(name: string): string {
     const entry = this.entries.get(name);
-    if (!entry) return `未找到该命令。使用 ${this.prefix}help 查看命令列表。`;
+    if (!entry) return '未找到该命令。';
     const { metadata, arguments: arguments_ } = entry;
     const aliases = metadata.options.aliases ?? [];
     return [
@@ -65,12 +52,12 @@ export class CommandCatalog {
 class HelpController {
   constructor(@Inject(COMMAND_CATALOG) private readonly catalog: CommandCatalog) {}
 
-  @Command('help', { aliases: ['帮助'], description: '查看命令列表或指定命令的用法' })
-  help(@Arg(0, { name: '命令名' }) name?: string): string {
+  @Command('help', { description: '查看指定命令的用法' })
+  help(@Arg(0, { name: '命令名', required: true }) name: string): string {
     return this.catalog.render(name);
   }
 }
 
-/** Import explicitly to register help / 帮助. Normal route-conflict rules apply. */
+/** Import explicitly to register help. Normal route-conflict rules apply. */
 @Module({ controllers: [HelpController] })
 export class HelpModule {}

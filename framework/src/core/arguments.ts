@@ -307,9 +307,8 @@ function optionLike(token: ArgumentToken): boolean {
 function usage(parameter: CompiledParameter): string | undefined {
   switch (parameter.kind) {
     case 'arg':
-      return parameter.required ? `<${parameter.name}>` : `[${parameter.name}]`;
     case 'slot':
-      return parameter.required ? `<${parameter.name}·无序>` : `[${parameter.name}·无序]`;
+      return parameter.required ? `<${parameter.name}>` : `[${parameter.name}]`;
     case 'option': {
       const value = parameter.type === 'boolean' ? '' : ` <${parameter.name}>`;
       return parameter.required ? `--${parameter.key}${value}` : `[--${parameter.key}${value}]`;

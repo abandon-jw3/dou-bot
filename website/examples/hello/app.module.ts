@@ -4,7 +4,7 @@ import { GREETING_SETTINGS, GreetingService } from './greeting.service.ts';
 import type { GreetingSettings } from './greeting.service.ts';
 
 @Module({
-  imports: [HelpModule], // 显式启用 /help 和 /帮助。
+  imports: [HelpModule], // 显式启用 /help。
   providers: [
     GreetingService,
     {

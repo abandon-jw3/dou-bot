@@ -59,13 +59,13 @@ try {
     '状态 梦江南',
     '状态 双梦',
     '状态 梦江南 双梦',
-    '帮助 状态',
+    'help 状态',
     '查询 北京 天气',
     '查询 天气 北京',
     '查询 今天 天气 北京 详细',
     '查 北京 空气质量 "未来 三天" --page 2 -d',
     '查询 北京 上海 天气',
-    '帮助 查询',
+    'help 查询',
   ];
   for (const [index, content] of inputs.entries()) {
     await harness.dispatch({

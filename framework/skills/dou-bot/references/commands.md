@@ -80,7 +80,7 @@ export function City(): ParameterDecorator {
 
 ## 帮助与错误提示
 
-- 模块 imports 加入 `HelpModule`，用户可发送 `/help 查询` 或 `/帮助 查询`；help 参数不再带前缀。
+- 模块 imports 加入 `HelpModule`，用户可发送 `/help 查询` 查看单个命令用法；命令名必填且不带前缀（不带参数不会列出全部命令）。
 - 用 `name`、`description`、`choices` 写清含义；继承后覆写处理器时重新声明路由。
 - 设置 `commands.invalidInput: 'reply'` 自动回复输入错误；默认 report 只上报。
 - 业务异常与兜底回复推荐统一配置 `AppOptions.onHandlerError`（返回消息或 `{ reply?, report? }`），不在每个控制器方法里重复写 `try/catch`；未知异常同时交给 `onError` 或日志。

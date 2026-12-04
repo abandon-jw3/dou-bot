@@ -59,7 +59,7 @@ await test('complete business module combines City, permission DI, slots, option
   assert.match(h.messages[6]!.payload.content!, /上海 天气/u);
   assert.match(h.messages[7]!.payload.content!, /刷新太快/u);
   assert.equal(h.acknowledgments.length, 3);
-  await send('帮助 查');
+  await send('help 查');
   assert.match(h.messages[8]!.payload.content!, /用法：查询/u);
   assert.equal(h.errors.length, 1);
 });

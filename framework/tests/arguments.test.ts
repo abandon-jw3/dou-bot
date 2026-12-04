@@ -571,21 +571,24 @@ await test('HelpModule is opt-in, per-app, derived from declarations, and aliase
   await without.app.start();
   assert.equal(await without.dispatch(message('/help')), 'ignored');
   const apps = await Promise.all(
-    ['', '!'].map((prefix) => createTestApplication(Root, { commands: { prefix } })),
+    ['', '!'].map((prefix) =>
+      createTestApplication(Root, { commands: { prefix, invalidInput: 'reply' } }),
+    ),
   );
   for (const [index, harness] of apps.entries()) {
     t.after(() => harness.app.close());
     const prefix = index === 0 ? '' : '!';
     await harness.app.start();
-    await harness.dispatch(message(`${prefix}帮助`));
-    assert.match(
-      harness.messages[0]!.payload.content!,
-      new RegExp(`${prefix}查询：查询城市信息`, 'u'),
+    assert.equal(await harness.dispatch(message(`${prefix}帮助 查询`)), 'ignored');
+    await harness.dispatch(message(`${prefix}help`));
+    assert.equal(
+      harness.messages[0]!.payload.content,
+      `缺少必填参数：命令名\n用法：${prefix}help <命令名>`,
     );
-    assert.equal(harness.messages[0]!.payload.content!.split('查询城市信息').length, 2);
+    assert.equal(harness.errors.length, 1);
     await harness.dispatch(message(`${prefix}help 查`));
     const details = harness.messages[1]!.payload.content!;
-    assert.ok(details.startsWith(`用法：${prefix}查询 <城市·无序> [--page <页码>] [备注...]`));
+    assert.ok(details.startsWith(`用法：${prefix}查询 <城市> [--page <页码>] [备注...]`));
     for (const part of [
       '--page / -p',
       '默认 1',
@@ -597,9 +600,15 @@ await test('HelpModule is opt-in, per-app, derived from declarations, and aliase
     ])
       assert.ok(details.includes(part));
     await harness.dispatch(message(`${prefix}help unknown`));
-    assert.match(harness.messages[2]!.payload.content!, /未找到/u);
-    assert.equal(harness.errors.length, 0);
+    assert.equal(harness.messages[2]!.payload.content, '未找到该命令。');
+    assert.equal(harness.errors.length, 1);
   }
+  const silent = await createTestApplication(Root);
+  t.after(() => silent.app.close());
+  await silent.app.start();
+  await silent.dispatch(message('/help'));
+  assert.equal(silent.messages.length, 0);
+  assert.equal(silent.errors.length, 1);
 });
 
 await test('invalid schemas and duplicate definitions fail before provider construction', async () => {
