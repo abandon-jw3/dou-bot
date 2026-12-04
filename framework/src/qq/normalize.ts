@@ -174,17 +174,21 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
     };
   }
   if (raw.t === 'INTERACTION_CREATE') {
-    if (!isRecord(data) || !isRecord(data.data) || !isRecord(data.data.resolved))
-      return invalid('Invalid interaction');
-    if (data.chat_type !== 1 && data.chat_type !== 2)
+    if (!isRecord(data)) return invalid('Invalid interaction');
+    if (
+      (data.chat_type !== 1 && data.chat_type !== 2) ||
+      (data.type !== undefined && data.type !== 11)
+    )
       return { status: 'ok', event: { kind: 'event', raw, receivedAt } };
+    if (!isRecord(data.data) || !isRecord(data.data.resolved))
+      return invalid('Invalid interaction');
     const scene = data.chat_type === 1 ? 'group' : 'private';
     const resolved = data.data.resolved;
     const userId =
       id(scene === 'group' ? data.group_member_openid : data.user_openid) ?? id(resolved.user_id);
     const interactionId = id(data.id);
     const buttonId = id(resolved.button_id);
-    const groupId = id(data.group_openid);
+    const groupId = id(data.group_id) ?? id(data.group_openid);
     if (
       !userId ||
       !interactionId ||

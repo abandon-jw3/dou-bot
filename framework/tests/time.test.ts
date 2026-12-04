@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { Command, Controller, Ctx, Injectable, Module } from '../src/index.js';
 import type { MessageContext, QQDispatch } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
-import { resolveOptions } from '../src/core/config.js';
 import { ErrorReporter } from '../src/core/logging.js';
 import { FrameworkError, QQApiError } from '../src/core/errors.js';
 import { bounded } from '../src/core/utils.js';
@@ -11,7 +10,7 @@ import { HttpRuntime } from '../src/qq/http.js';
 import type { FetchPort } from '../src/qq/http.js';
 import { TokenManager } from '../src/qq/token.js';
 import { HttpQQApi } from '../src/qq/api.js';
-import { deferred } from './helpers.js';
+import { deferred, resolveOptions } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };

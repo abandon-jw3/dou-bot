@@ -14,7 +14,13 @@ import type {
 import type { ResolvedOptions } from '../core/config.js';
 import { FrameworkError } from '../core/errors.js';
 import { isRecord } from '../core/utils.js';
-import { assertKeyboardScene, copyTarget, prepareMessage, targetKey } from '../message/index.js';
+import {
+  assertKeyboardScene,
+  copyReply,
+  copyTarget,
+  prepareMessage,
+  targetKey,
+} from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import { HttpQQApi } from './api.js';
 import { systemClock } from '../core/clock.js';
@@ -38,11 +44,14 @@ export class DefaultQQClient extends QQClient {
   ): Promise<SendResult> {
     if (!isRecord(options))
       throw new FrameworkError('HANDLER_CONTRACT', 'Send options must be an object');
+    const reply = copyReply(options.reply);
+    const { reply: _reply, ...rest } = options;
+    void _reply;
     // Keep one cancellation source across upload and send, even if the caller reuses its object.
-    options = { ...options };
+    const copied: SendOptions = { ...rest, ...(reply === undefined ? {} : { reply }) };
     const target = copyTarget(targetInput);
     const message = prepareMessage(input, this.options.api.maxUploadBytes);
-    return this.sendPreparedMessage(target, message, options);
+    return this.sendPreparedMessage(target, message, copied);
   }
   /** Internal path: target/message/options are owned snapshots; preserve bytes through upload and send. */
   async sendPreparedMessage(

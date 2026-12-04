@@ -34,7 +34,7 @@ if (metadata.channel === 'source') {
     `https://registry.npmjs.org/dou-bot/-/dou-bot-${metadata.version}.tgz`,
   );
 }
-const sdkRoot = resolve(root, 'node_modules/dou-bot');
+const sdkRoot = await realpath(resolve(root, 'node_modules/dou-bot'));
 const installed = JSON.parse(await readFile(resolve(sdkRoot, 'package.json'), 'utf8'));
 assert.equal(installed.name, metadata.package);
 assert.equal(installed.version, metadata.version);

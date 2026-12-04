@@ -1,10 +1,26 @@
-import { realpath, rm } from 'node:fs/promises';
-import { resolve, relative, isAbsolute } from 'node:path';
+import { access, realpath, rm } from 'node:fs/promises';
+import { dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url));
+
+export async function resolveNpmCli() {
+  const executable = await realpath(process.execPath);
+  for (const candidate of [
+    process.env.npm_execpath,
+    resolve(dirname(executable), 'node_modules/npm/bin/npm-cli.js'),
+    resolve(dirname(executable), '../lib/node_modules/npm/bin/npm-cli.js'),
+  ]) {
+    if (!candidate?.endsWith('npm-cli.js')) continue;
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {}
+  }
+  throw new Error('Cannot locate the npm CLI; run this command through npm.');
+}
 
 export async function removeBuildDirectory(name) {
   if (!['dist', '.test-build', 'coverage'].includes(name))

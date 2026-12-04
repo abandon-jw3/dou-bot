@@ -20,6 +20,8 @@ function operation(url: string): DiagnosticsOperation {
   return 'other';
 }
 
+const httpTimeoutError = () => new FrameworkError('TRANSPORT', 'QQ HTTP request timed out');
+
 export type FetchPort = typeof globalThis.fetch;
 export class HttpRuntime {
   private state: 'open' | 'draining' | 'closed' = 'open';
@@ -76,6 +78,7 @@ export class HttpRuntime {
         deadline,
         signal,
         this.clock,
+        httpTimeoutError,
       );
       headers?.end(response.ok ? 'success' : 'rejected');
       body = this.observer?.start('qq.http.body', total?.context ?? context, signal);
@@ -87,7 +90,13 @@ export class HttpRuntime {
       let bytes = 0;
       if (reader) {
         while (true) {
-          const result = await bounded(reader.read(), deadline, signal, this.clock);
+          const result = await bounded(
+            reader.read(),
+            deadline,
+            signal,
+            this.clock,
+            httpTimeoutError,
+          );
           if (result.done) break;
           bytes += result.value.byteLength;
           if (bytes > this.options.api.maxResponseBytes)
@@ -106,8 +115,6 @@ export class HttpRuntime {
       total?.fail(error, signal);
       controller.abort(error);
       if (reader) reader.cancel(error).catch(() => {});
-      if (error instanceof FrameworkError && error.code === 'SHUTDOWN_TIMEOUT')
-        throw new FrameworkError('TRANSPORT', 'QQ HTTP request timed out');
       throw error;
     } finally {
       headers?.end();

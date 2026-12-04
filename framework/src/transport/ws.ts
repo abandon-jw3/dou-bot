@@ -14,6 +14,9 @@ import type { Clock, Timer } from '../core/clock.js';
 
 export type SocketFactory = (url: string, options: ClientOptions) => WebSocket;
 
+const FATAL_WS_CODES = new Set([4010, 4012, 4013, 4014, 4914, 4915]);
+const connectTimeoutError = () => new FrameworkError('TRANSPORT', 'QQ WebSocket connect timed out');
+
 export class WsTransport implements Transport {
   private readonly settings: ResolvedWsTransport;
   private readonly controller = new AbortController();
@@ -79,6 +82,7 @@ export class WsTransport implements Transport {
     let attempts = 0;
     while (!this.controller.signal.aborted) {
       attempts++;
+      let fatal = false;
       try {
         if (this.pressured) {
           await this.execution.waitForCapacity(this.controller.signal);
@@ -87,9 +91,11 @@ export class WsTransport implements Transport {
         await this.connect();
       } catch (error) {
         if (this.controller.signal.aborted) break;
+        fatal = Boolean((error as { fatal?: boolean })?.fatal);
         this.reporter.report(error, { phase: 'transport', appId: this.config.appId });
+        if (fatal && !this.everReady) throw error;
       }
-      if (this.controller.signal.aborted) break;
+      if (this.controller.signal.aborted || fatal) break;
       if (!this.everReady && attempts >= this.settings.retry.initialAttempts)
         throw new FrameworkError('TRANSPORT', 'QQ initial connection attempts exhausted');
       if (this.everReady) this.status('reconnecting');
@@ -108,12 +114,27 @@ export class WsTransport implements Transport {
   private async connect(): Promise<void> {
     const signal = this.controller.signal;
     const deadline = this.clock.monotonic() + this.settings.connectTimeoutMs;
-    const accessToken = await bounded(this.tokens.getToken(), deadline, signal, this.clock);
+    const accessToken = await bounded(
+      this.tokens.getToken(),
+      deadline,
+      signal,
+      this.clock,
+      connectTimeoutError,
+    );
     if (
       !this.settings.gatewayUrl &&
       (!this.cachedGateway || this.cachedGateway.expiresAt <= this.clock.monotonic())
     ) {
-      const gateway = await bounded(this.api.getGateway({ signal }), deadline, signal, this.clock);
+      const gateway = await bounded(
+        this.api.getGateway({
+          signal,
+          timeoutMs: Math.max(1, Math.floor(deadline - this.clock.monotonic())),
+        }),
+        deadline,
+        signal,
+        this.clock,
+        connectTimeoutError,
+      );
       this.cachedGateway = { url: gateway.url, expiresAt: this.clock.monotonic() + 60000 };
     }
     const url = this.settings.gatewayUrl ?? this.cachedGateway?.url;
@@ -130,12 +151,15 @@ export class WsTransport implements Transport {
     const generation = ++this.generation;
     await new Promise<void>((resolve, reject) => {
       let heartbeat: Timer | undefined;
+      let heartbeatInterval = 0;
       let closingTimer: Timer | undefined;
       let pendingAck = false;
       let hello = false;
       let identified = false;
+      let identifiedToken = accessToken;
       let resuming = false;
       let closing = false;
+      let cleanReconnect = false;
       let ready = false;
       let failure: unknown;
       const current = () => !closing && !signal.aborted && generation === this.generation;
@@ -148,6 +172,10 @@ export class WsTransport implements Transport {
         socket.close();
         closingTimer = this.clock.timeout(() => socket.terminate(), this.settings.closeTimeoutMs);
       };
+      const requestReconnect = () => {
+        cleanReconnect = true;
+        shutdown();
+      };
       const startup = this.clock.timeout(
         () => shutdown(new FrameworkError('TRANSPORT', 'QQ READY handshake timed out')),
         Math.max(1, deadline - this.clock.monotonic()),
@@ -158,6 +186,11 @@ export class WsTransport implements Transport {
           if (error) shutdown(error);
         });
       };
+      const scheduleHeartbeat = () => {
+        heartbeat?.cancel();
+        if (!current() || heartbeatInterval <= 0) return;
+        heartbeat = this.clock.timeout(() => beat(), heartbeatInterval);
+      };
       const beat = (forced = false) => {
         if (pendingAck && !forced) {
           shutdown(new FrameworkError('TRANSPORT', 'QQ heartbeat acknowledgment timed out'));
@@ -165,6 +198,7 @@ export class WsTransport implements Transport {
         }
         send({ op: 1, [this.settings.heartbeatSequenceField]: this.received });
         pendingAck = true;
+        scheduleHeartbeat();
       };
       const receive = async (data: RawData) => {
         if (!current()) return;
@@ -197,8 +231,15 @@ export class WsTransport implements Transport {
           )
             throw new FrameworkError('PROTOCOL', 'Invalid gateway HELLO');
           hello = true;
-          const token = await bounded(this.tokens.getToken(), deadline, signal, this.clock);
+          const token = await bounded(
+            this.tokens.getToken(),
+            deadline,
+            signal,
+            this.clock,
+            connectTimeoutError,
+          );
           if (!current()) return;
+          identifiedToken = token;
           resuming = Boolean(this.sessionId);
           send(
             resuming
@@ -212,12 +253,14 @@ export class WsTransport implements Transport {
                 },
           );
           identified = true;
-          heartbeat = this.clock.interval(() => beat(), payload.d.heartbeat_interval);
+          heartbeatInterval = payload.d.heartbeat_interval;
+          scheduleHeartbeat();
         } else if (payload.op === 11) {
           pendingAck = false;
           this.reporter.logger.debug('QQ heartbeat acknowledged');
-        } else if (payload.op === 1) beat(true);
-        else if (payload.op === 7) shutdown();
+        } else if (payload.op === 1) {
+          if (identified) beat(true);
+        } else if (payload.op === 7) requestReconnect();
         else if (payload.op === 9) {
           if (this.sessionId)
             this.reporter.logger.warn('QQ session rejected; event continuity cannot be confirmed');
@@ -274,8 +317,8 @@ export class WsTransport implements Transport {
           const result = this.execution.accept(payload, bytes.length, context);
           if (result.status === 'overloaded') {
             this.pressured = true;
-            shutdown();
-          } else if (result.status === 'stopping' || result.status === 'failed') shutdown();
+            requestReconnect();
+          } else if (result.status === 'stopping' || result.status === 'failed') requestReconnect();
           else if (payload.t !== 'RESUMED')
             this.accepted = Math.max(this.accepted ?? 0, payload.s ?? 0);
         }
@@ -297,6 +340,10 @@ export class WsTransport implements Transport {
         heartbeat?.cancel();
         signal.removeEventListener('abort', abort);
         if (this.socket === socket) this.socket = undefined;
+        if (code === 4004) {
+          this.tokens.invalidate(accessToken);
+          this.tokens.invalidate(identifiedToken);
+        }
         if (code > 4000 && ![4008, 4009].includes(code)) {
           if (this.sessionId)
             this.reporter.logger.warn(
@@ -306,6 +353,11 @@ export class WsTransport implements Transport {
           this.sessionId = '';
           this.received = null;
           this.accepted = null;
+        }
+        if (!failure && !signal.aborted && !cleanReconnect && (!ready || code >= 4000)) {
+          const closeError = new FrameworkError('TRANSPORT', `QQ WebSocket closed (${code})`);
+          if (FATAL_WS_CODES.has(code)) Object.assign(closeError, { fatal: true });
+          failure = closeError;
         }
         if (failure && !signal.aborted) reject(errorOf(failure));
         else resolve();

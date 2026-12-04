@@ -5,11 +5,10 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { Command, Controller, Module } from '../src/index.js';
 import type { DiagnosticsOptions, ErrorContext, WebhookTransportOptions } from '../src/index.js';
-import { resolveOptions } from '../src/core/config.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { WebhookVerifier } from '../src/transport/webhook.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, serve, until } from './helpers.js';
+import { deferred, resolveOptions, serve, until } from './helpers.js';
 
 const secret = '0123456789abcdef';
 const key = createPrivateKey({

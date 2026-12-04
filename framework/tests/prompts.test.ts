@@ -24,8 +24,7 @@ import type {
 } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { Admission } from '../src/core/execution.js';
-import { resolveOptions } from '../src/core/config.js';
-import { deferred } from './helpers.js';
+import { deferred, resolveOptions } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
 let next = 0;

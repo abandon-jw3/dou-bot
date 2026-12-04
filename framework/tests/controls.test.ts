@@ -28,8 +28,7 @@ import type {
 import { createTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { CooldownStore } from '../src/core/cooldown.js';
-import { resolveOptions } from '../src/core/config.js';
-import { deferred, until } from './helpers.js';
+import { deferred, resolveOptions, until } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
 let next = 0;

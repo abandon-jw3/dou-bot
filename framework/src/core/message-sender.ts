@@ -11,7 +11,7 @@ import type { OutboundQueue } from './outbound.js';
 import { addressId } from './group-routes.js';
 import { bounded, isRecord } from './utils.js';
 import { errorOf, FrameworkError } from './errors.js';
-import { prepareMessage } from '../message/index.js';
+import { copyReply, prepareMessage } from '../message/index.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 
 export class Sender extends MessageSender {
@@ -47,11 +47,12 @@ export class Sender extends MessageSender {
       const copied = { ...target };
       destination = copied.appId;
       const message = prepareMessage(input, this.maxUpload);
+      const reply = copyReply(options.reply);
+      const { reply: _reply, ...rest } = options;
+      void _reply;
       const send: SendOptions = {
-        ...options,
-        ...(options.reply
-          ? { reply: { ...(options.reply as NonNullable<SendOptions['reply']>) } }
-          : {}),
+        ...rest,
+        ...(reply === undefined ? {} : { reply }),
       };
       if (copied.scene === 'group') addressId(copied.groupId);
       else if (copied.scene === 'private') addressId(copied.userId);

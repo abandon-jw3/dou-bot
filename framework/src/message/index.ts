@@ -8,11 +8,12 @@ import type {
   MarkdownMessage,
   MessageInput,
   MessageTarget,
-  OutgoingMessage,
   QQKeyboardPayload,
+  ReplyReference,
   TextMessage,
   UploadedImage,
 } from '../contracts.js';
+import { keys } from '../core/config-validation.js';
 import { FrameworkError } from '../core/errors.js';
 import { isRecord } from '../core/utils.js';
 
@@ -58,6 +59,26 @@ export function copyTarget(target: MessageTarget): MessageTarget {
   if (target.scene === 'private')
     return { scene: 'private', userId: string(target.userId, 'userId') };
   return bad('Unknown target scene');
+}
+export function copyReply(reply: unknown): ReplyReference | undefined {
+  if (reply === undefined) return undefined;
+  keys(reply, ['messageId', 'sequence', 'eventId'], 'reply reference', 'HANDLER_CONTRACT');
+  const hasMessage = reply.messageId !== undefined || reply.sequence !== undefined;
+  const hasEvent = reply.eventId !== undefined;
+  if (hasMessage === hasEvent) bad('Invalid reply reference');
+  if (hasEvent) {
+    if (typeof reply.eventId !== 'string' || !reply.eventId) bad('Invalid reply reference');
+    return { eventId: reply.eventId };
+  }
+  if (
+    typeof reply.messageId !== 'string' ||
+    !reply.messageId ||
+    typeof reply.sequence !== 'number' ||
+    !Number.isSafeInteger(reply.sequence) ||
+    reply.sequence <= 0
+  )
+    bad('Invalid reply reference');
+  return { messageId: reply.messageId, sequence: reply.sequence };
 }
 export const targetKey = (target: MessageTarget): string =>
   `${target.scene}\0${target.scene === 'group' ? target.groupId : target.userId}`;
@@ -114,13 +135,20 @@ export const button = {
     label: string,
     command: string,
     options?: ButtonOptions & { enter?: boolean },
-  ): KeyboardButton => ({
-    type: 'command',
-    label,
-    command,
-    enter: options?.enter ?? false,
-    ...(options === undefined ? {} : { options }),
-  }),
+  ): KeyboardButton => {
+    if (options !== undefined && !isRecord(options)) bad('Invalid button options');
+    const enter = options === undefined || options.enter === undefined ? false : options.enter;
+    if (typeof enter !== 'boolean') bad('Button enter must be boolean');
+    const { enter: _enter, ...rest } = options ?? {};
+    void _enter;
+    return {
+      type: 'command',
+      label,
+      command,
+      enter,
+      ...(options === undefined ? {} : { options: rest }),
+    };
+  },
   callback: (
     id: string,
     label: string,
@@ -136,7 +164,7 @@ export const button = {
 };
 
 export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
-  if (!isRecord(value)) bad('Invalid keyboard');
+  keys(value, ['kind', 'rows', 'id'], 'keyboard', 'HANDLER_CONTRACT');
   if (value.id !== undefined) bad('Template keyboards are not supported');
   if (value.kind !== 'inline' || !Array.isArray(value.rows) || value.rows.length === 0)
     bad('Keyboard requires rows');
@@ -149,16 +177,33 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
         return {
           buttons: Array.from(row, (item: KeyboardButton) => {
             if (!isRecord(item)) bad('Invalid button');
+            if (item.type === 'link')
+              keys(item, ['type', 'label', 'url', 'options'], 'button', 'HANDLER_CONTRACT');
+            else if (item.type === 'callback')
+              keys(item, ['type', 'id', 'label', 'data', 'options'], 'button', 'HANDLER_CONTRACT');
+            else if (item.type === 'command')
+              keys(
+                item,
+                ['type', 'label', 'command', 'enter', 'options'],
+                'button',
+                'HANDLER_CONTRACT',
+              );
+            else return bad('Invalid button type');
             const label = string(item.label, 'button label');
             const options = item.options ?? {};
-            if (!isRecord(options)) bad('Invalid button options');
+            keys(
+              options,
+              ['id', 'visitedLabel', 'style', 'permission'],
+              'button options',
+              'HANDLER_CONTRACT',
+            );
             const id =
               item.type === 'callback'
                 ? string(item.id, 'callback id')
                 : options.id === undefined
                   ? undefined
                   : string(options.id, 'button id');
-            if (item.type === 'callback' && 'id' in options)
+            if (item.type === 'callback' && options.id !== undefined)
               bad('Callback options cannot override its id');
             if (id !== undefined) {
               if (seen.has(id)) bad(`Duplicate keyboard button id ${id}`);
@@ -178,6 +223,12 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
                 permission.type !== 'managers')
             )
               bad('Invalid button permission');
+            keys(
+              permission,
+              permission.type === 'users' ? ['type', 'userIds'] : ['type'],
+              'button permission',
+              'HANDLER_CONTRACT',
+            );
             let userIds: string[] | undefined;
             if (permission.type === 'users') {
               if (!Array.isArray(permission.userIds) || !permission.userIds.length)
@@ -302,7 +353,8 @@ export function prepareMessage(input: MessageInput, maxUploadBytes = 10485760): 
   if (input.kind === 'markdown') {
     if (!isRecord(input.body)) bad('Invalid Markdown body');
     const body = input.body;
-    if ('templateId' in body || 'params' in body) bad('Template Markdown is not supported');
+    if (body.templateId !== undefined || body.params !== undefined)
+      bad('Template Markdown is not supported');
     const content = string(body.content, 'Markdown content');
     const encoded = input.keyboard === undefined ? undefined : encodeKeyboard(input.keyboard);
     return {
@@ -314,31 +366,6 @@ export function prepareMessage(input: MessageInput, maxUploadBytes = 10485760): 
         (encoded === undefined ? 0 : Buffer.byteLength(JSON.stringify(encoded))) +
         128,
     };
-  }
-  return bad('Unknown message kind');
-}
-
-export function snapshotMessage(input: MessageInput, maxUploadBytes = 10485760): OutgoingMessage {
-  if (typeof input === 'string') return text(string(input, 'text'));
-  if (!isRecord(input)) bad('Handler must return a message or undefined');
-  if (input.kind === 'text') return text(string(input.content, 'text'));
-  if (input.kind === 'image') {
-    const { source } = snapshotImageSource(input.source, maxUploadBytes);
-    return image(
-      source,
-      input.caption === undefined ? {} : { caption: string(input.caption, 'caption', true) },
-    );
-  }
-  if (input.kind === 'markdown') {
-    if (!isRecord(input.body)) bad('Invalid Markdown body');
-    const body = input.body;
-    if ('templateId' in body || 'params' in body) bad('Template Markdown is not supported');
-    let result = markdown(string(body.content, 'Markdown content'));
-    if (input.keyboard !== undefined) {
-      encodeKeyboard(input.keyboard);
-      result = { ...result, keyboard: structuredClone(input.keyboard) };
-    }
-    return result;
   }
   return bad('Unknown message kind');
 }

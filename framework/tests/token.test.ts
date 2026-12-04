@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveOptions } from '../src/core/config.js';
 import { ErrorReporter } from '../src/core/logging.js';
 import { FrameworkError, QQApiError } from '../src/core/errors.js';
 import { HttpRuntime } from '../src/qq/http.js';
 import { TokenManager } from '../src/qq/token.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
+import { deferred, resolveOptions } from './helpers.js';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 function fixture(respond: (request: number) => Response | Promise<Response>) {
@@ -188,4 +187,16 @@ await test('closing during refresh prevents late credentials and all future refr
   await assert.rejects(f.tokens.getToken(), /closed/);
   assert.equal(f.requests, 1);
   assert.equal(f.clock.pending, 0);
+});
+
+await test('non-JSON 502 from tokenEndpoint preserves QQApiError httpStatus', async () => {
+  const f = fixture(() => new Response('<html>Bad Gateway</html>', { status: 502 }));
+  try {
+    await assert.rejects(
+      f.tokens.getToken(),
+      (error: unknown) => error instanceof QQApiError && error.httpStatus === 502,
+    );
+  } finally {
+    f.close();
+  }
 });

@@ -21,7 +21,6 @@ if (
     'live-reconnect',
     'live-controls',
     'live-attachments',
-    'benchmark',
     'benchmark-framework',
     'benchmark-mixed',
     'benchmark-distributed',
@@ -35,7 +34,6 @@ await runNode(['node_modules/typescript/bin/tsc', '-p', 'tsconfig.test.json', '-
 await runNode([
   ...([
     'soak',
-    'benchmark',
     'benchmark-framework',
     'benchmark-mixed',
     'benchmark-distributed',
@@ -51,7 +49,6 @@ await runNode([
     'diagnostics',
     'query',
     'business',
-    'benchmark',
     'benchmark-framework',
     'benchmark-mixed',
     'benchmark-distributed',
@@ -59,7 +56,7 @@ await runNode([
     'soak',
   ].includes(name)
     ? []
-    : [`--env-file=${resolve(root, '.env')}`]),
+    : [`--env-file-if-exists=${resolve(root, '.env')}`]),
   resolve(output, 'examples', `${name}.js`),
   ...process.argv.slice(3),
 ]);

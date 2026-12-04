@@ -429,3 +429,50 @@ await test('WS RESUME accepts replayed business events delivered before RESUMED'
     await backend.close();
   }
 });
+
+await test('server op:1 heartbeat resets interval without false timeout, and fatal 4014 close fails immediately with code', async () => {
+  const backend = await qqServer({ heartbeatInterval: 40 });
+  const clock = new FakeClock();
+  const app = await Application.create(Root, configuration(backend.url), { clock });
+  try {
+    await app.start();
+    await clock.advance(30);
+    // Server demands an immediate heartbeat 10ms before the 40ms interval tick; ACK arrives 20ms later.
+    backend.sockets[0]?.send(JSON.stringify({ op: 1 }));
+    await until(() => backend.frames.some((f) => f.frame.op === 1));
+    await clock.advance(15);
+    assert.equal(app.status, 'running');
+    assert.equal(backend.sockets.length, 1);
+  } finally {
+    await app.close();
+    await backend.close();
+  }
+
+  const rejectedBackend = await qqServer({
+    autoHandshake: false,
+    onFrame: (socket, frame) => {
+      if (frame.op === 2) socket.close(4014);
+    },
+  });
+  const errors: Error[] = [];
+  const failing = await BotFactory.create(
+    Root,
+    configuration(
+      rejectedBackend.url,
+      { retry: { initialAttempts: 5, baseDelayMs: 500, maxDelayMs: 1000 } },
+      {
+        onError(error) {
+          errors.push(error);
+        },
+      },
+    ),
+  );
+  try {
+    await assert.rejects(failing.start(), /All configured bots failed/);
+    assert.equal(rejectedBackend.sockets.length, 1);
+    assert.ok(errors.some((e) => e.message.includes('4014')));
+  } finally {
+    await failing.close();
+    await rejectedBackend.close();
+  }
+});

@@ -53,6 +53,11 @@ const packages = await Promise.all(
 assert.equal(packages[0].name, 'dou-bot');
 assert.equal(packages[0].repository.directory, 'framework');
 assert.equal(packages[1].private, true);
+const websiteSdk = JSON.parse(
+  await readFile(resolve(repositoryRoot, 'website/vendor/sdk.json'), 'utf8'),
+);
+assert.equal(websiteSdk.package, 'dou-bot');
+assert.equal(websiteSdk.version, packages[0].version);
 for (const name of ['LICENSE', 'NOTICE'])
   assert.equal(
     await readFile(resolve(root, name), 'utf8'),

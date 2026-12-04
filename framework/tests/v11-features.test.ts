@@ -9,19 +9,27 @@ import {
   createContextKey,
   Ctx,
   GroupOnly,
+  image,
   Injectable,
+  keyboard,
   markdown,
   Module,
   OnAttachment,
   OnButton,
+  QQApi,
+  QQClient,
   Route,
   Slot,
+  button,
 } from '../src/index.js';
 import type {
   Attachment,
+  CallbackButtonOptions,
   ContextMiddleware,
   GroupButtonContext,
+  MessageContext,
   MiddlewareContext,
+  SendOptions,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
 
@@ -175,4 +183,109 @@ await test('v1.1: button passive reply, pattern/multi routes, @Route, Slot-befor
   });
   assert.equal(bot.messages.length, 5);
   assert.equal(bot.errors.length, 2);
+});
+
+await test('regression: facade instanceof, reply/button validation, and onHandlerError context/reply/contract handling', async (t) => {
+  const FAIL_KEY = createContextKey<string>('fail-key');
+
+  @Injectable()
+  class FailingLoader implements ContextMiddleware {
+    prepare(ctx: MiddlewareContext): void {
+      ctx.state.provide(FAIL_KEY, () => Promise.reject(new BusinessError('角色未绑定')));
+    }
+  }
+
+  @Controller()
+  class CheckController {
+    @Command('ctx-fail')
+    ctxFail(@ContextValue(FAIL_KEY) value: string): string {
+      return value;
+    }
+
+    @Command('reply-fail')
+    async replyFail(@Ctx() ctx: MessageContext): Promise<void> {
+      assert.equal(ctx.client instanceof QQClient, true);
+      assert.equal(ctx.client.api instanceof QQApi, true);
+      await ctx.reply(image(new Uint8Array(0)));
+    }
+  }
+
+  @Module({ controllers: [CheckController], providers: [FailingLoader] })
+  class CheckModule {}
+
+  let badDecision = false;
+  const bot = await createTestApplication(CheckModule, {
+    middlewares: [FailingLoader],
+    onHandlerError: (error, ctx) => {
+      if (badDecision) return { message: 'wrong-key', report: false } as never;
+      if (error instanceof BusinessError) return { reply: error.message, report: false };
+      return { reply: `兜底:${ctx.replied}`, report: true };
+    },
+  });
+  t.after(() => bot.app.close());
+  await bot.app.start();
+  assert.equal(bot.app.client instanceof QQClient, true);
+  assert.equal(bot.app.client.api instanceof QQApi, true);
+
+  // Misspelled button permission key is rejected before HTTP instead of downgrading to everyone.
+  await assert.rejects(
+    bot.app.client.sendMessage(
+      { scene: 'group', groupId: 'g1' },
+      markdown('hi', {
+        keyboard: keyboard([
+          [
+            button.callback('ban', '封禁', '', {
+              permision: { type: 'managers' },
+            } as unknown as CallbackButtonOptions),
+          ],
+        ]),
+      }),
+    ),
+    { code: 'HANDLER_CONTRACT' },
+  );
+
+  // Invalid SendOptions.reply is rejected synchronously at client boundary.
+  await assert.rejects(
+    bot.app.client.sendMessage({ scene: 'private', userId: 'u1' }, 'hi', {
+      reply: { messageId: 'm1', sequence: 0 },
+    }),
+    { code: 'HANDLER_CONTRACT' },
+  );
+  await assert.rejects(
+    bot.app.client.sendMessage({ scene: 'private', userId: 'u1' }, 'hi', {
+      reply: { messageId: 'm1', sequence: 1, eventId: 'e1' } as unknown as NonNullable<
+        SendOptions['reply']
+      >,
+    }),
+    { code: 'HANDLER_CONTRACT' },
+  );
+  assert.equal(bot.errors.length, 3);
+
+  // @ContextValue rejection suppressed via { report: false } does not enter onError.
+  await bot.dispatch({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    d: { id: 'cf-1', author: { user_openid: 'u1' }, content: '/ctx-fail' },
+  });
+  assert.equal(bot.messages[0]?.payload.content, '角色未绑定');
+  assert.equal(bot.errors.length, 3);
+
+  // Failed ctx.reply() rolls back manualReplies so onHandlerError sees replied=false and sends fallback.
+  await bot.dispatch({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    d: { id: 'rf-1', author: { user_openid: 'u1' }, content: '/reply-fail' },
+  });
+  assert.equal(bot.messages[1]?.payload.content, '兜底:false');
+  const afterReplyFail = bot.errors.length;
+  assert.ok(afterReplyFail >= 4);
+
+  // Malformed onHandlerError return object reports HANDLER_CONTRACT and preserves original error report.
+  badDecision = true;
+  await bot.dispatch({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    d: { id: 'cf-2', author: { user_openid: 'u1' }, content: '/ctx-fail' },
+  });
+  assert.equal(bot.errors.length, afterReplyFail + 2);
 });

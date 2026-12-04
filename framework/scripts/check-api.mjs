@@ -64,6 +64,21 @@ for (const [entry, actualPath, contractPath] of entries) {
     );
     types++;
   }
+  const actualValues =
+    entry === 'root' ? "Omit<typeof Actual_root, 'LOGGER'>" : `typeof Actual_${entry}`;
+  const contractValues =
+    entry === 'root' ? "Omit<typeof Contract_root, 'LOGGER'>" : `typeof Contract_${entry}`;
+  checks.push(
+    `export function ${entry}__values_forward(value: ${actualValues}): ${contractValues} { return value; }`,
+    `export function ${entry}__values_reverse(value: ${contractValues}): ${actualValues} { return value; }`,
+    ...(entry === 'root'
+      ? [
+          "export function root__LOGGER_actual(value: (typeof Actual_root)['LOGGER']): symbol { return value; }",
+          "export function root__LOGGER_contract(value: (typeof Contract_root)['LOGGER']): symbol { return value; }",
+        ]
+      : []),
+  );
+  types++;
 }
 const directory = resolve(root, 'work/api-contract-check');
 await mkdir(directory, { recursive: true });

@@ -2,7 +2,8 @@ import type { ControllerBinding, Container } from './container.js';
 import type { HandlerMetadata, ParameterBinding } from './metadata.js';
 import { readHandlers } from './metadata.js';
 import { errorOf, FrameworkError } from './errors.js';
-import { callable, isRecord } from './utils.js';
+import { keys } from './config-validation.js';
+import { bounded, callable, isRecord } from './utils.js';
 import { tokenizeCommand } from './parser.js';
 import { AttachmentRoute } from './attachment-route.js';
 import { CommandArguments } from './arguments.js';
@@ -66,6 +67,7 @@ export class Dispatcher {
   private readonly cooldowns: CooldownStore;
   private readonly acknowledge: 'auto' | 'manual' | ((appId: string) => 'auto' | 'manual');
   private readonly onHandlerError: HandlerErrorHandler | undefined;
+  private readonly errorHandlerTimeoutMs: number;
   constructor(
     container: Container,
     private readonly prefix: string,
@@ -74,6 +76,7 @@ export class Dispatcher {
     controls: {
       clock?: Clock;
       cooldownMaxEntries?: number;
+      errorHandlerTimeoutMs?: number;
       acknowledge?: 'auto' | 'manual' | ((appId: string) => 'auto' | 'manual');
       middlewares?: readonly InjectionToken<ContextMiddleware>[];
       onHandlerError?: HandlerErrorHandler | undefined;
@@ -81,6 +84,7 @@ export class Dispatcher {
   ) {
     this.clock = controls.clock ?? systemClock;
     this.cooldowns = new CooldownStore(controls.cooldownMaxEntries ?? 10000, this.clock);
+    this.errorHandlerTimeoutMs = controls.errorHandlerTimeoutMs ?? 1000;
     this.acknowledge = controls.acknowledge ?? 'auto';
     this.onHandlerError = controls.onHandlerError;
     const appMiddlewares = (controls.middlewares ?? []).map((declaration) => {
@@ -231,6 +235,7 @@ export class Dispatcher {
       route.metadata.kind === 'command' && !route.metadata.names?.includes(matchedName)
         ? route.metadata.name
         : matchedName;
+    if (this.onHandlerError && task.event.kind !== 'event') task.deferReports();
     try {
       const cooldown = route.metadata.cooldown;
       const info =
@@ -279,13 +284,8 @@ export class Dispatcher {
         if (matched !== undefined) {
           parameters = route.arguments!.bind([], context, matched, true);
         } else {
-          const parsed = tokenizeCommand(task.event.content, this.prefix);
-          if (!parsed || !route.arguments) {
-            outcome = 'ignored';
-            observation?.end('ignored');
-            return;
-          }
-          parameters = route.arguments.bind(parsed.tokens, context, task.event.attachments);
+          const parsed = tokenizeCommand(task.event.content, this.prefix)!;
+          parameters = route.arguments!.bind(parsed.tokens, context, task.event.attachments);
         }
         parsing = false;
       } else parameters = route.metadata.parameters.map(() => context);
@@ -357,19 +357,34 @@ export class Dispatcher {
           replied: task.manualReplies > 0,
         });
         try {
-          const decision = await this.onHandlerError(errorOf(error), errorContext);
+          const decision = await bounded(
+            Promise.resolve().then(() => this.onHandlerError!(errorOf(error), errorContext)),
+            this.clock.monotonic() + this.errorHandlerTimeoutMs,
+            task.controller.signal,
+            this.clock,
+          );
           if (decision !== undefined) {
             if (isMessageInput(decision)) {
               errorReply = decision;
-            } else if (isRecord(decision)) {
-              if (decision.report === false) shouldReport = false;
-              if (isMessageInput(decision.reply)) errorReply = decision.reply;
+            } else {
+              keys(decision, ['reply', 'report'], 'onHandlerError result', 'HANDLER_CONTRACT');
+              if (
+                (decision.report !== undefined && typeof decision.report !== 'boolean') ||
+                (decision.reply !== undefined && !isMessageInput(decision.reply))
+              )
+                throw new FrameworkError('HANDLER_CONTRACT', 'Invalid onHandlerError result');
+              if (decision.report === false) {
+                shouldReport = false;
+                task.suppressReport(error);
+              }
+              if (decision.reply !== undefined) errorReply = decision.reply;
             }
           }
         } catch (handlerError) {
           task.report(handlerError, phase, handler);
         }
       }
+      task.flushReports();
       if (shouldReport) task.report(error, phase, handler);
       if (errorReply !== undefined && !task.manualReplies && !task.controller.signal.aborted) {
         try {
@@ -392,6 +407,7 @@ export class Dispatcher {
         }
       }
     } finally {
+      task.flushReports();
       observation?.end();
       task.sealContextData();
       // In manual mode no handler will run to acknowledge a blocked button. ACK only receipt, not business success.
@@ -414,16 +430,20 @@ export class Dispatcher {
     this.cooldowns.resetBot(appId);
   }
 
+  private matchCommand(content: string): { route: Route; name: string } | undefined {
+    const trimmed = content.trimStart();
+    if (!trimmed.startsWith(this.prefix)) return undefined;
+    const name = /^\S+/.exec(trimmed.slice(this.prefix.length))?.[0];
+    const route = name === undefined ? undefined : this.commands.get(name);
+    return route && name !== undefined ? { route, name } : undefined;
+  }
+
   handles(event: NormalizedEvent): boolean {
     if (this.events.has(event.raw.t)) return true;
     if (event.kind === 'button') return this.matchButton(event.buttonId) !== undefined;
     if (event.kind !== 'message') return false;
-    const content = event.content.trimStart();
-    const name = content.startsWith(this.prefix)
-      ? /^\S+/.exec(content.slice(this.prefix.length))?.[0]
-      : undefined;
     return (
-      (name !== undefined && this.commands.has(name)) ||
+      this.matchCommand(event.content) !== undefined ||
       this.attachments.some((route) => route.attachment!.matches(event.attachments))
     );
   }
@@ -464,13 +484,9 @@ export class Dispatcher {
       return;
     }
     if (task.event.kind !== 'message') return;
-    const content = task.event.content.trimStart();
-    const name = content.startsWith(this.prefix)
-      ? /^\S+/.exec(content.slice(this.prefix.length))?.[0]
-      : undefined;
-    const route = name === undefined ? undefined : this.commands.get(name);
-    if (route && name !== undefined) {
-      await this.controlled(task, route, name);
+    const command = this.matchCommand(task.event.content);
+    if (command) {
+      await this.controlled(task, command.route, command.name);
       return;
     }
     const attachments = task.event.attachments;

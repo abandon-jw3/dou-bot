@@ -1,11 +1,11 @@
-import { mkdir, readFile, writeFile, realpath, access } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute, posix } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { parseEnv } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import ts from 'typescript';
-import { root, runNode } from './paths.mjs';
+import { resolveNpmCli, root, runNode } from './paths.mjs';
 
 const arguments_ = process.argv.slice(2);
 const requestedTarball = arguments_[0]?.startsWith('--tarball=')
@@ -18,23 +18,7 @@ const output = resolve(root, 'work', 'package-check', randomUUID());
 const consumer = resolve(output, 'consumer');
 await mkdir(consumer, { recursive: true });
 await access(resolve(root, 'dist', 'index.js'));
-
-const executable = await realpath(process.execPath);
-const candidates = [
-  process.env.npm_execpath,
-  resolve(dirname(executable), 'node_modules/npm/bin/npm-cli.js'),
-  resolve(dirname(executable), '../lib/node_modules/npm/bin/npm-cli.js'),
-].filter(Boolean);
-let npmCli;
-for (const candidate of candidates) {
-  if (!candidate.endsWith('npm-cli.js')) continue;
-  try {
-    await access(candidate);
-    npmCli = candidate;
-    break;
-  } catch {}
-}
-if (!npmCli) throw new Error('Cannot locate the npm CLI; run this command through npm.');
+const npmCli = await resolveNpmCli();
 
 function npm(args, cwd, capture = false) {
   return new Promise((resolvePromise, reject) => {
@@ -97,7 +81,7 @@ const env = await readFile(resolve(root, '.env'), 'utf8').catch((error) => {
 const localEnv = parseEnv(env);
 const secrets = ['QQ_APP_SECRET', 'QQ_APP_SECRET_A', 'QQ_APP_SECRET_B', 'DATABASE_PASSWORD']
   .flatMap((key) => [localEnv[key], process.env[key]])
-  .filter(Boolean);
+  .filter((value) => value && !value.startsWith('your-'));
 for (const file of pack.files) {
   if (
     !/^(dist\/|package\.json$|README\.md$|LICENSE$|NOTICE$)/.test(file.path) &&

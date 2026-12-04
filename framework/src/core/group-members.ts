@@ -77,7 +77,7 @@ export function groupMemberRemoval(
   raw: QQDispatch,
 ): { groupId: string; userId: string } | undefined {
   if (raw.t !== 'GROUP_MEMBER_REMOVE' || !isRecord(raw.d)) return undefined;
-  const groupId = validId(raw.d.group_openid) ?? validId(raw.d.group_id);
+  const groupId = validId(raw.d.group_id) ?? validId(raw.d.group_openid);
   const userId = validId(raw.d.member_openid);
   if (!groupId || !userId) return undefined;
   return { groupId, userId };
@@ -96,34 +96,14 @@ function resolveListOptions(options?: GroupMemberListOptions): {
 } {
   if (options === undefined) return {};
   keys(options, ['limit', 'offset'], 'groupMembers.list', 'HANDLER_CONTRACT');
-  let limit: number | undefined;
-  let offset: number | undefined;
-  if (options.limit !== undefined) {
-    if (
-      typeof options.limit !== 'number' ||
-      !Number.isSafeInteger(options.limit) ||
-      options.limit < 1 ||
-      options.limit > 2147483647
-    )
-      throw new FrameworkError(
-        'HANDLER_CONTRACT',
-        'groupMembers.list.limit must be an integer in [1, 2147483647]',
-      );
-    limit = options.limit;
-  }
-  if (options.offset !== undefined) {
-    if (
-      typeof options.offset !== 'number' ||
-      !Number.isSafeInteger(options.offset) ||
-      options.offset < 0 ||
-      options.offset > 2147483647
-    )
-      throw new FrameworkError(
-        'HANDLER_CONTRACT',
-        'groupMembers.list.offset must be an integer in [0, 2147483647]',
-      );
-    offset = options.offset;
-  }
+  const limit =
+    options.limit === undefined
+      ? undefined
+      : integer(options.limit, 1, 'groupMembers.list.limit', 1, 2147483647, 'HANDLER_CONTRACT');
+  const offset =
+    options.offset === undefined
+      ? undefined
+      : integer(options.offset, 0, 'groupMembers.list.offset', 0, 2147483647, 'HANDLER_CONTRACT');
   return {
     ...(limit === undefined ? {} : { limit }),
     ...(offset === undefined ? {} : { offset }),
@@ -213,10 +193,10 @@ export class PersistentGroupMembers extends GroupMembers {
     });
   }
 
-  private maybePrune(): Promise<void> {
-    if (this.settings.pruneIntervalMs <= 0) return Promise.resolve();
+  private maybePrune(): void {
+    if (this.settings.pruneIntervalMs <= 0) return;
     const nowMono = this.clock.monotonic();
-    if (nowMono < this.nextPruneAt || this.pruning) return Promise.resolve();
+    if (nowMono < this.nextPruneAt || this.pruning) return;
     this.nextPruneAt = nowMono + this.settings.pruneIntervalMs;
     for (const [key, entry] of this.synced) {
       if (nowMono - entry.syncedAt >= this.settings.ttlMs) this.synced.delete(key);
@@ -232,7 +212,6 @@ export class PersistentGroupMembers extends GroupMembers {
         if (this.pruning === task) this.pruning = undefined;
       });
     this.pruning = task;
-    return task;
   }
 
   observe(
@@ -265,7 +244,7 @@ export class PersistentGroupMembers extends GroupMembers {
     const run = chain.tail.then(async () => {
       await this.store.upsertGroupMember(appId, groupId, userId, username, observedWall);
       if (chain.generation === generation) this.remember(key, username, observedMono);
-      await this.maybePrune();
+      this.maybePrune();
     });
     const cleanup = (): void => {
       if (chain.observing?.promise === run) delete chain.observing;
@@ -329,6 +308,10 @@ export class PersistentGroupMembers extends GroupMembers {
     assertGroupTarget(target);
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
     return this.store.countGroupMembers(target.appId, target.groupId, cutoff);
+  }
+
+  drain(): Promise<void> {
+    return this.pruning ?? Promise.resolve();
   }
 
   clear(): void {

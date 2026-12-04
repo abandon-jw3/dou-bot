@@ -109,6 +109,7 @@ export class Application implements ApplicationContract {
       this.store,
       new Set(this.config.bots.map((bot) => bot.appId)),
       () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
+      this.config.groupMembers.maxCacheEntries,
     );
     this.members = new PersistentGroupMembers(
       this.store,
@@ -134,12 +135,12 @@ export class Application implements ApplicationContract {
           ...(appId === undefined ? {} : { appId }),
           ...(sourceAppId === undefined ? {} : { sourceAppId }),
         }),
-      (signal) =>
-        signal === undefined
-          ? undefined
-          : [...this.handles.values()].find((handle) =>
-              handle.runtime.execution.managedSignals.has(signal),
-            )?.appId,
+      (signal) => {
+        if (signal === undefined) return undefined;
+        for (const handle of this.handles.values())
+          if (handle.runtime.execution.managedSignals.has(signal)) return handle.appId;
+        return undefined;
+      },
       Math.max(...this.config.bots.map((bot) => bot.api.maxUploadBytes)),
       this.observer,
     );
@@ -158,6 +159,7 @@ export class Application implements ApplicationContract {
     this.dispatcher = new Dispatcher(this.container, shared.prefix, shared.invalidInput, catalog, {
       clock: this.clock,
       cooldownMaxEntries: shared.execution.cooldownMaxEntries,
+      errorHandlerTimeoutMs: shared.execution.errorHandlerTimeoutMs,
       acknowledge: (appId) => this.handles.get(appId)?.runtime.config.acknowledge ?? 'auto',
       middlewares: shared.middlewares,
       ...(shared.onHandlerError === undefined ? {} : { onHandlerError: shared.onHandlerError }),
@@ -439,6 +441,7 @@ export class Application implements ApplicationContract {
     await listener;
     server?.closeAllConnections();
     await this.container.destroy(deadline).catch((error: unknown) => errors.push(error));
+    await settle(() => this.members.drain());
     this.routes.clear();
     this.members.clear();
     this.databaseReady = false;

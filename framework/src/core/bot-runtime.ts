@@ -65,7 +65,7 @@ export class BotRuntime {
     observer?: Diagnostics,
   ) {
     this.reporter = new ErrorReporter(
-      () => [...sensitive(), ...(this.tokens?.sensitive() ?? [])],
+      sensitive,
       config.onError,
       config.execution.errorHandlerTimeoutMs,
       config.logger,

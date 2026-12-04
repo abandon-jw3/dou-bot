@@ -93,7 +93,8 @@ export function diagnosticOutcome(error: unknown, signal?: AbortSignal): Diagnos
   if (
     error instanceof FrameworkError &&
     typeof error.code === 'string' &&
-    error.code.endsWith('TIMEOUT')
+    (error.code.endsWith('TIMEOUT') ||
+      (error.code === 'TRANSPORT' && error.message.includes('timed out')))
   )
     return 'timeout';
   return signal?.aborted ? 'cancelled' : 'error';

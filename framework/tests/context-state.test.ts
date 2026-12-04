@@ -11,9 +11,8 @@ import type {
 } from '../src/index.js';
 import { ContextState } from '../src/core/context-state.js';
 import { OperationLedger } from '../src/core/event-task.js';
-import { resolveOptions } from '../src/core/config.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
+import { deferred, resolveOptions } from './helpers.js';
 
 const code = (expected: string) => (error: unknown) =>
   error instanceof FrameworkError && error.code === expected;

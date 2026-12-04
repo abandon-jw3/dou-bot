@@ -130,14 +130,14 @@ export interface Persistence {
   close(deadline: number): Promise<void>;
 }
 
-interface GroupMemberRow {
+export interface GroupMemberRow {
   app_id: string;
   group_id: string;
   user_id: string;
   username: string | null;
   last_active_at: string | number;
 }
-function toGroupMember(row: GroupMemberRow): GroupMember {
+export function toGroupMember(row: GroupMemberRow): GroupMember {
   return Object.freeze({
     appId: row.app_id,
     groupId: row.group_id,

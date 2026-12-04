@@ -25,7 +25,7 @@ import type {
   SlotOptions,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
-import { resolveOptions } from '../src/core/config.js';
+import { resolveOptions } from './helpers.js';
 
 let nextId = 0;
 const json = (content: string): Record<string, unknown> =>

@@ -1,10 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { AppFactory, migrateDatabase } from '../src/index.js';
+import { digestFiles, gitStatus, sdkSourceFiles } from './mixed-benchmark/fingerprint.js';
 import {
   MultiBotProbe,
   multiBotProbeModule,
@@ -122,25 +122,13 @@ if (args[0] === '--migrate') {
     process.once('SIGINT', interrupt);
     process.once('SIGTERM', interrupt);
     try {
-      const digest = async (files: readonly string[]) => {
-        const hash = createHash('sha256');
-        for (const path of [...files].sort())
-          hash
-            .update(path)
-            .update('\0')
-            .update(await readFile(path))
-            .update('\0');
-        return hash.digest('hex');
-      };
-      const sdkFiles = (await readdir('src', { recursive: true }))
-        .filter((path) => path.endsWith('.ts'))
-        .map((path) => `src/${path.replaceAll('\\', '/')}`);
+      const { gitHead: commit, dirty } = gitStatus();
       source = {
         node: process.version,
-        commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-        dirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()),
-        sdkSha256: await digest(sdkFiles),
-        probeSha256: await digest([
+        commit,
+        dirty,
+        sdkSha256: await digestFiles(await sdkSourceFiles()),
+        probeSha256: await digestFiles([
           'examples/live-multi-bot.ts',
           'examples/multi-bot-probe.ts',
           'examples/multi-bot-probe-feed.ts',

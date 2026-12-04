@@ -22,6 +22,7 @@ export function cooldownOptions(raw: CooldownOptions): Readonly<CooldownOptions>
 export class CooldownStore {
   private readonly buckets = new Map<string, Map<string, number>>();
   private totalSize = 0;
+  private nextExpiry = Infinity;
   private timer: Timer | undefined;
   private closed = false;
   constructor(
@@ -58,23 +59,32 @@ export class CooldownStore {
       bucket = new Map();
       this.buckets.set(context.appId, bucket);
     }
-    bucket.set(key, now + options.durationMs);
+    const next = now + options.durationMs;
+    bucket.set(key, next);
+    this.nextExpiry = Math.min(this.nextExpiry, next);
     this.totalSize++;
-    this.timer ??= this.clock.interval(() => this.prune(), 1000);
-    this.timer.unref();
+    if (!this.timer) {
+      this.timer = this.clock.interval(() => this.prune(), 1000);
+      this.timer.unref();
+    }
     return 0;
   }
   private prune(): void {
     const now = this.clock.monotonic();
+    if (now < this.nextExpiry) return;
+    let nextExpiry = Infinity;
     for (const [appId, bucket] of this.buckets) {
       for (const [key, expiry] of bucket) {
         if (expiry <= now) {
           bucket.delete(key);
           this.totalSize--;
+        } else {
+          nextExpiry = Math.min(nextExpiry, expiry);
         }
       }
       if (!bucket.size) this.buckets.delete(appId);
     }
+    this.nextExpiry = nextExpiry;
     if (!this.totalSize) {
       this.timer?.cancel();
       this.timer = undefined;
@@ -89,6 +99,7 @@ export class CooldownStore {
     if (!this.totalSize) {
       this.timer?.cancel();
       this.timer = undefined;
+      this.nextExpiry = Infinity;
     }
   }
   close(): void {
@@ -97,5 +108,6 @@ export class CooldownStore {
     this.timer = undefined;
     this.buckets.clear();
     this.totalSize = 0;
+    this.nextExpiry = Infinity;
   }
 }

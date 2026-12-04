@@ -19,6 +19,7 @@ export class PersistentGroupRoutes extends GroupRoutes {
     private readonly store: Persistence,
     private readonly configured: ReadonlySet<string>,
     private readonly available: () => boolean,
+    private readonly maxEntries = 50000,
   ) {
     super();
   }
@@ -26,22 +27,31 @@ export class PersistentGroupRoutes extends GroupRoutes {
     if (!this.available())
       throw new FrameworkError('INVALID_STATE', 'Group routes are not available');
   }
+  private touch(key: string): { promise: Promise<void>; ready: boolean } | undefined {
+    const entry = this.observed.get(key);
+    if (entry) {
+      this.observed.delete(key);
+      this.observed.set(key, entry);
+    }
+    return entry;
+  }
   hasObserved(appId: string, groupId: string): boolean {
-    return this.observed.has(`${appId}\0${groupId}`);
+    return this.touch(`${appId}\0${groupId}`) !== undefined;
   }
   hasLearned(appId: string, groupId: string): boolean {
-    return this.observed.get(`${appId}\0${groupId}`)?.ready === true;
+    return this.touch(`${appId}\0${groupId}`)?.ready === true;
   }
   async observe(appId: string, groupId: string): Promise<void> {
     this.assertAvailable();
     addressId(appId);
     addressId(groupId);
     const key = `${appId}\0${groupId}`;
-    const previous = this.observed.get(key);
+    const previous = this.touch(key);
     if (previous) return previous.promise;
-    // Only successful writes are cached. Lookup/selection always consults PostgreSQL.
+    // Only successful writes are cached. Lookup/selection always consults persistence.
     const write = this.store.observe(appId, groupId);
-    if (this.observed.size >= 10000) this.observed.delete(this.observed.keys().next().value!);
+    if (this.observed.size >= this.maxEntries)
+      this.observed.delete(this.observed.keys().next().value!);
     const entry = { promise: write, ready: false };
     this.observed.set(key, entry);
     try {

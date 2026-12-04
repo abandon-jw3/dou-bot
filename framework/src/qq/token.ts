@@ -79,9 +79,9 @@ export class TokenManager {
       );
       let body: unknown;
       try {
-        body = JSON.parse(text);
+        body = text ? JSON.parse(text) : undefined;
       } catch {
-        throw new FrameworkError('PROTOCOL', 'Invalid QQ token response');
+        body = undefined;
       }
       if (
         !response.ok ||
@@ -90,18 +90,20 @@ export class TokenManager {
         const message =
           isRecord(body) && typeof body.message === 'string'
             ? this.reporter.redact(body.message)
-            : 'QQ token request failed';
+            : `QQ token request failed (HTTP ${response.status})`;
+        const rawCode = isRecord(body) ? body.code : undefined;
         throw new QQApiError(message, {
           method: 'POST',
-          path: '/app/getAppAccessToken',
+          path: new URL(this.config.api.tokenEndpoint).pathname,
           httpStatus: response.status,
-          ...(isRecord(body) && (typeof body.code === 'number' || typeof body.code === 'string')
-            ? { qqCode: body.code }
+          ...(typeof rawCode === 'number' || typeof rawCode === 'string'
+            ? { qqCode: typeof rawCode === 'string' ? this.reporter.redact(rawCode) : rawCode }
             : {}),
         });
       }
-      const seconds = lifetimeSeconds(isRecord(body) ? body.expires_in : undefined);
-      if (!isRecord(body) || typeof body.access_token !== 'string' || !body.access_token)
+      if (!isRecord(body)) throw new FrameworkError('PROTOCOL', 'Invalid QQ token response');
+      const seconds = lifetimeSeconds(body.expires_in);
+      if (typeof body.access_token !== 'string' || !body.access_token)
         throw new FrameworkError('PROTOCOL', 'Invalid QQ access token or lifetime');
       if (this.closed || generation !== this.generation)
         throw new FrameworkError('INVALID_STATE', 'Stale token refresh');
@@ -139,7 +141,8 @@ export class TokenManager {
     );
     this.timer.unref();
   }
-  invalidate(): void {
+  invalidate(expected?: string): void {
+    if (expected !== undefined && this.token !== expected) return;
     this.generation++;
     this.token = '';
     this.expiresAt = 0;

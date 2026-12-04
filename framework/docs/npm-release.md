@@ -34,6 +34,6 @@ npm publish ./work/release/1.0.0/dou-bot-1.0.0.tgz --ignore-scripts --access pub
 ## 发布后同步
 
 1. 核对 npm registry 上的版本、tarball 下载地址、SHA-256 与 SHA-512 integrity 与验收产物一致。
-2. 将 `example/` 和 `website/` 切换为精确 registry 版本（移除本地 `vendor/dou-bot-source.tgz` 快照），同步 `vendor/sdk.json` 与锁文件。
+2. 将 `website/` 切换为精确 registry 版本（移除本地 `vendor/dou-bot-source.tgz` 快照），同步 `vendor/sdk.json` 与锁文件。
 3. 在 `website/` 运行 `npm run api:generate` 并核对 API 索引与版本文案，在仓库根目录运行 `npm run check:all` 和 `npm run docs:test:browser`。
 4. 打上对应版本标签（如 `v1.0.0`）并推送。

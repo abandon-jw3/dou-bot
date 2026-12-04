@@ -2,7 +2,7 @@ import type { PromptConfig, PromptMessage, PromptOptions, PromptResult } from '.
 import { FrameworkError, errorOf } from './errors.js';
 import type { FrameworkErrorCode } from '../contracts.js';
 import type { Clock, Timer } from './clock.js';
-import { everyDense, keys as assertKeys } from './config-validation.js';
+import { everyDense, integer, keys as assertKeys } from './config-validation.js';
 
 export type PromptSettings = Readonly<Required<PromptConfig>>;
 type Outcome =
@@ -14,17 +14,6 @@ function keys(
   code: FrameworkErrorCode,
 ): asserts value is Record<string, unknown> {
   assertKeys(value, allowed, 'prompt options', code);
-}
-function duration(
-  value: unknown,
-  fallback: number,
-  maximum: number,
-  code: FrameworkErrorCode,
-): number {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > maximum)
-    throw new FrameworkError(code, 'Invalid prompt duration or capacity');
-  return value;
 }
 function words(
   value: unknown,
@@ -41,12 +30,26 @@ function words(
 }
 export function resolvePrompts(raw: PromptConfig = {}): PromptSettings {
   keys(raw, ['timeoutMs', 'cancelWords', 'maxPending', 'maxTimeoutMs'], 'CONFIG');
-  const maxTimeoutMs = duration(raw.maxTimeoutMs, 300000, 2147483647, 'CONFIG');
-  const timeoutMs = duration(raw.timeoutMs, Math.min(60000, maxTimeoutMs), maxTimeoutMs, 'CONFIG');
+  const maxTimeoutMs = integer(
+    raw.maxTimeoutMs,
+    300000,
+    'prompts.maxTimeoutMs',
+    1,
+    2147483647,
+    'CONFIG',
+  );
+  const timeoutMs = integer(
+    raw.timeoutMs,
+    Math.min(60000, maxTimeoutMs),
+    'prompts.timeoutMs',
+    1,
+    maxTimeoutMs,
+    'CONFIG',
+  );
   return Object.freeze({
     timeoutMs,
     maxTimeoutMs,
-    maxPending: duration(raw.maxPending, 1000, 2147483647, 'CONFIG'),
+    maxPending: integer(raw.maxPending, 1000, 'prompts.maxPending', 1, 2147483647, 'CONFIG'),
     cancelWords: words(raw.cancelWords, Object.freeze(['取消']), 'CONFIG'),
   });
 }
@@ -103,9 +106,11 @@ export class PromptManager<Owner, Input> {
     if (this.closed || signal.aborted)
       throw new FrameworkError('INVALID_STATE', 'Prompt context is stopping');
     keys(options, ['timeoutMs', 'cancelWords'], 'HANDLER_CONTRACT');
-    const timeoutMs = duration(
+    const timeoutMs = integer(
       options.timeoutMs,
       this.settings.timeoutMs,
+      'prompt.timeoutMs',
+      1,
       this.settings.maxTimeoutMs,
       'HANDLER_CONTRACT',
     );

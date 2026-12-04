@@ -204,6 +204,18 @@ await test('invalid signatures, replay timestamps and wrong applications cannot 
     );
     assert.equal((await post(fixture.url, body, signedHeaders(body, '1725442341'))).status, 403);
     assert.equal(
+      (await post(fixture.url, 'x'.repeat(8192), { 'x-bot-appid': 'fixture-app' })).status,
+      413,
+    );
+    assert.equal(
+      (
+        await post(fixture.url, JSON.stringify({ op: 0, t: 'C2C_MESSAGE_CREATE', d: {} }), {
+          'x-bot-appid': 'fixture-app',
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
       (
         await post(
           fixture.url,

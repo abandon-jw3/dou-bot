@@ -215,10 +215,7 @@ export class Execution {
       owner,
       this.promptKey(source.event),
       actor.controller.signal,
-      () => {
-        actor.manualReplies++;
-        return actor.send(question, true, location, source);
-      },
+      () => actor.recordManualReply(actor.send(question, true, location, source)),
       (input) => {
         if (owner.finished || input.finished || input.task.event.kind !== 'message' || !input.scope)
           throw new FrameworkError('INVALID_STATE', 'Prompt message context has finished');
@@ -635,7 +632,8 @@ export class Execution {
         this.pending <= config.queueCapacity / 2 &&
         this.retainedBytes <= config.queueMaxBytes / 2 &&
         this.controls < config.concurrency &&
-        this.scopes.size < config.replyScopeMaxEntries
+        this.scopes.size < config.replyScopeMaxEntries &&
+        (this.dedup.size < config.dedupMaxEntries || this.idleDedup.size > 0)
       )
         return;
       await new Promise<void>((resolve, reject) => {

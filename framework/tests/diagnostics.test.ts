@@ -408,6 +408,22 @@ await test('close cancels a running export and preserves the charge for its late
   assert.equal(r.reader.snapshot().exportingSpans, 0);
 });
 
+await test('close flushes buffered spans when no export task is currently running', async () => {
+  const exported: string[] = [];
+  const { clock, recorder: r } = recorder({
+    traceSampleRate: 1,
+    exportIntervalMs: 60000,
+    onSpans(spans) {
+      exported.push(...spans.map((s) => s.stage));
+    },
+  });
+  r.start('handler.invoke', r.root())!.end();
+  assert.equal(r.reader.snapshot().bufferedSpans, 1);
+  await r.close(clock.monotonic() + 100);
+  assert.deepEqual(exported, ['handler.invoke']);
+  assert.equal(r.reader.snapshot().bufferedSpans, 0);
+});
+
 for (const enabled of [false, true]) {
   await test(`a retained diagnostics reader does not retain a closed application (enabled=${enabled})`, async () => {
     const source = `

@@ -207,29 +207,29 @@ export class WebhookTransport implements Transport {
         throw new HttpFailure(415);
       if (this.header(request, 'x-bot-appid', true) !== this.config.appId)
         throw new HttpFailure(403);
+      const signature = this.header(request, 'x-signature-ed25519', false);
+      const timestamp = this.header(request, 'x-signature-timestamp', false);
+      if ((signature === undefined) !== (timestamp === undefined)) throw new HttpFailure(403);
+      if (
+        signature !== undefined &&
+        timestamp !== undefined &&
+        (!this.verifier.fresh(timestamp) ||
+          signature.length !== 128 ||
+          !/^[a-f0-9]{128}$/iu.test(signature))
+      )
+        throw new HttpFailure(403);
       measured = observer?.start('webhook.body', total?.context ?? context, controller.signal);
       const raw = await readBody(
         request,
-        this.settings.maxBodyBytes,
+        signature === undefined
+          ? Math.min(this.settings.maxBodyBytes, 4096)
+          : this.settings.maxBodyBytes,
         this.settings.readTimeoutMs,
         this.clock,
       );
       measured?.end();
       controller.signal.throwIfAborted();
       if (!this.running) throw new HttpFailure(503);
-      let payload: unknown;
-      measured = observer?.start('webhook.parse', total?.context ?? context);
-      try {
-        payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
-      } catch {
-        throw new HttpFailure(400);
-      }
-      if (!isRecord(payload) || !own(payload, 'op') || !own(payload, 'd'))
-        throw new HttpFailure(400);
-      measured?.end();
-      const signature = this.header(request, 'x-signature-ed25519', false);
-      const timestamp = this.header(request, 'x-signature-timestamp', false);
-      if ((signature === undefined) !== (timestamp === undefined)) throw new HttpFailure(403);
       if (signature !== undefined && timestamp !== undefined) {
         native = observer?.start('webhook.verify', total?.context ?? context);
         verification = this.verifier.verify(timestamp, raw, signature);
@@ -262,6 +262,17 @@ export class WebhookTransport implements Transport {
       // A close can race the crypto callback. A late result must never admit work.
       controller.signal.throwIfAborted();
       if (!this.running) throw new HttpFailure(503);
+      let payload: unknown;
+      measured = observer?.start('webhook.parse', total?.context ?? context);
+      try {
+        payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+      } catch {
+        throw new HttpFailure(400);
+      }
+      if (!isRecord(payload) || !own(payload, 'op') || !own(payload, 'd'))
+        throw new HttpFailure(400);
+      measured?.end();
+      if (signature === undefined && payload.op !== 13) throw new HttpFailure(403);
       if (payload.op === 13) {
         if (
           !isRecord(payload.d) ||
@@ -294,7 +305,6 @@ export class WebhookTransport implements Transport {
       } else {
         if (!isDispatch(payload) || raw.length > this.config.execution.maxEventBytes)
           throw new HttpFailure(400);
-        if (signature === undefined || timestamp === undefined) throw new HttpFailure(403);
         const result = this.execution.accept(payload, raw.length, total?.context ?? context);
         if (result.status === 'failed') throw new HttpFailure(500);
         if (result.status === 'overloaded') {

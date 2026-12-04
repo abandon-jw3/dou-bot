@@ -4,7 +4,7 @@
   "contract": "2.1",
   "version": "1.3.1",
   "dependency": "file:vendor/dou-bot-source.tgz",
-  "sha256": "80a27e1e19b560fbee634563a2b353c799ee841882e1525a7399bd216070c88b",
-  "integrity": "sha512-VgBhCAlDJ3kKkN0RdJvs8ULediFWrw0Hxq3jdLJAzLmEc83QVaJgt0sFDrrcUX1BdYZeljzhUO/v9A9e1zrWaQ==",
-  "distSha256": "b8d81ac8836929fb1e19557d37e587fc0af1edb7d98e2c17d2b8290c48568f6b"
+  "sha256": "b377fbfbffba548a07dc753b0cdafd74c54bf1f1047e7a4f44010a8b7c18152f",
+  "integrity": "sha512-cBtqao68fRxcZI1jhVxJdD+Dx8rENLghIwaR+GJ2UcyJR9ixJJrMIqzanhj58SN8iFqmUxUpTqHOFB5og11/DA==",
+  "distSha256": "eacc93b7fac80f6880e8bdc589cfa0b8660b77801d924129f2dab08874b1e89a"
 }

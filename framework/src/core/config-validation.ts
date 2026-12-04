@@ -18,6 +18,7 @@ export function integer(
   label: string,
   minimum = 1,
   maximum = 2147483647,
+  code: FrameworkErrorCode = 'CONFIG',
 ): number {
   if (value === undefined) return fallback;
   if (
@@ -26,7 +27,7 @@ export function integer(
     value < minimum ||
     value > maximum
   )
-    throw new FrameworkError('CONFIG', `${label} must be an integer in [${minimum}, ${maximum}]`);
+    throw new FrameworkError(code, `${label} must be an integer in [${minimum}, ${maximum}]`);
   return value;
 }
 /** Dense array check without allocating an Array.from copy; sparse holes fail validation. */

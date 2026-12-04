@@ -407,3 +407,53 @@ await test('steady expiry examines due records instead of scanning all retained 
     await app.close();
   }
 });
+
+await test('waitForCapacity blocks while dedup is full of in-flight events and wakes on completion', async () => {
+  const clock = new FakeClock();
+  @Controller()
+  class Commands {
+    @Command('run') async run(@Ctx() ctx: MessageContext): Promise<void> {
+      await ctx.prompt('next', { timeoutMs: 1000 });
+    }
+  }
+  @Module({ controllers: [Commands] })
+  class Root {}
+  const app = await create(Root, clock, {
+    execution: { concurrency: 1, queueCapacity: 1, dedupMaxEntries: 2, dedupTtlMs: 5000 },
+  });
+  const userEvent = (id: string, userId: string): QQDispatch => ({
+    op: 0,
+    t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id,
+      group_openid: 'capacity-group',
+      author: { member_openid: userId },
+      content: '/run',
+    },
+  });
+  try {
+    assert.equal(app.execution.accept(userEvent('p1', 'u1'), 128).status, 'accepted');
+    await clock.flush();
+    assert.equal(app.execution.accept(userEvent('p2', 'u2'), 128).status, 'accepted');
+    await clock.flush();
+    assert.equal(app.execution.accept(userEvent('p3', 'u3'), 128).status, 'overloaded');
+    assert.equal(app.snapshot().rejections.dedupFull, 1);
+
+    let resumed = false;
+    const waiting = app.execution.waitForCapacity(new AbortController().signal).then(() => {
+      resumed = true;
+    });
+    await clock.flush();
+    assert.equal(resumed, false);
+
+    await clock.advance(1000);
+    await app.execution.idle();
+    await waiting;
+    assert.equal(resumed, true);
+    assert.equal(app.execution.accept(userEvent('p4', 'u4'), 128).status, 'accepted');
+    await clock.advance(1000);
+    await app.execution.idle();
+  } finally {
+    await app.close();
+  }
+});

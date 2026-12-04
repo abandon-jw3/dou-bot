@@ -44,7 +44,7 @@ export function createFixtures(options: Pick<TestOptions, 'respond'>) {
         timestamp: new Date().toISOString(),
       });
     }
-    if (/^\/v2\/(groups|users)\/[^/]+\/files$/u.test(url.pathname))
+    if (/^\/v2\/(groups|users)\/[^/]+\/files$/u.test(url.pathname) && request.method === 'POST')
       return Response.json({
         file_info: 'offline-file-info',
         file_uuid: 'offline-file',
@@ -58,7 +58,11 @@ export function createFixtures(options: Pick<TestOptions, 'respond'>) {
       });
       return new Response(null, { status: 204 });
     }
-    if (request.method === 'DELETE') return new Response(null, { status: 204 });
+    if (
+      request.method === 'DELETE' &&
+      /^\/v2\/(groups|users)\/[^/]+\/messages\/[^/]+$/u.test(url.pathname)
+    )
+      return new Response(null, { status: 204 });
     throw new Error(`Unexpected offline request: ${request.method} ${url.pathname}`);
   };
 

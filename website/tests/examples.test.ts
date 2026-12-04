@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { Module } from 'dou-bot';
+import { Database, Module } from 'dou-bot';
 import { AppModule as Messages } from '../examples/messages/app.module.js';
 import { AppModule as Client } from '../examples/client/app.module.js';
+import { Profiles } from '../examples/database/profiles.service.js';
 import { PulseService } from '../examples/lifecycle/resource.service.js';
 import type { QQDispatch, Type, GroupRole } from 'dou-bot';
 import { createTestApplication } from 'dou-bot/testing';
@@ -230,5 +231,17 @@ await Promise.all([
     assert.equal(bot.messages[0]?.payload.content, '观察到 1 条消息事件。');
     await bot.dispatch(message('/events', 'group'));
     assert.equal(bot.messages[1]?.payload.content, '观察到 2 条消息事件。');
+  }),
+  test('数据库示例服务：按应用、会话和用户查询服务器配置', async () => {
+    const seen: unknown[] = [];
+    const fakeDb = {
+      query: (_sql: string, values?: readonly unknown[]) => {
+        seen.push(values);
+        return Promise.resolve({ rows: [{ server: '梦江南' }] });
+      },
+    } as unknown as Database;
+    const profiles = new Profiles(fakeDb);
+    assert.equal(await profiles.server('app-1', 'group', 'u-1'), '梦江南');
+    assert.deepEqual(seen, [['app-1', 'group', 'u-1']]);
   }),
 ]);

@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import {
@@ -25,6 +23,7 @@ import { SingleTestApplication as Application } from '../src/testing/single-bot.
 import type { Clock } from '../src/core/clock.js';
 import { FakeClock } from '../tests/fake-clock.js';
 import { CountingClock, assertReleased, inspectResources } from './soak-support.js';
+import { digestFiles, sdkSourceFiles } from './mixed-benchmark/fingerprint.js';
 
 // Deliberate deployment profile, not a change to SDK defaults or a platform quota.
 export const capacityProfile = Object.freeze({
@@ -46,14 +45,7 @@ if (
   !/^[a-z0-9-]+$/u.test(label)
 )
   throw new Error('Usage: benchmark:capacity [virtual|realtime] [1000..86400000 ms] [label]');
-const hash = createHash('sha256');
-for (const path of (await readdir('src', { recursive: true }))
-  .filter((p) => p.endsWith('.ts'))
-  .sort()) {
-  hash.update(`src/${path}`);
-  hash.update(await readFile(`src/${path}`));
-}
-const sourceSha256 = hash.digest('hex');
+const sourceSha256 = await digestFiles(await sdkSourceFiles());
 
 const virtual = mode === 'virtual' ? new FakeClock() : undefined;
 const real = new CountingClock();

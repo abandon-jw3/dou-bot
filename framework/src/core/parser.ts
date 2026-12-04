@@ -1,19 +1,9 @@
 import { CommandInputError } from './input-error.js';
 
-export interface ParsedCommand {
-  name: string;
-  args: string[];
-}
-
 export interface ArgumentToken {
   value: string;
   /** The token starts with a quote or escape, so it cannot introduce an option. */
   literal: boolean;
-}
-
-export function parseCommand(content: string, prefix: string): ParsedCommand | null {
-  const parsed = tokenizeCommand(content, prefix);
-  return parsed && { name: parsed.name, args: parsed.tokens.map((token) => token.value) };
 }
 
 export function tokenizeCommand(

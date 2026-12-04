@@ -23,6 +23,7 @@ export class Handle implements BotHandle {
   runtime: BotRuntime;
   readonly client: QQClient;
   private starting: Promise<void> | undefined;
+  private generation = 0;
   constructor(
     readonly appId: string,
     private readonly build: () => BotRuntime,
@@ -41,17 +42,24 @@ export class Handle implements BotHandle {
   }
   begin(): Promise<void> {
     if (this.starting) return this.starting;
+    const generation = ++this.generation;
+    const checkActive = () => {
+      this.lifetime.throwIfAborted();
+      if (generation !== this.generation)
+        throw new FrameworkError('INVALID_STATE', 'Bot start was cancelled by stop()');
+    };
     this.starting = Promise.resolve()
       .then(async () => {
-        this.lifetime.throwIfAborted();
+        checkActive();
         if (this.status === 'stopping')
           throw new FrameworkError('INVALID_STATE', 'Bot is still stopping');
         if (this.status === 'stopped' || this.status === 'failed') {
           // Failed is visible while cleanup runs. Reuse its completion before replacing shared account state.
           await this.runtime.stop(this.deadline()).catch(() => {});
-          this.lifetime.throwIfAborted();
+          checkActive();
           this.runtime = this.build();
         }
+        checkActive();
         await this.runtime.start();
       })
       .finally(() => {
@@ -59,8 +67,15 @@ export class Handle implements BotHandle {
       });
     return this.starting;
   }
-  stop(): Promise<void> {
-    return this.runtime.stop(this.deadline());
+  async stop(): Promise<void> {
+    this.generation++;
+    const deadline = this.deadline();
+    const pending = this.starting;
+    await this.runtime.stop(deadline);
+    if (pending) {
+      await pending.catch(() => {});
+      await this.runtime.stop(deadline);
+    }
   }
   snapshot() {
     return this.runtime.snapshot();

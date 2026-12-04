@@ -1,13 +1,14 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { StatementSync } from 'node:sqlite';
 import { SqliteDatabase } from '../contracts.js';
 import type { GroupMember, SqliteDatabaseOptions } from '../contracts.js';
 import { integer, keys } from '../core/config-validation.js';
-import { FrameworkError } from '../core/errors.js';
+import { errorOf, FrameworkError } from '../core/errors.js';
 import { hasControlCharacters } from '../core/utils.js';
-import { SCHEMA_VERSION } from './postgres.js';
-import type { Persistence } from './postgres.js';
+import { SCHEMA_VERSION, toGroupMember } from './postgres.js';
+import type { GroupMemberRow, Persistence } from './postgres.js';
 
 export interface SqliteSettings {
   readonly type: 'sqlite';
@@ -193,11 +194,85 @@ export function runSqliteTransaction<T>(
   }
 }
 
+function tryAsync<T>(run: () => T): Promise<T> {
+  try {
+    return Promise.resolve(run());
+  } catch (error) {
+    return Promise.reject(errorOf(error));
+  }
+}
+
+interface SqliteStatements {
+  readonly insertBot: StatementSync;
+  readonly observeRoute: StatementSync;
+  readonly candidates: StatementSync;
+  readonly lookup: StatementSync;
+  readonly upsertBinding: StatementSync;
+  readonly unbind: StatementSync;
+  readonly upsertMember: StatementSync;
+  readonly removeMember: StatementSync;
+  readonly getMember: StatementSync;
+  readonly countMembers: StatementSync;
+  readonly pruneMembers: StatementSync;
+}
+
+function compileStatements(db: DatabaseSync): SqliteStatements {
+  return {
+    insertBot: db.prepare('INSERT OR IGNORE INTO dou_bot_bots (app_id) VALUES (?)'),
+    observeRoute: db.prepare(
+      'INSERT OR IGNORE INTO dou_bot_group_addresses (app_id, group_id) VALUES (?, ?)',
+    ),
+    candidates: db.prepare(
+      'SELECT app_id FROM dou_bot_group_addresses WHERE group_id = ? ORDER BY app_id',
+    ),
+    lookup: db.prepare(
+      `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred
+       FROM dou_bot_group_addresses a
+       LEFT JOIN dou_bot_group_bindings b
+         ON b.group_id = a.group_id AND b.app_id = a.app_id
+       WHERE a.group_id = ?
+       ORDER BY a.app_id`,
+    ),
+    upsertBinding: db.prepare(
+      `INSERT INTO dou_bot_group_bindings (group_id, app_id) VALUES (?, ?)
+       ON CONFLICT (group_id) DO UPDATE SET app_id = excluded.app_id`,
+    ),
+    unbind: db.prepare('DELETE FROM dou_bot_group_bindings WHERE group_id = ?'),
+    upsertMember: db.prepare(
+      `INSERT INTO dou_bot_group_members (app_id, group_id, user_id, username, last_active_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
+         username = COALESCE(excluded.username, dou_bot_group_members.username),
+         last_active_at = MAX(dou_bot_group_members.last_active_at, excluded.last_active_at)`,
+    ),
+    removeMember: db.prepare(
+      'DELETE FROM dou_bot_group_members WHERE app_id = ? AND group_id = ? AND user_id = ?',
+    ),
+    getMember: db.prepare(
+      `SELECT app_id, group_id, user_id, username, last_active_at
+       FROM dou_bot_group_members
+       WHERE app_id = ? AND group_id = ? AND user_id = ? AND last_active_at >= ?`,
+    ),
+    countMembers: db.prepare(
+      `SELECT COUNT(*) AS count
+       FROM dou_bot_group_members
+       WHERE app_id = ? AND group_id = ? AND last_active_at >= ?`,
+    ),
+    pruneMembers: db.prepare(
+      `DELETE FROM dou_bot_group_members
+       WHERE rowid IN (
+         SELECT rowid FROM dou_bot_group_members WHERE last_active_at < ? LIMIT 5000
+       )`,
+    ),
+  };
+}
+
 /** Built-in node:sqlite persistence for single-instance applications. */
 export class SqlitePersistence extends SqliteDatabase implements Persistence {
   readonly sqlite = this;
   readonly path: string;
   private connection: DatabaseSync | undefined;
+  private statements: SqliteStatements | undefined;
   private closed = false;
   private ready = false;
   private readonly txState = { depth: 0, seq: 0 };
@@ -221,15 +296,23 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     return this.connection;
   }
 
+  private assertStatements(): SqliteStatements {
+    this.assertReady();
+    return this.statements!;
+  }
+
   open(): Promise<void> {
     if (this.closed)
       return Promise.reject(new FrameworkError('INVALID_STATE', 'Database is closed'));
-    try {
+    if (this.ready) return Promise.resolve();
+    return tryAsync(() => {
       const db = openConnection(this.settings);
       try {
         if (this.settings.autoMigrate) applySchema(db);
         else verifySchema(db);
+        this.statements = compileStatements(db);
       } catch (error) {
+        this.statements = undefined;
         try {
           db.close();
         } catch {
@@ -238,6 +321,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
         throw error;
       }
       if (this.closed) {
+        this.statements = undefined;
         try {
           db.close();
         } catch {
@@ -247,94 +331,59 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
       }
       this.connection = db;
       this.ready = true;
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    });
   }
 
   registerBots(appIds: readonly string[]): Promise<void> {
-    try {
-      this.transaction((db) => {
-        const insert = db.prepare('INSERT OR IGNORE INTO dou_bot_bots (app_id) VALUES (?)');
-        for (const appId of appIds) insert.run(appId);
+    return tryAsync(() => {
+      const { insertBot } = this.assertStatements();
+      this.transaction(() => {
+        for (const appId of appIds) insertBot.run(appId);
       });
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    });
   }
 
   observe(appId: string, groupId: string): Promise<void> {
-    try {
-      this.assertReady()
-        .prepare('INSERT OR IGNORE INTO dou_bot_group_addresses (app_id, group_id) VALUES (?, ?)')
-        .run(appId, groupId);
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      this.assertStatements().observeRoute.run(appId, groupId);
+    });
   }
 
   candidates(groupId: string): Promise<readonly string[]> {
-    try {
-      const rows = this.assertReady()
-        .prepare('SELECT app_id FROM dou_bot_group_addresses WHERE group_id = ? ORDER BY app_id')
-        .all(groupId) as { app_id: string }[];
-      return Promise.resolve(rows.map((row) => row.app_id));
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      const rows = this.assertStatements().candidates.all(groupId) as { app_id: string }[];
+      return rows.map((row) => row.app_id);
+    });
   }
 
   lookup(groupId: string): Promise<{ explicit?: string; candidates: readonly string[] }> {
-    try {
-      const rows = this.assertReady()
-        .prepare(
-          `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred
-           FROM dou_bot_group_addresses a
-           LEFT JOIN dou_bot_group_bindings b
-             ON b.group_id = a.group_id AND b.app_id = a.app_id
-           WHERE a.group_id = ?
-           ORDER BY a.app_id`,
-        )
-        .all(groupId) as { app_id: string; preferred: number }[];
+    return tryAsync(() => {
+      const rows = this.assertStatements().lookup.all(groupId) as {
+        app_id: string;
+        preferred: number;
+      }[];
       const explicit = rows.find((row) => Boolean(row.preferred))?.app_id;
-      return Promise.resolve({
+      return {
         candidates: rows.map((row) => row.app_id),
         ...(explicit === undefined ? {} : { explicit }),
-      });
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+      };
+    });
   }
 
   bind(appId: string, groupId: string): Promise<void> {
-    try {
-      this.transaction((db) => {
-        db.prepare(
-          'INSERT OR IGNORE INTO dou_bot_group_addresses (app_id, group_id) VALUES (?, ?)',
-        ).run(appId, groupId);
-        db.prepare(
-          `INSERT INTO dou_bot_group_bindings (group_id, app_id) VALUES (?, ?)
-           ON CONFLICT (group_id) DO UPDATE SET app_id = excluded.app_id`,
-        ).run(groupId, appId);
+    return tryAsync(() => {
+      const { observeRoute, upsertBinding } = this.assertStatements();
+      this.transaction(() => {
+        observeRoute.run(appId, groupId);
+        upsertBinding.run(groupId, appId);
       });
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    });
   }
 
   unbind(groupId: string): Promise<void> {
-    try {
-      this.assertReady()
-        .prepare('DELETE FROM dou_bot_group_bindings WHERE group_id = ?')
-        .run(groupId);
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      this.assertStatements().unbind.run(groupId);
+    });
   }
 
   upsertGroupMember(
@@ -344,33 +393,21 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     username: string | undefined,
     lastActiveAt: number,
   ): Promise<void> {
-    try {
-      this.assertReady()
-        .prepare(
-          `INSERT INTO dou_bot_group_members (app_id, group_id, user_id, username, last_active_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
-             username = COALESCE(excluded.username, dou_bot_group_members.username),
-             last_active_at = MAX(dou_bot_group_members.last_active_at, excluded.last_active_at)`,
-        )
-        .run(appId, groupId, userId, username ?? null, lastActiveAt);
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      this.assertStatements().upsertMember.run(
+        appId,
+        groupId,
+        userId,
+        username ?? null,
+        lastActiveAt,
+      );
+    });
   }
 
   removeGroupMember(appId: string, groupId: string, userId: string): Promise<void> {
-    try {
-      this.assertReady()
-        .prepare(
-          'DELETE FROM dou_bot_group_members WHERE app_id = ? AND group_id = ? AND user_id = ?',
-        )
-        .run(appId, groupId, userId);
-      return Promise.resolve();
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      this.assertStatements().removeMember.run(appId, groupId, userId);
+    });
   }
 
   getGroupMember(
@@ -379,35 +416,11 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     userId: string,
     minLastActiveAt: number,
   ): Promise<GroupMember | undefined> {
-    try {
-      const row = this.assertReady()
-        .prepare(
-          `SELECT app_id, group_id, user_id, username, last_active_at
-           FROM dou_bot_group_members
-           WHERE app_id = ? AND group_id = ? AND user_id = ? AND last_active_at >= ?`,
-        )
-        .get(appId, groupId, userId, minLastActiveAt) as
-        | {
-            app_id: string;
-            group_id: string;
-            user_id: string;
-            username: string | null;
-            last_active_at: number;
-          }
-        | undefined;
-      if (!row) return Promise.resolve(undefined);
-      return Promise.resolve(
-        Object.freeze({
-          appId: row.app_id,
-          groupId: row.group_id,
-          userId: row.user_id,
-          ...(row.username === null ? {} : { username: row.username }),
-          lastActiveAt: Number(row.last_active_at),
-        }),
-      );
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      const row = this.assertStatements().getMember.get(appId, groupId, userId, minLastActiveAt) as
+        GroupMemberRow | undefined;
+      return row ? toGroupMember(row) : undefined;
+    });
   }
 
   listGroupMembers(
@@ -417,7 +430,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     limit?: number,
     offset?: number,
   ): Promise<readonly GroupMember[]> {
-    try {
+    return tryAsync(() => {
       const params: (string | number)[] = [appId, groupId, minLastActiveAt];
       let sql = `SELECT app_id, group_id, user_id, username, last_active_at
                  FROM dou_bot_group_members
@@ -435,55 +448,23 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
       }
       const rows = this.assertReady()
         .prepare(sql)
-        .all(...params) as {
-        app_id: string;
-        group_id: string;
-        user_id: string;
-        username: string | null;
-        last_active_at: number;
-      }[];
-      return Promise.resolve(
-        Object.freeze(
-          rows.map((row) =>
-            Object.freeze({
-              appId: row.app_id,
-              groupId: row.group_id,
-              userId: row.user_id,
-              ...(row.username === null ? {} : { username: row.username }),
-              lastActiveAt: Number(row.last_active_at),
-            }),
-          ),
-        ),
-      );
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+        .all(...params) as unknown as GroupMemberRow[];
+      return Object.freeze(rows.map(toGroupMember));
+    });
   }
 
   countGroupMembers(appId: string, groupId: string, minLastActiveAt: number): Promise<number> {
-    try {
-      const row = this.assertReady()
-        .prepare(
-          `SELECT COUNT(*) AS count
-           FROM dou_bot_group_members
-           WHERE app_id = ? AND group_id = ? AND last_active_at >= ?`,
-        )
-        .get(appId, groupId, minLastActiveAt) as { count: number } | undefined;
-      return Promise.resolve(Number(row?.count ?? 0));
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() => {
+      const row = this.assertStatements().countMembers.get(appId, groupId, minLastActiveAt) as
+        { count: number } | undefined;
+      return Number(row?.count ?? 0);
+    });
   }
 
   pruneGroupMembers(beforeLastActiveAt: number): Promise<number> {
-    try {
-      const result = this.assertReady()
-        .prepare('DELETE FROM dou_bot_group_members WHERE last_active_at < ?')
-        .run(beforeLastActiveAt);
-      return Promise.resolve(Number(result.changes));
-    } catch (error) {
-      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-    }
+    return tryAsync(() =>
+      Number(this.assertStatements().pruneMembers.run(beforeLastActiveAt).changes),
+    );
   }
 
   snapshot(): { readonly total: number; readonly idle: number; readonly waiting: number } {
@@ -494,6 +475,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
   close(): Promise<void> {
     this.closed = true;
     this.ready = false;
+    this.statements = undefined;
     const db = this.connection;
     this.connection = undefined;
     if (db) {
@@ -511,7 +493,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
 
 /** Explicit, transactional SQLite migration. Safe to run repeatedly. */
 export function migrateSqlite(options: SqliteDatabaseOptions): Promise<void> {
-  try {
+  return tryAsync(() => {
     const settings = sqliteSettings(options);
     const db = openConnection(settings);
     try {
@@ -523,8 +505,5 @@ export function migrateSqlite(options: SqliteDatabaseOptions): Promise<void> {
         // Ignore close error after migration.
       }
     }
-    return Promise.resolve();
-  } catch (error) {
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-  }
+  });
 }

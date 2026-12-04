@@ -35,6 +35,7 @@ jobs:
           cache-dependency-path: framework/package-lock.json
       - run: npm install --global npm@11.19.0
       - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=moderate
       - run: node scripts/check-repository.mjs
       - run: npm run check
       - run: npm run coverage

@@ -2291,7 +2291,7 @@ export type TestAdmission =
 export interface TestApplication {
   readonly diagnostics: DiagnosticsReader;
   readonly status: BotStatus;
-  readonly client: import('../contracts.js').QQClient;
+  readonly client: QQClient;
   start(): Promise<void>;
   close(): Promise<void>;
   get<T>(
@@ -2307,7 +2307,23 @@ export interface TestApplication {
 
 ### TestHarness {#testing-TestHarness}
 
-提供 app、messages、acknowledgments、errors、enqueue、dispatch 和 flush。接纳结果为结构化返回值，详情见 [测试入口 API](./testing.md#testharness)。
+```ts
+export interface TestHarness {
+  app: TestApplication;
+  messages: readonly RecordedMessage[];
+  acknowledgments: readonly {
+    interactionId: string;
+    code: number;
+  }[];
+  errors: readonly {
+    error: Error;
+    context: ErrorContext;
+  }[];
+  enqueue(payload: QQDispatch): TestAdmission;
+  dispatch(payload: QQDispatch): Promise<TestAdmission['status']>;
+  flush(): Promise<void>;
+}
+```
 
 ### TestOptions {#testing-TestOptions}
 

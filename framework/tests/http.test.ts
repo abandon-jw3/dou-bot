@@ -4,9 +4,9 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { Module, QQApiError, FrameworkError, image, markdown } from '../src/index.js';
 import type { QQMessagePayload, RequestOptions } from '../src/index.js';
 import { HttpRuntime } from '../src/qq/http.js';
-import { resolveOptions } from '../src/core/config.js';
 import { createHttpFixture as createTestApplication } from './http-fixture.js';
-import { deferred, serve } from './helpers.js';
+import { createTestApplication as createManagedApplication } from '../src/testing/index.js';
+import { deferred, resolveOptions, serve } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 
 @Module({})
@@ -395,6 +395,44 @@ await test('image sends retain cancellation across upload and send even if calle
   } finally {
     replacement.abort();
     await finished;
+    await h.app.close();
+  }
+});
+
+await test('HTTP 401 invalidates cached access tokens and JSON bodies serialize Date values safely', async () => {
+  let acquisitions = 0;
+  let shouldRejectToken = true;
+  let capturedBody: unknown;
+  const h = await createManagedApplication(Root, {
+    respond(request) {
+      if (request.url.pathname === '/app/getAppAccessToken') {
+        acquisitions++;
+        return Response.json({ access_token: `tok-${acquisitions}`, expires_in: 7200 });
+      }
+      if (request.url.pathname === '/custom') {
+        if (shouldRejectToken) {
+          shouldRejectToken = false;
+          return Response.json({ code: 11244, message: 'unauthorized' }, { status: 401 });
+        }
+        capturedBody = request.body;
+        return Response.json({ ok: true });
+      }
+      return undefined;
+    },
+  });
+  await h.app.start();
+  try {
+    await assert.rejects(
+      h.app.client.api.request('POST', '/custom', { body: { at: new Date(0) } }),
+      (error: unknown) => error instanceof QQApiError && error.httpStatus === 401,
+    );
+    const second = await h.app.client.api.request<{ ok: boolean }>('POST', '/custom', {
+      body: { at: new Date('2026-01-01T00:00:00.000Z') },
+    });
+    assert.equal(acquisitions, 2);
+    assert.deepEqual(second.data, { ok: true });
+    assert.deepEqual(capturedBody, { at: '2026-01-01T00:00:00.000Z' });
+  } finally {
     await h.app.close();
   }
 });

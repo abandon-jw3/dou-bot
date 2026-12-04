@@ -28,7 +28,7 @@ export class ErrorReporter {
     ) => {
       try {
         process.stderr.write(
-          `${JSON.stringify({ level, time: new Date(this.clock.wallTime()).toISOString(), message, ...fields })}\n`,
+          `${JSON.stringify({ ...fields, level, time: new Date(this.clock.wallTime()).toISOString(), message })}\n`,
         );
       } catch {
         /* Logging cannot stop the runtime. */
@@ -75,25 +75,29 @@ export class ErrorReporter {
     if (value === null || typeof value !== 'object') return value;
     if (depth >= 3 || seen.has(value)) return '[truncated]';
     seen.add(value);
-    if (value instanceof Error)
-      return {
-        name: this.redact(value.name, secrets),
-        message: this.redact(value.message, secrets),
-      };
-    if (Array.isArray(value))
-      return value
-        .slice(0, 20)
-        .map((item: unknown) => this.sanitize(item, secrets, depth + 1, seen));
-    return Object.fromEntries(
-      Object.entries(value)
-        .slice(0, 30)
-        .map(([key, item]: [string, unknown]) => [
-          this.redact(key, secrets),
-          /secret|password|token|authorization|signature|file_data|body/i.test(key)
-            ? '[redacted]'
-            : this.sanitize(item, secrets, depth + 1, seen),
-        ]),
-    );
+    try {
+      if (value instanceof Error)
+        return {
+          name: this.redact(value.name, secrets),
+          message: this.redact(value.message, secrets),
+        };
+      if (Array.isArray(value))
+        return value
+          .slice(0, 20)
+          .map((item: unknown) => this.sanitize(item, secrets, depth + 1, seen));
+      return Object.fromEntries(
+        Object.entries(value)
+          .slice(0, 30)
+          .map(([key, item]: [string, unknown]) => [
+            this.redact(key, secrets),
+            /secret|password|token|authorization|signature|file_data|body/i.test(key)
+              ? '[redacted]'
+              : this.sanitize(item, secrets, depth + 1, seen),
+          ]),
+      );
+    } finally {
+      seen.delete(value);
+    }
   }
 
   private safeError(value: unknown, depth = 0, seen = new WeakSet<object>()): Error {
@@ -108,9 +112,16 @@ export class ErrorReporter {
           original.cause === null ||
           !seen.has(original.cause)
         ) {
-          if (typeof original.cause === 'object' && original.cause !== null)
-            seen.add(original.cause);
-          cause = this.safeError(original.cause, depth + 1, seen);
+          const objCause =
+            typeof original.cause === 'object' && original.cause !== null
+              ? original.cause
+              : undefined;
+          if (objCause) seen.add(objCause);
+          try {
+            cause = this.safeError(original.cause, depth + 1, seen);
+          } finally {
+            if (objCause) seen.delete(objCause);
+          }
         }
       } catch {
         /* Uninspectable cause cannot block error reporting. */

@@ -1,4 +1,4 @@
-import type { AccountOptions, SharedOptions, SingleBotOptions } from './single-options.js';
+import type { AccountOptions, SharedOptions } from './single-options.js';
 import type {
   ContextMiddleware,
   ExecutionOptions,
@@ -149,31 +149,6 @@ export function resolveSharedOptions(raw: SharedOptions) {
     }),
     prompts: resolvePrompts(raw.prompts),
   });
-}
-
-export function resolveOptions(raw: SingleBotOptions): ResolvedOptions {
-  keys(
-    raw,
-    [
-      'appId',
-      'secret',
-      'api',
-      'transport',
-      'commands',
-      'execution',
-      'context',
-      'prompts',
-      'interactions',
-      'providers',
-      'middlewares',
-      'logger',
-      'onError',
-      'onHandlerError',
-    ],
-    'options',
-  );
-  nonempty(raw.appId, 'appId');
-  return resolveBotOptions(raw, resolveSharedOptions(raw));
 }
 
 export function resolveBotOptions(

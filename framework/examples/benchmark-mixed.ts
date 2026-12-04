@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { elapsedMs, now, profile, record } from './mixed-benchmark/common.js';
+import { digestFiles, gitStatus, sdkSourceFiles } from './mixed-benchmark/fingerprint.js';
 import { Worker } from './mixed-benchmark/worker.js';
 
 const role = process.argv[2];
@@ -13,14 +12,6 @@ const role = process.argv[2];
 function object(value: unknown): Record<string, unknown> {
   assert.ok(record(value));
   return value;
-}
-async function digest(paths: string[]): Promise<string> {
-  const hash = createHash('sha256');
-  for (const path of paths.sort()) {
-    hash.update(path);
-    hash.update(await readFile(path));
-  }
-  return hash.digest('hex');
 }
 async function result(worker: Worker, type: string, path: string): Promise<unknown> {
   const notice = await worker.wait(type, 20000);
@@ -44,12 +35,10 @@ async function main(): Promise<void> {
     );
   }
 
-  const sourceFiles = (await readdir('src', { recursive: true }))
-    .filter((path) => path.endsWith('.ts'))
-    .map((path) => `src/${path}`);
+  const sourceFiles = await sdkSourceFiles();
   const harnessFiles = (await readdir('examples/mixed-benchmark'))
     .filter((path) => path.endsWith('.ts'))
-    .map((path) => `examples/mixed-benchmark/${path}`)
+    .map((path) => `examples/mixed-benchmark/${path.replaceAll('\\', '/')}`)
     .concat('examples/benchmark-mixed.ts', 'examples/soak-support.ts');
   const report: Record<string, unknown> = {
     schema: 1,
@@ -67,10 +56,9 @@ async function main(): Promise<void> {
       gc: 'baseline/end only; no forced GC during load',
     },
     source: {
-      gitHead: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      dirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()),
-      sdkSha256: await digest(sourceFiles),
-      harnessSha256: await digest(harnessFiles),
+      ...gitStatus(),
+      sdkSha256: await digestFiles(sourceFiles),
+      harnessSha256: await digestFiles(harnessFiles),
     },
     measurement: {
       ingress: 'loopback HTTP, JSON parsing and Ed25519 verification',

@@ -3,7 +3,6 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rename, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, posix, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -73,6 +72,7 @@ export class RemoteSession {
         '-o',
         'ConnectTimeout=10',
         ...args,
+        '--',
         this.settings.host,
       ],
       { timeout: 20000, maxBuffer: 1048576 },
@@ -90,6 +90,7 @@ export class RemoteSession {
         'BatchMode=yes',
         '-o',
         'ConnectTimeout=10',
+        '--',
         this.settings.host,
         args.map(quote).join(' '),
       ],
@@ -101,9 +102,11 @@ export class RemoteSession {
     let args = ['--expose-gc', this.settings.entry, '--host', this.settings.token, this.output];
     let gatewayOrigin = this.settings.gatewayOrigin;
     if (this.settings.host) {
-      assert.match(this.settings.host, /^[a-zA-Z0-9_.@-]+$/u);
-      assert.ok(posix.isAbsolute(this.settings.directory));
-      if (this.settings.databaseFile) assert.ok(posix.isAbsolute(this.settings.databaseFile));
+      assert.match(this.settings.host, /^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$/u);
+      assert.match(this.settings.node, /^(?:node|\/[a-zA-Z0-9._/-]+)$/u);
+      assert.match(this.settings.directory, /^\/[a-zA-Z0-9._/-]+$/u);
+      if (this.settings.databaseFile)
+        assert.match(this.settings.databaseFile, /^\/[a-zA-Z0-9._/-]+$/u);
       this.directory = await mkdtemp(join(tmpdir(), 'dou-cmp-'));
       this.socket = join(this.directory, 'ssh');
       await this.ssh([
@@ -153,6 +156,7 @@ export class RemoteSession {
         ...(this.settings.databaseFile
           ? [`--setenv=DOU_BOT_BENCHMARK_DATABASE_FILE=${this.settings.databaseFile}`]
           : []),
+        '--',
         this.settings.node,
         '--expose-gc',
         posix.join(
@@ -171,6 +175,7 @@ export class RemoteSession {
         this.socket,
         '-o',
         'BatchMode=yes',
+        '--',
         this.settings.host,
         command.map(quote).join(' '),
       ];
@@ -227,25 +232,17 @@ export class RemoteSession {
     assert.equal(url.protocol, 'http:');
     assert.ok(Number(url.port) > 0);
     if (!this.settings.host) return origin;
-    const listener = createServer();
-    await new Promise<void>((resolve, reject) => {
-      listener.once('error', reject);
-      listener.listen(0, '127.0.0.1', resolve);
-    });
-    const address = listener.address();
-    assert.ok(address && typeof address !== 'string');
-    await new Promise<void>((resolve, reject) =>
-      listener.close((error) => (error ? reject(error) : resolve())),
-    );
-    await this.ssh([
+    const forwarded = await this.ssh([
       '-O',
       'forward',
       '-o',
       'ExitOnForwardFailure=yes',
       '-L',
-      `127.0.0.1:${address.port}:127.0.0.1:${url.port}`,
+      `127.0.0.1:0:127.0.0.1:${url.port}`,
     ]);
-    return `http://127.0.0.1:${address.port}`;
+    const port = Number(forwarded.stdout.trim());
+    assert.ok(Number.isSafeInteger(port) && port > 0 && port < 65536);
+    return `http://127.0.0.1:${port}`;
   }
   async report(name: 'sdk' | 'fixture', notice: Message, target: string): Promise<unknown> {
     const source = this.settings.host
@@ -268,6 +265,7 @@ export class RemoteSession {
             'ConnectTimeout=10',
             '-o',
             'ControlPath=none',
+            '--',
             `${this.settings.host}:${source}`,
             partial,
           ],

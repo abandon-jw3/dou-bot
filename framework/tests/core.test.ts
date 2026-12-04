@@ -16,8 +16,8 @@ import {
 } from '../src/core/metadata.js';
 import { Dispatcher } from '../src/core/dispatcher.js';
 import { FrameworkError } from '../src/core/errors.js';
-import { parseCommand } from '../src/core/parser.js';
-import { resolveOptions } from '../src/core/config.js';
+import { tokenizeCommand } from '../src/core/parser.js';
+import { resolveOptions } from './helpers.js';
 import { normalize } from '../src/qq/normalize.js';
 import {
   button,
@@ -25,7 +25,7 @@ import {
   image,
   keyboard,
   markdown,
-  snapshotMessage,
+  prepareMessage,
 } from '../src/message/index.js';
 import type { MessageContext, MessageInput, QQDispatch } from '../src/contracts.js';
 import { createTestApplication } from '../src/testing/index.js';
@@ -302,13 +302,17 @@ await test('parameter metadata includes defaults and rejects undecorated argumen
 });
 
 await test('command parsing preserves quoted empty arguments and escaped whitespace', () => {
-  assert.deepEqual(parseCommand(' /hello "Ada Lovelace" \'\' one\\ two x\\ ', '/'), {
-    name: 'hello',
-    args: ['Ada Lovelace', '', 'one two', 'x '],
-  });
-  assert.equal(parseCommand('hello world', '/'), null);
-  assert.throws(() => parseCommand('/hello "unterminated', '/'), /Unclosed/);
-  assert.throws(() => parseCommand('/hello trailing\\', '/'), /trailing/);
+  const parsed = tokenizeCommand(' /hello "Ada Lovelace" \'\' one\\ two x\\ ', '/');
+  assert.deepEqual(
+    parsed && { name: parsed.name, args: parsed.tokens.map((token) => token.value) },
+    {
+      name: 'hello',
+      args: ['Ada Lovelace', '', 'one two', 'x '],
+    },
+  );
+  assert.equal(tokenizeCommand('hello world', '/'), null);
+  assert.throws(() => tokenizeCommand('/hello "unterminated', '/'), /Unclosed/);
+  assert.throws(() => tokenizeCommand('/hello trailing\\', '/'), /trailing/);
 });
 
 await test('configuration captures data and rejects mixed transport or inconsistent capacity', () => {
@@ -481,7 +485,7 @@ await test('flat keyboard layouts preserve button order and repeat the last row 
 
 await test('message snapshots isolate buffers and reject contradictory keyboard data', () => {
   const original = new Uint8Array([1, 2]);
-  const captured = snapshotMessage(image(original));
+  const captured = prepareMessage(image(original));
   original[0] = 9;
   assert.ok(captured.kind === 'image' && captured.source instanceof Uint8Array);
   assert.equal(captured.source[0], 1);
@@ -500,13 +504,13 @@ await test('message snapshots isolate buffers and reject contradictory keyboard 
   );
   assert.throws(
     () =>
-      snapshotMessage({
+      prepareMessage({
         kind: 'markdown',
         body: { content: 'a', templateId: 'b', params: {} },
       } as unknown as MessageInput),
     /not supported/,
   );
-  assert.equal(snapshotMessage(markdown('**keep**')).kind, 'markdown');
+  assert.equal(prepareMessage(markdown('**keep**')).kind, 'markdown');
 });
 
 await test('erased imports and implicit inherited constructors require explicit runtime injection metadata', async () => {

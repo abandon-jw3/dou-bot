@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   Arg,
@@ -31,6 +30,7 @@ import { SingleTestApplication as Application } from '../src/testing/single-bot.
 import { CountingClock, inspectResources, assertReleased, closeOnAbort } from './soak-support.js';
 import { createControlWorkload } from './soak-controls.js';
 import { fixtureImage } from './fixture-image.js';
+import { digestFiles, gitStatus, sdkSourceFiles } from './mixed-benchmark/fingerprint.js';
 
 const durationMs = Number(process.argv[2] ?? 180000);
 if (!Number.isSafeInteger(durationMs) || durationMs < 30000 || durationMs > 259200000)
@@ -186,32 +186,16 @@ const inspect = () => {
   assert.ok(result.prompts <= 8 && result.cooldowns <= 4096);
   return result;
 };
-async function sourceFiles(directory: string): Promise<string[]> {
-  const paths: string[] = [];
-  for (const item of await readdir(directory, { withFileTypes: true })) {
-    const path = `${directory}/${item.name}`;
-    if (item.isDirectory()) paths.push(...(await sourceFiles(path)));
-    else if (item.isFile() && item.name.endsWith('.ts')) paths.push(path);
-  }
-  return paths;
-}
-const sourceHash = createHash('sha256');
-for (const file of [
-  ...(await sourceFiles('src')),
-  'examples/soak.ts',
-  'examples/soak-controls.ts',
-  'examples/soak-support.ts',
-].sort()) {
-  sourceHash
-    .update(file)
-    .update('\0')
-    .update(await readFile(file))
-    .update('\0');
-}
+const { gitHead: commit, dirty } = gitStatus();
 const source = {
-  commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  dirty: !!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
-  sha256: sourceHash.digest('hex'),
+  commit,
+  dirty,
+  sha256: await digestFiles([
+    ...(await sdkSourceFiles()),
+    'examples/soak.ts',
+    'examples/soak-controls.ts',
+    'examples/soak-support.ts',
+  ]),
 };
 const manifest: unknown = JSON.parse(await readFile('package.json', 'utf8'));
 assert.ok(manifest && typeof manifest === 'object' && 'version' in manifest);

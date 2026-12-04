@@ -27,10 +27,9 @@ import type {
 import { createMultiTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { HttpRuntime } from '../src/qq/http.js';
-import { resolveOptions } from '../src/core/config.js';
 import { Diagnostics, diagnosticsSettings } from '../src/diagnostics/observer.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, until } from './helpers.js';
+import { deferred, resolveOptions, until } from './helpers.js';
 
 const privateKey = createContextKey<number>('PRIVATE-KEY-NAME');
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };

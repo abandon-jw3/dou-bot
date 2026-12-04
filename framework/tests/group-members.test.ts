@@ -567,6 +567,47 @@ await test('SQLite persists group members across restarts and migrates existing 
     assert.equal(await members.count(target), 1);
     assert.equal(await members.get(target, 'u2'), undefined);
     assert.equal((await members.get(target, 'u1'))?.username, 'Alice');
+
+    // Conflicting group_id vs group_openid uses group_id consistently across message and removal.
+    const conflictMsg: QQDispatch = {
+      op: 0,
+      t: 'GROUP_MESSAGE_CREATE',
+      d: {
+        id: 'gm-conflict',
+        group_id: 'gid-preferred',
+        group_openid: 'gopen-alias',
+        content: 'hi',
+        author: { member_openid: 'u-conflict', username: 'Cara' },
+      },
+    };
+    app2
+      .runtime('bot-a')
+      .execution.accept(conflictMsg, Buffer.byteLength(JSON.stringify(conflictMsg)));
+    await app2.runtime('bot-a').execution.idle();
+    const preferredTarget: GroupTarget = {
+      scene: 'group',
+      appId: 'bot-a',
+      groupId: 'gid-preferred',
+    };
+    assert.equal((await members.get(preferredTarget, 'u-conflict'))?.username, 'Cara');
+    const conflictRem = memberRemove('gopen-alias', 'u-conflict', { group_id: 'gid-preferred' });
+    app2
+      .runtime('bot-a')
+      .execution.accept(conflictRem, Buffer.byteLength(JSON.stringify(conflictRem)));
+    await app2.runtime('bot-a').execution.idle();
+    assert.equal(await members.get(preferredTarget, 'u-conflict'), undefined);
+
+    // SQLite pruneGroupMembers batches deletions at 5000 rows per pass.
+    await app2.store.open();
+    const raw = app2.store.sqlite!.raw;
+    raw.exec('BEGIN');
+    const stmt = raw.prepare(
+      'INSERT INTO dou_bot_group_members (app_id, group_id, user_id, username, last_active_at) VALUES (?, ?, ?, NULL, 1)',
+    );
+    for (let i = 0; i < 5005; i++) stmt.run('bot-a', 'g-bulk', `u-${i}`);
+    raw.exec('COMMIT');
+    assert.equal(await app2.store.pruneGroupMembers(10), 5000);
+    assert.equal(await app2.store.pruneGroupMembers(10), 5);
   } finally {
     await app2.close();
   }

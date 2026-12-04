@@ -195,14 +195,16 @@ export class HttpQQApi extends QQApi {
       options.signal,
     );
     try {
-      token = await bounded(this.tokens.getToken(), deadline, options.signal, this.clock);
+      token = await bounded(
+        this.tokens.getToken(),
+        deadline,
+        options.signal,
+        this.clock,
+        () =>
+          new FrameworkError('TRANSPORT', 'QQ HTTP request timed out while waiting for a token'),
+      );
     } catch (error) {
       waiting?.fail(error, options.signal);
-      if (error instanceof FrameworkError && error.code === 'SHUTDOWN_TIMEOUT')
-        throw new FrameworkError(
-          'TRANSPORT',
-          'QQ HTTP request timed out while waiting for a token',
-        );
       throw error;
     } finally {
       waiting?.end();
@@ -232,6 +234,8 @@ export class HttpQQApi extends QQApi {
     }
     const code = isRecord(data) ? data.code : undefined;
     if (!response.ok || (code !== undefined && code !== 0 && code !== '0')) {
+      if (response.status === 401 || code === 11244 || code === '11244')
+        this.tokens.invalidate(token);
       let message =
         isRecord(data) && typeof data.message === 'string'
           ? data.message

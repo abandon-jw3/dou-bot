@@ -96,6 +96,12 @@ export class EventTask {
   readonly ledger: OperationLedger;
   failed = false;
   manualReplies = 0;
+  private deferring = false;
+  private readonly deferredReports: {
+    error: unknown;
+    phase: ErrorPhase;
+    location?: HandlerLocation | undefined;
+  }[] = [];
   private readonly reported = new Set<unknown>();
   private acknowledgment: { code: number; promise: Promise<void> } | undefined;
   private data?: ContextState;
@@ -189,10 +195,36 @@ export class EventTask {
     }
   }
 
+  recordManualReply<T>(promise: Promise<T>): Promise<T> {
+    this.manualReplies++;
+    promise.catch(() => {
+      this.manualReplies--;
+    });
+    return promise;
+  }
+  deferReports(): void {
+    this.deferring = true;
+  }
+  suppressReport(error: unknown): void {
+    if (this.reported.size < this.options.execution.maxContextOperations + 2)
+      this.reported.add(error);
+    for (let i = this.deferredReports.length - 1; i >= 0; i--)
+      if (this.deferredReports[i]?.error === error) this.deferredReports.splice(i, 1);
+  }
+  flushReports(): void {
+    this.deferring = false;
+    for (const item of this.deferredReports.splice(0))
+      this.report(item.error, item.phase, item.location);
+  }
+
   report(error: unknown, phase: ErrorPhase, location?: HandlerLocation): void {
+    if (this.reported.has(error)) return;
+    if (this.deferring) {
+      this.deferredReports.push({ error, phase, location });
+      return;
+    }
     this.failed = true;
     if (this.parent) this.parent.failed = true;
-    if (this.reported.has(error)) return;
     if (this.reported.size < this.options.execution.maxContextOperations + 2)
       this.reported.add(error);
     this.reporter.report(error, {
@@ -253,10 +285,8 @@ export class EventTask {
       content: event.content,
       attachments: event.attachments,
       ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }),
-      reply: (message: MessageInput) => {
-        this.manualReplies++;
-        return this.send(message, true, location, source);
-      },
+      reply: (message: MessageInput) =>
+        this.recordManualReply(this.send(message, true, location, source)),
       send: (message: MessageInput) => this.send(message, false, location, source),
       prompt: (question: MessageInput, options: PromptOptions = {}) =>
         this.ledger.run(
@@ -296,10 +326,7 @@ export class EventTask {
       data: event.data,
       userId: event.userId,
       ack: (code?: number) => this.ack(code, location),
-      reply: (message: MessageInput) => {
-        this.manualReplies++;
-        return this.send(message, true, location);
-      },
+      reply: (message: MessageInput) => this.recordManualReply(this.send(message, true, location)),
       send: (message: MessageInput) => this.send(message, false, location),
     };
     return event.target.scene === 'group'

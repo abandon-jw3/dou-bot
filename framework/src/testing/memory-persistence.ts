@@ -27,6 +27,10 @@ export class MemoryPersistence implements Persistence {
       ssl: false,
     });
     readonly schema = 'offline';
+    constructor() {
+      super();
+      this.pool.on('error', () => {});
+    }
     query<R extends QueryResultRow = QueryResultRow>(): Promise<QueryResult<R>> {
       return Promise.reject(new FrameworkError('DATABASE', 'Offline storage does not execute SQL'));
     }
@@ -171,6 +175,7 @@ export class MemoryPersistence implements Persistence {
       if (member.lastActiveAt < beforeLastActiveAt) {
         this.members.delete(key);
         deleted++;
+        if (deleted >= 5000) break;
       }
     }
     return Promise.resolve(deleted);

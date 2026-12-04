@@ -5,7 +5,36 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { RawData } from 'ws';
 import type { QQMessagePayload } from '../src/index.js';
-import { isRecord } from '../src/core/utils.js';
+import { resolveBotOptions, resolveSharedOptions } from '../src/core/config.js';
+import type { ResolvedOptions } from '../src/core/config.js';
+import { keys } from '../src/core/config-validation.js';
+import type { SingleBotOptions } from '../src/core/single-options.js';
+import { isRecord, nonempty } from '../src/core/utils.js';
+
+export function resolveOptions(raw: SingleBotOptions): ResolvedOptions {
+  keys(
+    raw,
+    [
+      'appId',
+      'secret',
+      'api',
+      'transport',
+      'commands',
+      'execution',
+      'context',
+      'prompts',
+      'interactions',
+      'providers',
+      'middlewares',
+      'logger',
+      'onError',
+      'onHandlerError',
+    ],
+    'options',
+  );
+  nonempty(raw.appId, 'appId');
+  return resolveBotOptions(raw, resolveSharedOptions(raw));
+}
 
 export function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
