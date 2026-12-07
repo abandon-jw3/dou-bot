@@ -35,10 +35,15 @@ export class SingleTestApplication implements TestApplication {
       delete protocol.port;
       protocol.path ??= '/qq';
     }
+    const outbound = {
+      ...shared.outbound,
+      active: { maxPerMinute: 0, ...shared.outbound?.active },
+    };
     const application = await Application.create(
       root,
       {
         ...shared,
+        outbound,
         database: { host: '127.0.0.1', user: 'offline', password: '', database: 'offline' },
         bots: [
           {

@@ -13,6 +13,7 @@ import { PromptManager } from './prompts.js';
 import { EventTask } from './event-task.js';
 import type { HandlerLocation, MessageBinding, ReplyScope } from './event-task.js';
 import type { Diagnostics, Observation, ObservationContext } from '../diagnostics/observer.js';
+import type { PassiveWindowStore } from './passive-window.js';
 
 export type Admission =
   | { status: 'accepted' | 'duplicate'; done: Promise<void> }
@@ -92,6 +93,7 @@ export class Execution {
     private readonly clock: Clock,
     private readonly pool: ExecutionPool,
     readonly observer?: Diagnostics,
+    private readonly passiveWindow?: PassiveWindowStore,
   ) {
     this.unregister = pool.register({ pending: () => this.pending, step: () => this.pumpOne() });
     this.prompts = new PromptManager(options.prompts, clock, {
@@ -329,8 +331,26 @@ export class Execution {
         event.kind === 'message' ? this.prompts.find(this.promptKey(event)) : undefined;
       const handling = this.handles(event);
       const observationOnly = !prompt && handling === 'observe' && event.kind !== 'button';
-      if (!prompt && !handling && !(event.kind === 'button' && this.options.acknowledge === 'auto'))
+      if (
+        !prompt &&
+        !handling &&
+        !(event.kind === 'button' && this.options.acknowledge === 'auto')
+      ) {
+        if (
+          event.kind === 'message' &&
+          event.target.scene === 'group' &&
+          event.identity.user.bot !== true
+        ) {
+          this.passiveWindow?.remember(
+            event.target.groupId,
+            event.messageId,
+            now,
+            event.receivedAt,
+            event.timestamp,
+          );
+        }
         return { status: 'ignored' };
+      }
       const scopeKey =
         event.kind === 'message' ? `${targetKey(event.target)}\0${event.messageId}` : undefined;
       let scope = scopeKey === undefined ? undefined : this.scopes.get(scopeKey);
@@ -360,13 +380,34 @@ export class Execution {
         if (!this.idleDedup.size) this.idleDedupCursor = undefined;
       }
       if (scopeKey !== undefined && !scope) {
-        scope = { sequence: 0, tail: Promise.resolve(), references: 0, expiresAt: Infinity };
+        scope = (event.kind === 'message' && event.target.scene === 'group'
+          ? this.passiveWindow?.getScope(event.target.groupId, event.messageId)
+          : undefined) ?? {
+          sequence: 0,
+          tail: Promise.resolve(),
+          references: 0,
+          expiresAt: Infinity,
+        };
         this.scopes.set(scopeKey, scope);
       }
       if (scope) {
         if (scopeKey !== undefined) this.idleScopes.delete(scopeKey);
         scope.references++;
         scope.expiresAt = Infinity;
+      }
+      if (
+        event.kind === 'message' &&
+        event.target.scene === 'group' &&
+        event.identity.user.bot !== true
+      ) {
+        this.passiveWindow?.remember(
+          event.target.groupId,
+          event.messageId,
+          now,
+          event.receivedAt,
+          event.timestamp,
+          scope,
+        );
       }
       let complete!: () => void;
       const done = new Promise<void>((resolve) => {

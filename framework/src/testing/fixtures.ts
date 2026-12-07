@@ -72,6 +72,14 @@ export function createFixtures(options: Pick<TestOptions, 'respond'>) {
       /^\/v2\/(groups|users)\/[^/]+\/messages\/[^/]+$/u.test(url.pathname)
     )
       return new Response(null, { status: 204 });
+    if (request.method === 'GET' && /^\/v2\/groups\/[^/]+\/bot_state$/u.test(url.pathname))
+      return Response.json({
+        member_openid: 'offline-bot',
+        joined_at: '2026-01-01T00:00:00Z',
+        allow_proactive_msg: true,
+        recv_msg_setting: 'all',
+        member_role: 'member',
+      });
     const restrictChat = /^\/v2\/groups\/([^/]+)\/restrict_chat_setting$/u.exec(url.pathname);
     if (restrictChat && (request.method === 'GET' || request.method === 'POST')) {
       const groupId = decodeURIComponent(restrictChat[1] ?? '');

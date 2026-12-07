@@ -1,10 +1,4 @@
-import type {
-  BotSnapshot,
-  BotStatus,
-  MessageTarget,
-  SendOptions,
-  SendResult,
-} from '../contracts.js';
+import type { BotSnapshot, BotStatus, MessageTarget, SendOptions } from '../contracts.js';
 import type { PreparedMessage } from '../message/index.js';
 import type { RequestListener } from 'node:http';
 import type { ResolvedOptions, ResolvedWebhookTransport, ResolvedWsTransport } from './config.js';
@@ -12,6 +6,9 @@ import type { Dispatcher } from './dispatcher.js';
 import { Execution } from './execution.js';
 import type { ExecutionPool } from './execution-pool.js';
 import type { OutboundQueue } from './outbound.js';
+import type { ActiveDispatchResult, ActiveOutboundScheduler } from './active-scheduler.js';
+import { PassiveWindowStore } from './passive-window.js';
+import type { PassiveReuseSettings } from './passive-window.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
 import { groupMemberRemoval } from './group-members.js';
 import type { PersistentGroupMembers } from './group-members.js';
@@ -42,12 +39,14 @@ export class BotRuntime {
   readonly client: ManagedQQClient;
   readonly rawClient: DefaultQQClient;
   readonly execution: Execution;
+  readonly passiveWindow: PassiveWindowStore;
   readonly transport: Transport;
   readonly http: HttpRuntime;
   readonly tokens: TokenManager;
   readonly reporter: ErrorReporter;
   private readonly startup = new AbortController();
   private readonly sendingSignals = new Set<AbortSignal>();
+  private readonly stopPassiveListener: () => void;
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   constructor(
@@ -56,12 +55,15 @@ export class BotRuntime {
     routes: PersistentGroupRoutes,
     members: PersistentGroupMembers,
     private readonly outgoing: OutboundQueue,
+    private readonly activeOutbound: ActiveOutboundScheduler,
+    passiveReuse: PassiveReuseSettings,
     incoming: ExecutionPool,
     private readonly clock: Clock,
     private readonly changed: () => void,
     ports: AccountPorts,
     sensitive: () => readonly string[],
     applicationAccepting: () => boolean,
+    private readonly drainOutbound?: (deadline: number, appId?: string) => Promise<void>,
     observer?: Diagnostics,
   ) {
     this.reporter = new ErrorReporter(
@@ -71,6 +73,11 @@ export class BotRuntime {
       config.logger,
       clock,
     );
+    this.passiveWindow = new PassiveWindowStore(passiveReuse);
+    this.activeOutbound.activateAccount(config.appId);
+    this.stopPassiveListener = this.passiveWindow.onWindowOpened((groupId) =>
+      this.activeOutbound.promoteGroup(config.appId, groupId),
+    );
     this.http = new HttpRuntime(config, ports.fetch, clock, observer);
     this.tokens = new TokenManager(config, this.http, this.reporter, clock, observer);
     const api = new HttpQQApi(config, this.http, this.tokens, clock);
@@ -79,11 +86,13 @@ export class BotRuntime {
       this.rawClient,
       config,
       outgoing,
-      (signal) => {
+      activeOutbound,
+      (signal, admitted = false) => {
         signal?.throwIfAborted();
         const managed =
-          signal !== undefined &&
-          (this.execution.managedSignals.has(signal) || this.sendingSignals.has(signal));
+          admitted ||
+          (signal !== undefined &&
+            (this.execution.managedSignals.has(signal) || this.sendingSignals.has(signal)));
         if (!applicationAccepting() && !managed)
           throw new FrameworkError(
             'INVALID_STATE',
@@ -219,6 +228,7 @@ export class BotRuntime {
       clock,
       incoming,
       observer,
+      this.passiveWindow,
     );
     this.http.managed = (signal) =>
       signal !== undefined &&
@@ -249,12 +259,13 @@ export class BotRuntime {
             ports.socketFactory,
           ));
   }
-  sendAdmitted(
+  sendManaged(
     target: MessageTarget,
     message: PreparedMessage,
     options: SendOptions,
-  ): Promise<SendResult> {
-    return this.client.sendAdmitted(target, message, options);
+    admitted = false,
+  ): Promise<ActiveDispatchResult> {
+    return this.client.sendManaged(target, message, options, admitted);
   }
   webhookHandler(): RequestListener | undefined {
     return this.transport.handler;
@@ -315,6 +326,7 @@ export class BotRuntime {
   stopAccepting(): void {
     if (this.status !== 'failed' && this.status !== 'stopped') this.status = 'stopping';
     this.execution.stopAccepting();
+    this.activeOutbound.drainAccount(this.config.appId);
     this.tokens.suspend();
     this.http.beginDrain();
   }
@@ -323,6 +335,7 @@ export class BotRuntime {
     const failed = this.status === 'failed';
     if (!failed) this.status = 'stopping';
     this.execution.stopAccepting();
+    this.activeOutbound.drainAccount(this.config.appId);
     this.http.beginDrain();
     this.tokens.suspend();
     this.closing = Promise.resolve().then(() => this.cleanup(deadline, failed, drainApplication));
@@ -345,14 +358,21 @@ export class BotRuntime {
     };
     const transport = settle(() => this.transport.stop(deadline));
     await settle(() => this.execution.idle(deadline));
-    await settle(() =>
-      this.outgoing.idle(deadline, drainApplication ? undefined : this.config.appId),
-    );
+    const scopeAccount = drainApplication ? undefined : this.config.appId;
+    if (this.drainOutbound) {
+      await settle(() => this.drainOutbound!(deadline, scopeAccount));
+    } else {
+      await settle(() => this.activeOutbound.idle(deadline, scopeAccount));
+      await settle(() => this.outgoing.idle(deadline, scopeAccount));
+    }
     await settle(() => this.client.idleControls(deadline));
     await settle(() => this.http.drain(deadline));
     await transport;
     this.execution.abort();
+    this.activeOutbound.abortAccount(this.config.appId);
     this.outgoing.abortAccount(this.config.appId);
+    this.stopPassiveListener();
+    this.passiveWindow.clear();
     this.client.closeControls();
     this.tokens.close();
     this.http.close();

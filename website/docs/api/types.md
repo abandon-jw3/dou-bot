@@ -25,6 +25,58 @@ export interface AccessOptions {
 }
 ```
 
+### ActiveBotQueueSnapshot {#root-ActiveBotQueueSnapshot}
+
+```ts
+export interface ActiveBotQueueSnapshot {
+  readonly appId: string;
+  readonly active: number;
+  readonly pending: number;
+  readonly pendingByPriority: Readonly<Record<OutboundPriority, number>>;
+  readonly waitOnly: number;
+  readonly paused: boolean;
+  readonly passiveWindows: number;
+}
+```
+
+### ActiveOutboundOptions {#root-ActiveOutboundOptions}
+
+```ts
+export interface ActiveOutboundOptions {
+  /** Max active messages per minute per bot (0 disables active rate limiting). Default: 55. */
+  maxPerMinute?: number;
+  /** Minimum start-to-start interval in ms between active sends per bot. Default: ceil(60000 / maxPerMinute). */
+  minIntervalMs?: number;
+  /** Maximum queued active messages per bot. Default: 5000. */
+  maxQueuePerBot?: number;
+  /** Max automatic retries on QQ rate-limit errors (429 / 40054 / 22009 / 40034100). Default: 1. */
+  maxRateLimitRetries?: number;
+  /** Base exponential backoff in ms on rate limit (capped at 60000). Default: 5000. */
+  rateLimitBackoffMs?: number;
+}
+```
+
+### ActiveOutboundSnapshot {#root-ActiveOutboundSnapshot}
+
+```ts
+export interface ActiveOutboundSnapshot {
+  readonly enabled: boolean;
+  readonly maxPerMinute: number;
+  readonly minIntervalMs: number;
+  readonly maxQueuePerBot: number;
+  readonly active: number;
+  readonly pending: number;
+  readonly retainedBytes: number;
+  readonly sentActive: number;
+  readonly sentPassiveReused: number;
+  readonly passivePromotions: number;
+  readonly passiveFallbacks: number;
+  readonly rateLimited: number;
+  readonly expired: number;
+  readonly bots: readonly ActiveBotQueueSnapshot[];
+}
+```
+
 ### ApiRequestOptions {#root-ApiRequestOptions}
 
 ```ts
@@ -89,6 +141,7 @@ export interface ApplicationSnapshot {
     readonly queueMaxBytes: number;
   };
   readonly outbound: QueueSnapshot;
+  readonly activeOutbound: ActiveOutboundSnapshot;
   readonly database: {
     readonly total: number;
     readonly idle: number;
@@ -371,6 +424,91 @@ export interface BotUser {
   readonly username?: string;
   readonly raw: Readonly<Record<string, unknown>>;
 }
+```
+
+### BroadcastDelivery {#root-BroadcastDelivery}
+
+```ts
+export type BroadcastDelivery = 'passive' | 'active';
+```
+
+### BroadcastFailure {#root-BroadcastFailure}
+
+```ts
+export interface BroadcastFailure {
+  readonly index: number;
+  readonly target: SendTarget;
+  readonly appId?: string;
+  readonly status: 'failed' | 'expired' | 'cancelled';
+  readonly error: Error;
+}
+```
+
+### BroadcastItemResult {#root-BroadcastItemResult}
+
+```ts
+export type BroadcastItemResult<T extends BroadcastTargetInput = BroadcastTargetInput> =
+  | {
+      readonly status: 'sent';
+      readonly index: number;
+      readonly recipient: T;
+      readonly target: SendTarget;
+      readonly appId: string;
+      readonly delivery: BroadcastDelivery;
+      readonly result: SendResult;
+    }
+  | {
+      readonly status: 'failed' | 'expired' | 'cancelled';
+      readonly index: number;
+      readonly recipient: T;
+      readonly target: SendTarget;
+      readonly appId?: string;
+      readonly error: Error;
+    };
+```
+
+### BroadcastMessage {#root-BroadcastMessage}
+
+```ts
+export type BroadcastMessage<T extends BroadcastTargetInput> =
+  MessageInput | ((recipient: T) => MessageInput);
+```
+
+### BroadcastOptions {#root-BroadcastOptions}
+
+```ts
+export interface BroadcastOptions<T extends BroadcastTargetInput = BroadcastTargetInput> {
+  readonly priority?: OutboundPriority;
+  readonly passive?: PassiveReuseMode;
+  readonly ttlMs?: number;
+  readonly signal?: AbortSignal;
+  readonly onItemResult?: (result: BroadcastItemResult<T>) => Awaitable<void>;
+}
+```
+
+### BroadcastResult {#root-BroadcastResult}
+
+```ts
+export interface BroadcastResult {
+  readonly total: number;
+  readonly sent: number;
+  readonly sentPassive: number;
+  readonly sentActive: number;
+  readonly failed: number;
+  readonly expired: number;
+  readonly cancelled: number;
+  readonly failures: readonly BroadcastFailure[];
+}
+```
+
+### BroadcastTargetInput {#root-BroadcastTargetInput}
+
+```ts
+export type BroadcastTargetInput =
+  | SendTarget
+  | {
+      readonly target: SendTarget;
+    };
 ```
 
 ### button {#root-button}
@@ -911,6 +1049,7 @@ export type FrameworkErrorCode =
   | 'TRANSPORT'
   | 'QQ_API'
   | 'QUEUE_FULL'
+  | 'BROADCAST_EXPIRED'
   | 'INVALID_STATE'
   | 'RESOURCE_LIMIT'
   | 'SHUTDOWN_TIMEOUT'
@@ -931,6 +1070,19 @@ export interface GlobalMuteRule {
 
 ```ts
 export declare const Group: () => ParameterDecorator;
+```
+
+### GroupBotState {#root-GroupBotState}
+
+```ts
+export interface GroupBotState {
+  readonly memberOpenId?: string;
+  readonly joinedAt?: string;
+  readonly joinedTimestamp?: number;
+  readonly allowProactiveMsg: boolean;
+  readonly recvMsgSetting?: QQGroupRecvMsgSetting;
+  readonly memberRole?: QQGroupBotMemberRole;
+}
 ```
 
 ### GroupButtonContext {#root-GroupButtonContext}
@@ -1439,6 +1591,11 @@ export declare abstract class MessageSender {
     message: MessageInput,
     options?: SendOptions,
   ): Promise<SendResult>;
+  abstract broadcast<T extends BroadcastTargetInput>(
+    recipients: readonly T[],
+    message: BroadcastMessage<T>,
+    options?: BroadcastOptions<T>,
+  ): Promise<BroadcastResult>;
 }
 ```
 
@@ -1627,7 +1784,15 @@ export interface OutboundOptions {
   concurrency?: number;
   queueCapacity?: number;
   queueMaxBytes?: number;
+  active?: ActiveOutboundOptions;
+  passiveReuse?: PassiveReuseOptions;
 }
+```
+
+### OutboundPriority {#root-OutboundPriority}
+
+```ts
+export type OutboundPriority = 'high' | 'normal' | 'low';
 ```
 
 ### OutgoingMessage {#root-OutgoingMessage}
@@ -1643,6 +1808,29 @@ export interface ParameterDescription {
   name?: string;
   description?: string;
   required?: boolean;
+}
+```
+
+### PassiveReuseMode {#root-PassiveReuseMode}
+
+```ts
+export type PassiveReuseMode = 'prefer' | 'never' | 'only';
+```
+
+### PassiveReuseOptions {#root-PassiveReuseOptions}
+
+```ts
+export interface PassiveReuseOptions {
+  /** Enable automatic passive reply window reuse for active group sends. Default: true. */
+  enabled?: boolean;
+  /** Maximum age in ms of a cached group msg_id (1000..3590000). Default: 3540000 (59 minutes). */
+  ttlMs?: number;
+  /** Maximum replies per cached msg_id (1..50). Default: 5. */
+  maxRepliesPerMessage?: number;
+  /** Maximum cached groups per bot. Default: 50000. */
+  maxGroupsPerBot?: number;
+  /** Fall back once to active queue if a piggybacked msg_id is rejected. Default: true. */
+  fallbackToActive?: boolean;
 }
 ```
 
@@ -1802,6 +1990,7 @@ export declare abstract class QQApi {
     code?: InteractionAckCode,
     options?: RequestOptions,
   ): Promise<void>;
+  abstract getGroupBotState(groupId: string, options?: RequestOptions): Promise<QQGroupBotState>;
   abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<QQGroupMuteState>;
   abstract setGroupMemberMutes(
     groupId: string,
@@ -1869,6 +2058,7 @@ export declare abstract class QQClient {
     messageId: string,
     options?: RequestOptions,
   ): Promise<void>;
+  abstract getGroupBotState(groupId: string, options?: RequestOptions): Promise<GroupBotState>;
   abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<GroupMuteState>;
   abstract muteGroupMember(
     groupId: string,
@@ -1941,6 +2131,24 @@ export interface QQGlobalMuteRule {
 }
 ```
 
+### QQGroupBotMemberRole {#root-QQGroupBotMemberRole}
+
+```ts
+export type QQGroupBotMemberRole = 'member' | 'owner' | 'admin' | (string & {});
+```
+
+### QQGroupBotState {#root-QQGroupBotState}
+
+```ts
+export interface QQGroupBotState {
+  readonly member_openid?: string;
+  readonly joined_at?: string;
+  readonly allow_proactive_msg: boolean;
+  readonly recv_msg_setting?: QQGroupRecvMsgSetting;
+  readonly member_role?: QQGroupBotMemberRole;
+}
+```
+
 ### QQGroupMuteState {#root-QQGroupMuteState}
 
 ```ts
@@ -1948,6 +2156,12 @@ export interface QQGroupMuteState {
   readonly global_rule: QQGlobalMuteRule;
   readonly members: readonly QQMemberMuteState[];
 }
+```
+
+### QQGroupRecvMsgSetting {#root-QQGroupRecvMsgSetting}
+
+```ts
+export type QQGroupRecvMsgSetting = 'all' | 'only_mention' | 'mention_and_context' | (string & {});
 ```
 
 ### QQInlineKeyboardPayload {#root-QQInlineKeyboardPayload}
@@ -2238,6 +2452,9 @@ export declare function selectAttachments(
 ```ts
 export interface SendOptions extends RequestOptions {
   reply?: ReplyReference;
+  priority?: OutboundPriority;
+  passive?: PassiveReuseMode;
+  ttlMs?: number;
 }
 ```
 
@@ -2465,6 +2682,7 @@ export interface WebhookTransportOptions {
 export interface WsTransportOptions {
   type: 'ws';
   gatewayUrl?: string;
+  /** Default: (1 << 25) | (1 << 26) (GROUP_AND_C2C_EVENT | INTERACTION). Add (1 << 24) (GROUP_MEMBER_EVENT) when authorized for GROUP_MEMBER_ADD/REMOVE. */
   intents?: number;
   heartbeatSequenceField?: 's' | 'd';
   connectTimeoutMs?: number;

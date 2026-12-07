@@ -2,9 +2,9 @@
   "package": "dou-bot",
   "channel": "source",
   "contract": "2.1",
-  "version": "1.4.0",
+  "version": "2.1.1",
   "dependency": "file:vendor/dou-bot-source.tgz",
-  "sha256": "c98cf767129e2742952f89ff5c503d14e43ab7ae3fc8d3b37076c729cbcccc4b",
-  "integrity": "sha512-xaS9OQvdWbTXR+Ndpeh02SB+JL+Fj3IXQXaMWRwqRuSxOW3wFAkgZAU1oR2sMzbC2uhyWlf8+Q+KyOIiiQJNYA==",
-  "distSha256": "3d0baaa211dc16f38530b48ae6764e2a1b23464337d47a6017abe8c44c3eb1cb"
+  "sha256": "2a949412dd8b361a178e2d7f08fe9b9b9d2959d5df94d03fe63b201999c25af1",
+  "integrity": "sha512-PmjEyQIypH7RUBXTTcK2lYttQiMtzxZludrotEMBO60Js3AAkiP2+rqleNxhNckVh5w0EscG7lffNwDyAIqh8Q==",
+  "distSha256": "8fcc6a9005df9105d55f436d316f208c4d1231268b33024c8ddb56c3bf732d2e"
 }

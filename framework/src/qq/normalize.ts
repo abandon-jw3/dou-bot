@@ -142,6 +142,16 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       scene === 'group' && isGroupRole(data.author.member_role)
         ? data.author.member_role
         : undefined;
+    const username =
+      typeof data.author.username === 'string' && data.author.username.length > 0
+        ? data.author.username
+        : scene === 'group' &&
+            typeof data.author.member_nickname === 'string' &&
+            data.author.member_nickname.length > 0
+          ? data.author.member_nickname
+          : typeof data.author.username === 'string'
+            ? data.author.username
+            : undefined;
     return {
       status: 'ok',
       ...(conflictingFields.length ? { conflictingFields } : {}),
@@ -155,7 +165,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
         identity: identitySnapshot(
           {
             id: userId,
-            ...(typeof data.author.username === 'string' ? { username: data.author.username } : {}),
+            ...(username === undefined ? {} : { username }),
             ...(typeof data.author.bot === 'boolean' ? { bot: data.author.bot } : {}),
             ...(memberRole === undefined ? {} : { memberRole }),
           },
@@ -176,14 +186,20 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
   }
   if (raw.t === 'INTERACTION_CREATE') {
     if (!isRecord(data)) return invalid('Invalid interaction');
-    if (
-      (data.chat_type !== 1 && data.chat_type !== 2) ||
-      (data.type !== undefined && data.type !== 11)
-    )
+    const scene =
+      data.chat_type === 1
+        ? 'group'
+        : data.chat_type === 2
+          ? 'private'
+          : data.chat_type === undefined && data.scene === 'group'
+            ? 'group'
+            : data.chat_type === undefined && data.scene === 'c2c'
+              ? 'private'
+              : undefined;
+    if (!scene || (data.type !== undefined && data.type !== 11))
       return { status: 'ok', event: { kind: 'event', raw, receivedAt } };
     if (!isRecord(data.data) || !isRecord(data.data.resolved))
       return invalid('Invalid interaction');
-    const scene = data.chat_type === 1 ? 'group' : 'private';
     const resolved = data.data.resolved;
     const userId =
       id(scene === 'group' ? data.group_member_openid : data.user_openid) ?? id(resolved.user_id);

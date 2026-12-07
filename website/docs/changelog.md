@@ -1,5 +1,29 @@
 # 更新日志
 
+## 2.1.1
+
+对齐 QQ 2026-11 官方错误码表与事件载荷字段：
+
+- **修正被动回复回退错误码表**：在 `PASSIVE_REJECTION_CODES` 补齐 `40034128`（被动回复时间/次数超限）、`40034024`（`msg_id` 无效或越权）、`40054005`（同 `msg_id+msg_seq` 去重）、`304103`（消息过期）及 `40034026`/`40034027`；移除误判的内容/Markdown 错误码 `40034006`、`40034011`、`50056`、`50057`（归入非被动错误码，避免误销毁健康被动窗口并白耗主动配额），并补齐 `40054002`（机器人被禁言）、`40011028`（群已解散）、`1100104`/`1100301`/`11254`/`11265`/`40054013`/`40054016`。
+- **事件字段兼容性增强**：群消息 `author.username` 为空时自动兜底读取 2026-11-16 新增的群内昵称 `author.member_nickname`；`INTERACTION_CREATE` 在缺省 `chat_type` 时支持按 `scene: 'group' | 'c2c'` 识别场景；补充 `WsTransportOptions.intents` 的 `GROUP_MEMBER_EVENT (1 << 24)` 文档说明。
+
+## 2.1.0
+
+新增群内机器人状态查询一等接口，并基于生产事件日志修复双平面出站与被动窗口复用的 6 项核心问题：
+
+- **群内机器人状态查询（`getGroupBotState`）**：`QQClient` 与 `QQApi` 新增 `getGroupBotState(groupId, options?)`（封装官方 `GET /v2/groups/{group_openid}/bot_state`），返回冻结类型化 `GroupBotState` / `QQGroupBotState`（`allowProactiveMsg`、`recvMsgSetting`、`memberRole`、`memberOpenId`、`joinedAt`/`joinedTimestamp`）；`dou-bot/testing` 离线夹具内置默认响应并支持 `respond` 覆盖。
+- **60 分钟群被动窗口与同群机器人发言过滤**：将 `outbound.passiveReuse.ttlMs` 默认值修正为 **59 分钟（`3_540_000` ms，上限 `3_590_000` ms）**，`maxRepliesPerMessage` 上限放宽至 `50`（默认 `5`）；写入被动窗口时自动忽略 `author.bot === true` 的其他机器人发言，避免覆盖真人成员的有效 `msg_id`。
+- **调度器可靠性与性能修复**：大批量 `ttlMs` 广播过期维护优化为 `O(1)` 增量更新；修复 429 重试被字节预算/过期拒绝时的账号队列停摆；单条消息被动失败回退严格限制最多 1 次，防止二次晚晋升循环；补齐 QQ V2 频控与权限码（`40034100`/`101`/`102`/`105`、`40054003`）；单账号 `bot.stop()` 隔离停机状态，不再触发 5 秒 429 退避。
+
+## 2.0.0
+
+面向 20+ 多机器人高并发群发场景推出双平面出站调度架构、群被动窗口自动复用与统一广播 API：
+
+- **双平面出站与四级优先级隔离**：快平面 `OutboundQueue` 升级为 `interactive > high > normal > low` 严格优先级分道（默认 `concurrency: 64`、`queueCapacity: 2000`、`queueMaxBytes: 64 MiB`），命令与按钮被动回复走 `interactive` 通道，与后台群发彻底隔离。
+- **每机器人独立主动限流调度（`outbound.active`）**：内置每账号独立 3 级优先级调度器（默认 `maxPerMinute: 55`、启动间隔 1091ms + 60 秒滚动窗口硬保护），多账号并行发送互不阻塞；支持 `ttlMs` 过期淘汰（`BROADCAST_EXPIRED`）与按账号隔离的 429/`40054`/`22009` 指数退避重试。
+- **群被动窗口自动复用与事件驱动晚晋升（`outbound.passiveReuse`）**：自动记录每账号每群最近一条消息的 290 秒 / 5 次被动回复窗口（涵盖未匹配处理的 `GROUP_MESSAGE_CREATE`），与 `ctx.reply()` 共享 `ReplyScope` 避免 `msg_seq` 冲突；排队中的主动发送或 `passive: 'only'` 广播在群内有新消息时立刻晋升为被动回复，被动失败自动单次平滑回退。
+- **统一广播 API（`MessageSender.broadcast`）**：`message` 同时支持静态 `MessageInput`（单次预编译）与按接收方定制的 `(recipient) => MessageInput` 回调函数；支持 `priority`、`passive`、`ttlMs` 与逐条 `onItemResult` 回调，并在 `app.snapshot().activeOutbound` 暴露实时调度与命中统计。
+
 ## 1.4.0
 
 新增官方群禁言查询与成员禁言能力，同时补齐双层客户端、有状态离线测试夹具、文档与技能参考：

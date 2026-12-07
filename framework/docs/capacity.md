@@ -54,7 +54,7 @@ const app = await AppFactory.create(AppModule, {
 
 ## 读取容量与延迟
 
-读取某个账号的业务统计；应用级队列另见 app.snapshot().inbound / outbound：
+读取某个账号的业务统计；应用级队列另见 `app.snapshot().inbound` / `outbound` / `activeOutbound`：
 
 ```ts
 const snapshot = app.bots.get(appId).snapshot();

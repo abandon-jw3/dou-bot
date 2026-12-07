@@ -615,3 +615,81 @@ await test('identity bindings follow inherited and overridden command/button reg
   assert.deepEqual(inherited.errors, []);
   assert.deepEqual(replaced.errors, []);
 });
+
+await test('group author.member_nickname fallback and INTERACTION_CREATE scene fallback without chat_type', async (t) => {
+  const seenUsers: UserInfo[] = [];
+  const seenButtons: { scene: string; userId: string; groupId?: string }[] = [];
+
+  @Controller()
+  class Inspect {
+    @Command('nick')
+    nick(@User() user: UserInfo): void {
+      seenUsers.push(user);
+    }
+
+    @OnButton('scene-btn')
+    onBtn(@Ctx() ctx: ButtonContext): string {
+      seenButtons.push({
+        scene: ctx.scene,
+        userId: ctx.userId,
+        ...(ctx.scene === 'group' ? { groupId: ctx.target.groupId } : {}),
+      });
+      return 'ok';
+    }
+  }
+
+  const harness = await open(t, Inspect);
+  await harness.dispatch(
+    message('/nick', 'group', {
+      author: { member_openid: 'u1', member_nickname: '群昵称小明' },
+    }),
+  );
+  await harness.dispatch(
+    message('/nick', 'group', {
+      author: { member_openid: 'u2', username: '账号名', member_nickname: '群昵称小红' },
+    }),
+  );
+  await harness.dispatch(
+    message('/nick', 'private', {
+      author: { user_openid: 'u3', member_nickname: '不应在私聊生效' },
+    }),
+  );
+
+  // INTERACTION_CREATE using scene='group' / scene='c2c' when chat_type is omitted
+  await harness.dispatch({
+    op: 0,
+    t: 'INTERACTION_CREATE',
+    id: 'evt-scene-group',
+    d: {
+      id: 'inter-scene-group',
+      type: 11,
+      scene: 'group',
+      group_openid: 'g-scene',
+      group_member_openid: 'u-group',
+      data: { resolved: { button_id: 'scene-btn', button_data: 'ok' } },
+    },
+  });
+  await harness.dispatch({
+    op: 0,
+    t: 'INTERACTION_CREATE',
+    id: 'evt-scene-c2c',
+    d: {
+      id: 'inter-scene-c2c',
+      type: 11,
+      scene: 'c2c',
+      user_openid: 'u-priv',
+      data: { resolved: { button_id: 'scene-btn', button_data: 'ok' } },
+    },
+  });
+
+  assert.deepEqual(seenUsers, [
+    { id: 'u1', username: '群昵称小明' },
+    { id: 'u2', username: '账号名' },
+    { id: 'u3' },
+  ]);
+  assert.deepEqual(seenButtons, [
+    { scene: 'group', userId: 'u-group', groupId: 'g-scene' },
+    { scene: 'private', userId: 'u-priv' },
+  ]);
+  assert.deepEqual(harness.errors, []);
+});

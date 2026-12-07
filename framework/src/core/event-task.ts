@@ -389,7 +389,12 @@ export class EventTask {
         }
         const target = event.target;
         const signal = this.controller.signal;
-        if (!reply) return this.client.sendPreparedMessage(target, message, { signal });
+        if (!reply)
+          return this.client.sendPreparedMessage(target, message, {
+            signal,
+            passive: 'never',
+            priority: 'high',
+          });
         if (event.kind === 'button') {
           if (!event.raw.id)
             throw new FrameworkError(

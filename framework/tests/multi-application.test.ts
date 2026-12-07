@@ -350,7 +350,7 @@ await test('queued route lookup counts against outbound capacity before database
   const fixture = createFixtures({});
   const app = await Application.create(
     Root,
-    { ...config(), outbound: { concurrency: 1, queueCapacity: 1 } },
+    { ...config(), outbound: { concurrency: 1, queueCapacity: 1, active: { maxPerMinute: 0 } } },
     {
       persistence: storage,
       fetch: fixture.fetcher,
@@ -404,7 +404,7 @@ await test('slow route storage and 429/503 responses stay bounded and preserve e
   });
   const app = await Application.create(
     Root,
-    { ...config(), outbound: { concurrency: 2, queueCapacity: 2 } },
+    { ...config(), outbound: { concurrency: 2, queueCapacity: 2, active: { maxPerMinute: 0 } } },
     {
       persistence: storage,
       fetch: fixture.fetcher,

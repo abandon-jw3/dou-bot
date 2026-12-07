@@ -34,6 +34,7 @@ import { PersistentGroupRoutes } from './group-routes.js';
 import { PersistentGroupMembers } from './group-members.js';
 import { ExecutionPool } from './execution-pool.js';
 import { OutboundQueue } from './outbound.js';
+import { ActiveOutboundScheduler } from './active-scheduler.js';
 import { BotRuntime } from './bot-runtime.js';
 import type { AccountPorts } from './bot-runtime.js';
 import { Diagnostics, disabledDiagnostics } from '../diagnostics/observer.js';
@@ -56,6 +57,7 @@ export class Application implements ApplicationContract {
   readonly config: ApplicationSettings;
   readonly incoming: ExecutionPool;
   readonly outgoing: OutboundQueue;
+  readonly activeOutbound: ActiveOutboundScheduler;
   readonly store: Persistence;
   private readonly routes: PersistentGroupRoutes;
   private readonly members: PersistentGroupMembers;
@@ -120,6 +122,14 @@ export class Application implements ApplicationContract {
     );
     this.incoming = new ExecutionPool(shared.execution);
     this.outgoing = new OutboundQueue(this.config.outbound, this.clock, this.observer);
+    this.activeOutbound = new ActiveOutboundScheduler(
+      this.config.outbound.active,
+      this.config.outbound.queueMaxBytes,
+      this.config.outbound.passiveReuse.fallbackToActive,
+      (appId, groupId) =>
+        this.handles.get(appId)?.runtime.passiveWindow.claim(groupId, this.clock.monotonic()),
+      this.clock,
+    );
     this.bots = new Manager(this.handles);
     const sender = new Sender(
       this.routes,
@@ -142,8 +152,23 @@ export class Application implements ApplicationContract {
         return undefined;
       },
       Math.max(...this.config.bots.map((bot) => bot.api.maxUploadBytes)),
+      this.clock,
       this.observer,
     );
+    const drainOutbound = async (deadline: number, appId?: string): Promise<void> => {
+      while (true) {
+        if (appId === undefined) await sender.idle(deadline);
+        await this.activeOutbound.idle(deadline, appId);
+        await this.outgoing.idle(deadline, appId);
+        if (
+          (appId !== undefined || !sender.hasPendingLookups) &&
+          !this.activeOutbound.hasActiveWork(appId) &&
+          !this.outgoing.hasPending(appId)
+        ) {
+          return;
+        }
+      }
+    };
     const catalog = new CommandCatalog(shared.prefix);
     const builtins = new Map<InjectionToken, unknown>([
       [BotManager, this.bots],
@@ -176,12 +201,15 @@ export class Application implements ApplicationContract {
               this.routes,
               this.members,
               this.outgoing,
+              this.activeOutbound,
+              this.config.outbound.passiveReuse,
               this.incoming,
               this.clock,
               () => this.refreshStatus(),
               ports.accounts?.(config.appId) ?? ports,
               sensitive,
               () => this.state === 'running' || this.state === 'degraded',
+              drainOutbound,
               this.observer,
             ),
           () => this.resumeBot(config.appId),
@@ -386,6 +414,10 @@ export class Application implements ApplicationContract {
       ),
       inbound: Object.freeze(this.incoming.snapshot()),
       outbound: this.outgoing.snapshot(),
+      activeOutbound: this.activeOutbound.snapshot(
+        this.config.bots.map((bot) => bot.appId),
+        (appId) => this.handles.get(appId)?.runtime.passiveWindow.size ?? 0,
+      ),
       database: this.store.snapshot(),
     });
   }
@@ -395,6 +427,7 @@ export class Application implements ApplicationContract {
     const deadline = this.deadline();
     if (!failed) this.state = 'stopping';
     this.closePromise = Promise.resolve().then(() => this.cleanup(deadline, failed));
+    this.activeOutbound.beginDrain();
     for (const handle of this.handles.values()) handle.runtime.stopAccepting();
     this.startup.abort(new FrameworkError('INVALID_STATE', 'Application is stopping'));
     return this.closePromise;
@@ -436,6 +469,7 @@ export class Application implements ApplicationContract {
       [...this.handles.values()].map((handle) => handle.runtime.stop(deadline, true)),
     );
     for (const result of stopped) if (result.status === 'rejected') errors.push(result.reason);
+    this.activeOutbound.close();
     this.outgoing.close();
     this.dispatcher.close();
     await listener;

@@ -49,8 +49,13 @@ for (const [entry, actualPath, contractPath] of entries) {
         ts.isClassDeclaration(node),
     );
     const parameters = declaration?.typeParameters ?? [];
+    const paramNames = new Set(parameters.map((node) => node.name.text));
+    const qualify = (text) =>
+      text.replace(/\b[A-Za-z_$][A-Za-z0-9_$]*\b/g, (id) =>
+        contract.has(id) && !paramNames.has(id) ? `Contract_${entry}.${id}` : id,
+      );
     const generic = parameters.length
-      ? `<${parameters.map((node) => node.getText()).join(', ')}>`
+      ? `<${parameters.map((node) => qualify(node.getText())).join(', ')}>`
       : '';
     const arguments_ = parameters.length
       ? `<${parameters.map((node) => node.name.text).join(', ')}>`

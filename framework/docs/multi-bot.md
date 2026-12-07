@@ -99,12 +99,13 @@ export class Notifications {
 
 ## 容量与交付
 
-- 入站 `execution` 与出站 `outbound` 各自有界；默认并发 8、等待 1000、保留数据 16 MiB。
+- 入站 `execution` 默认并发 8、等待 1000、保留数据 16 MiB；出站快平面 `outbound` 默认并发 64、等待 2000、保留数据 64 MiB，按 `interactive > high > normal > low` 优先级分道并按账号轮转。
+- **双平面出站与被动窗口复用**：命令/按钮回复（`ctx.reply()` / 返回值）走快平面 `interactive` 通道，不受后台群发排队阻塞；主动群发默认开启每机器人 `55/分钟` 主动限流（`outbound.active`）与 59 分钟（`3540000` ms，上限 59 分 50 秒）/ 5 次的群被动窗口自动复用（`outbound.passiveReuse`，自动忽略 `author.bot === true` 的其他机器人发言），支持按群发事件动态晋升与单次被动失败自动回退。
+- 批量群发推荐直接调用 `MessageSender.broadcast(recipients, message, options)`：`message` 支持静态 `MessageInput` 或按接收方定制的 `(recipient) => MessageInput` 函数；支持 `priority`（`high`/`normal`/`low`）、`passive`（`prefer`/`never`/`only`）、`ttlMs` 与逐条 `onItemResult` 回调。
 - 已接纳工作按账号轮流执行。prompt 等待时释放入站执行名额。
-- 队列满会拒绝；业务应限制扇出规模，处理失败并尊重取消信号。
 - 图片上传和发送使用同一个出站名额；Token、协议确认不排在用户消息后面。
-- `snapshot()` 提供应用、各账号、队列与连接池状态。
-- 消息任务、冷却和执行去重仍在内存中。进程重启后不恢复未完成消息，也不保证跨进程只执行一次。
+- `snapshot()` 提供应用、各账号、快平面 `outbound`、主动调度器 `activeOutbound` 与连接池状态。
+- 消息任务、冷却、被动窗口和主动配额均在进程内存中（要求每个 `appId` 至多由单个进程托管）。进程重启后不恢复未完成消息，也不保证跨进程只执行一次。
 
 ## 离线测试
 

@@ -41,10 +41,15 @@ export async function createMultiTestApplication(
   const fixture = createFixtures(options);
   const { bots, respond, ...shared } = options;
   void respond;
+  const outbound = {
+    ...shared.outbound,
+    active: { maxPerMinute: 0, ...shared.outbound?.active },
+  };
   const app = await Application.create(
     root,
     {
       ...shared,
+      outbound,
       database: { host: '127.0.0.1', user: 'offline', database: 'offline', password: '' },
       bots: (bots ?? [{ appId: 'offline-app' }]).map((bot) => ({
         ...bot,

@@ -172,6 +172,14 @@ try {
 
   const target: BotTarget = { appId: 'b', scene: 'group', groupId: 'group-b' };
   await h.app.get(MessageSender).sendMessage(target, 'background');
+  const broadcastSummary = await h.app
+    .get(MessageSender)
+    .broadcast([{ target, label: 'smoke' }], (item) => `broadcast:${item.label}`, {
+      priority: 'low',
+      passive: 'prefer',
+    });
+  assert.equal(broadcastSummary.sent, 1);
+  assert.equal(broadcastSummary.sentPassive, 1);
   assert.equal((await h.app.get(GroupRoutes).resolve('group-a')).appId, 'a');
   const members = h.app.get(GroupMembers);
   assert.equal(await members.count({ appId: 'a', scene: 'group', groupId: 'group-a' }), 1);
@@ -222,6 +230,9 @@ try {
   assert.equal(selectAttachments([], { kind: 'image', minCount: 1 }).status, 'invalid');
 
   const botA = h.app.bots.get('a').client;
+  const botState = await botA.getGroupBotState('group-smoke');
+  assert.equal(botState.allowProactiveMsg, true);
+  assert.equal(botState.recvMsgSetting, 'all');
   await botA.muteGroupMember('group-smoke', 'member-1', '10m');
   assert.equal((await botA.getGroupMuteState('group-smoke')).members[0]?.userId, 'member-1');
   await botA.unmuteGroupMember('group-smoke', 'member-1');

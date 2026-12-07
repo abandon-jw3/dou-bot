@@ -189,6 +189,51 @@ function inspectApplication(app: runtime.Application): void {
   // @ts-expect-error Context addresses cannot lose the owning account.
   const incomplete: runtime.BotTarget = { scene: 'group', groupId: 'g' };
   void incomplete;
+  // Broadcast API: static message, per-recipient builder, and readonly snapshot/results.
+  sender
+    .broadcast(
+      [{ target: { scene: 'group', appId: 'a', groupId: 'g' }, users: ['u1'] }],
+      (item) => `hello ${item.users.join(',')}`,
+      {
+        priority: 'high',
+        passive: 'prefer',
+        ttlMs: 60_000,
+        onItemResult(result) {
+          if (result.status === 'sent') {
+            const delivery: runtime.BroadcastDelivery = result.delivery;
+            void delivery;
+            // @ts-expect-error Broadcast item results are readonly.
+            result.delivery = 'active';
+          }
+        },
+      },
+    )
+    .then((summary) => {
+      // @ts-expect-error BroadcastResult fields are readonly.
+      summary.sent = 0;
+    })
+    .catch(() => {});
+  const activeSnapshot = app.snapshot().activeOutbound;
+  // @ts-expect-error ActiveOutboundSnapshot fields are readonly.
+  activeSnapshot.sentActive = 0;
+  app.bots
+    .get('a')
+    .client.getGroupBotState('g')
+    .then((state) => {
+      const allowed: boolean = state.allowProactiveMsg;
+      void allowed;
+      // @ts-expect-error GroupBotState fields are readonly.
+      state.allowProactiveMsg = false;
+    })
+    .catch(() => {});
+  app.bots
+    .get('a')
+    .client.api.getGroupBotState('g')
+    .then((rawState) => {
+      // @ts-expect-error QQGroupBotState fields are readonly.
+      rawState.allow_proactive_msg = false;
+    })
+    .catch(() => {});
 }
 void inspectApplication;
 // @ts-expect-error Production applications require explicit database configuration.

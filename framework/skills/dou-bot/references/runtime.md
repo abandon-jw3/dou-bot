@@ -84,6 +84,7 @@ export class ModerationController {
 ```
 
 - 机器人需具备目标群**管理员**身份；通过 `ctx.client` 或 `bots.get(appId).client` 调用：
+  - `await client.getGroupBotState(groupId, options?)`：查询机器人在群内的状态（`allowProactiveMsg` 是否允许主动消息、`recvMsgSetting` 收消息设置、`memberRole` 群内身份、`memberOpenId` 与 `joinedAt`/`joinedTimestamp`；官方限频 30 QPM/机器人）。
   - `await client.getGroupMuteState(groupId, options?)`：查询全员禁言规则（`globalRule`）与当前禁言中的成员列表（`members`）。
   - `await client.muteGroupMember(groupId, userId, until, { op?: 'add' | 'update', ... })`：禁言普通群成员（`until` 支持毫秒数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳，最长 30 天；默认 `op: 'add'`，修改已生效禁言的到期时间传 `op: 'update'`）。
   - `await client.unmuteGroupMember(groupId, userId, options?)`：立即解除成员禁言。

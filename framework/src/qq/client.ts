@@ -1,6 +1,7 @@
 import { QQClient, QQApi } from '../contracts.js';
 import type {
   BotUser,
+  GroupBotState,
   GroupMemberMuteChange,
   GroupMuteState,
   MessageInput,
@@ -28,6 +29,7 @@ import {
 } from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import { HttpQQApi } from './api.js';
+import { toGroupBotState } from './bot-state.js';
 import { checkGroupId, prepareGroupMemberMutes, toGroupMuteState } from './mute.js';
 import { keys } from '../core/config-validation.js';
 import { systemClock } from '../core/clock.js';
@@ -186,6 +188,14 @@ export class DefaultQQClient extends QQClient {
     return target.scene === 'group'
       ? this.api.deleteGroupMessage(target.groupId, messageId, options)
       : this.api.deletePrivateMessage(target.userId, messageId, options);
+  }
+  override async getGroupBotState(
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<GroupBotState> {
+    const checked = checkGroupId(groupId);
+    const raw = await this.api.getGroupBotState(checked, options);
+    return toGroupBotState(raw);
   }
   override async getGroupMuteState(
     groupId: string,
