@@ -883,6 +883,16 @@ export type FrameworkErrorCode =
   | 'CLEANUP_FAILED';
 ```
 
+### GlobalMuteRule {#root-GlobalMuteRule}
+
+```ts
+export interface GlobalMuteRule {
+  readonly mode: QQGlobalMuteMode;
+  readonly scheduleRules: readonly MuteScheduleRule[];
+  readonly recurringRules: readonly MuteRecurringRule[];
+}
+```
+
 ### Group {#root-Group}
 
 ```ts
@@ -946,6 +956,22 @@ export interface GroupMemberListOptions {
 }
 ```
 
+### GroupMemberMuteChange {#root-GroupMemberMuteChange}
+
+```ts
+export type GroupMemberMuteChange =
+  | {
+      readonly op?: 'add' | 'update';
+      readonly userId: string;
+      readonly until: MuteExpiration;
+    }
+  | {
+      readonly op: 'del';
+      readonly userId: string;
+      readonly until?: never;
+    };
+```
+
 ### GroupMembers {#root-GroupMembers}
 
 ```ts
@@ -989,6 +1015,15 @@ export interface GroupMessageContext extends MessageContextBase {
       scene: 'group';
     }
   >;
+}
+```
+
+### GroupMuteState {#root-GroupMuteState}
+
+```ts
+export interface GroupMuteState {
+  readonly globalRule: GlobalMuteRule;
+  readonly members: readonly MutedGroupMember[];
 }
 ```
 
@@ -1386,6 +1421,58 @@ export interface ModuleMetadata {
 }
 ```
 
+### MutedGroupMember {#root-MutedGroupMember}
+
+```ts
+export interface MutedGroupMember {
+  readonly userId: string;
+  readonly expiresAt: number;
+  readonly expireAt: string;
+  readonly username?: string;
+  readonly unionOpenId?: string;
+}
+```
+
+### MuteExpiration {#root-MuteExpiration}
+
+```ts
+export type MuteExpiration = number | string | Date;
+```
+
+### MuteMemberOptions {#root-MuteMemberOptions}
+
+```ts
+export interface MuteMemberOptions extends RequestOptions {
+  /** 'add' (default) to mute a member, or 'update' to modify an active mute's expiration. */
+  op?: 'add' | 'update';
+}
+```
+
+### MuteRecurringRule {#root-MuteRecurringRule}
+
+```ts
+export interface MuteRecurringRule {
+  readonly taskId: string;
+  readonly weekdays: readonly number[];
+  readonly startTime: string;
+  readonly endTime: string;
+  readonly enabled: boolean;
+}
+```
+
+### MuteScheduleRule {#root-MuteScheduleRule}
+
+```ts
+export interface MuteScheduleRule {
+  readonly taskId: string;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly startTimestamp: number;
+  readonly endTimestamp: number;
+  readonly enabled: boolean;
+}
+```
+
 ### On {#root-On}
 
 ```ts
@@ -1643,6 +1730,12 @@ export declare abstract class QQApi {
     code?: number,
     options?: RequestOptions,
   ): Promise<void>;
+  abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<QQGroupMuteState>;
+  abstract setGroupMemberMutes(
+    groupId: string,
+    payload: QQSetGroupMemberMutesPayload,
+    options?: RequestOptions,
+  ): Promise<void>;
 }
 ```
 
@@ -1704,6 +1797,23 @@ export declare abstract class QQClient {
     messageId: string,
     options?: RequestOptions,
   ): Promise<void>;
+  abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<GroupMuteState>;
+  abstract muteGroupMember(
+    groupId: string,
+    userId: string,
+    until: MuteExpiration,
+    options?: MuteMemberOptions,
+  ): Promise<void>;
+  abstract unmuteGroupMember(
+    groupId: string,
+    userId: string,
+    options?: RequestOptions,
+  ): Promise<void>;
+  abstract setGroupMemberMutes(
+    groupId: string,
+    changes: readonly GroupMemberMuteChange[],
+    options?: RequestOptions,
+  ): Promise<void>;
 }
 ```
 
@@ -1740,6 +1850,31 @@ export interface QQFileResult {
   file_info: string;
   file_uuid?: string;
   ttl?: number;
+}
+```
+
+### QQGlobalMuteMode {#root-QQGlobalMuteMode}
+
+```ts
+export type QQGlobalMuteMode = 'none' | 'always' | 'schedule';
+```
+
+### QQGlobalMuteRule {#root-QQGlobalMuteRule}
+
+```ts
+export interface QQGlobalMuteRule {
+  readonly mode: QQGlobalMuteMode;
+  readonly schedule_rules: readonly QQMuteScheduleRule[];
+  readonly recurring_rules: readonly QQMuteRecurringRule[];
+}
+```
+
+### QQGroupMuteState {#root-QQGroupMuteState}
+
+```ts
+export interface QQGroupMuteState {
+  readonly global_rule: QQGlobalMuteRule;
+  readonly members: readonly QQMemberMuteState[];
 }
 ```
 
@@ -1788,6 +1923,23 @@ export interface QQMarkdownPayload {
 }
 ```
 
+### QQMemberMuteOp {#root-QQMemberMuteOp}
+
+```ts
+export type QQMemberMuteOp = 'add' | 'update' | 'del';
+```
+
+### QQMemberMuteState {#root-QQMemberMuteState}
+
+```ts
+export interface QQMemberMuteState {
+  readonly member_openid: string;
+  readonly mute_expire_at: string;
+  readonly username?: string;
+  readonly union_openid?: string;
+}
+```
+
 ### QQMessagePayload {#root-QQMessagePayload}
 
 ```ts
@@ -1819,6 +1971,29 @@ export type QQMessagePayload = QQReplyFields &
   );
 ```
 
+### QQMuteRecurringRule {#root-QQMuteRecurringRule}
+
+```ts
+export interface QQMuteRecurringRule {
+  readonly task_id: string;
+  readonly weekdays: readonly number[];
+  readonly start_time: string;
+  readonly end_time: string;
+  readonly enabled: boolean;
+}
+```
+
+### QQMuteScheduleRule {#root-QQMuteScheduleRule}
+
+```ts
+export interface QQMuteScheduleRule {
+  readonly task_id: string;
+  readonly start_at: string;
+  readonly end_at: string;
+  readonly enabled: boolean;
+}
+```
+
 ### QQReplyFields {#root-QQReplyFields}
 
 ```ts
@@ -1838,6 +2013,24 @@ export type QQReplyFields =
       msg_seq?: never;
       event_id?: never;
     };
+```
+
+### QQSetGroupMemberMutesPayload {#root-QQSetGroupMemberMutesPayload}
+
+```ts
+export interface QQSetGroupMemberMutesPayload {
+  readonly members: readonly QQSetMemberMuteItem[];
+}
+```
+
+### QQSetMemberMuteItem {#root-QQSetMemberMuteItem}
+
+```ts
+export interface QQSetMemberMuteItem {
+  readonly op: QQMemberMuteOp;
+  readonly member_openid: string;
+  readonly mute_expire_at?: string;
+}
 ```
 
 ### QQUploadImagePayload {#root-QQUploadImagePayload}
@@ -2233,6 +2426,7 @@ export declare function createTestApplication(
 export interface MultiTestHarness {
   app: ApplicationContract;
   messages: readonly RecordedBotMessage[];
+  mutes: readonly RecordedBotGroupMute[];
   acknowledgments: TestHarness['acknowledgments'];
   errors: TestHarness['errors'];
   enqueue(appId: string, payload: QQDispatch): TestAdmission;
@@ -2255,11 +2449,28 @@ export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' |
 }
 ```
 
+### RecordedBotGroupMute {#testing-RecordedBotGroupMute}
+
+```ts
+export interface RecordedBotGroupMute extends RecordedGroupMute {
+  readonly appId: string;
+}
+```
+
 ### RecordedBotMessage {#testing-RecordedBotMessage}
 
 ```ts
 export interface RecordedBotMessage extends RecordedMessage {
   readonly appId: string;
+}
+```
+
+### RecordedGroupMute {#testing-RecordedGroupMute}
+
+```ts
+export interface RecordedGroupMute {
+  groupId: string;
+  members: readonly QQSetMemberMuteItem[];
 }
 ```
 
@@ -2311,6 +2522,7 @@ export interface TestApplication {
 export interface TestHarness {
   app: TestApplication;
   messages: readonly RecordedMessage[];
+  mutes: readonly RecordedGroupMute[];
   acknowledgments: readonly {
     interactionId: string;
     code: number;

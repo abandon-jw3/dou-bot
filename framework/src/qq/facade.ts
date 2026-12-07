@@ -3,11 +3,17 @@ import type {
   ApiRequestOptions,
   ApiResponse,
   BotUser,
+  GroupMemberMuteChange,
+  GroupMuteState,
   HttpMethod,
   MessageInput,
   MessageTarget,
+  MuteExpiration,
+  MuteMemberOptions,
   QQFileResult,
+  QQGroupMuteState,
   QQMessagePayload,
+  QQSetGroupMemberMutesPayload,
   QQUploadImagePayload,
   RequestOptions,
   SendOptions,
@@ -92,6 +98,17 @@ class FacadeQQApi extends QQApi {
       (current) => this.#resolve().acknowledgeInteraction(interactionId, code, current),
       options,
     );
+  override readonly getGroupMuteState = (
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<QQGroupMuteState> =>
+    this.#run((current) => this.#resolve().getGroupMuteState(groupId, current), options);
+  override readonly setGroupMemberMutes = (
+    groupId: string,
+    payload: QQSetGroupMemberMutesPayload,
+    options?: RequestOptions,
+  ): Promise<void> =>
+    this.#run((current) => this.#resolve().setGroupMemberMutes(groupId, payload, current), options);
 }
 
 class FacadeQQClient extends QQClient {
@@ -126,6 +143,33 @@ class FacadeQQClient extends QQClient {
     options?: RequestOptions,
   ): Promise<void> =>
     this.#run((current) => this.#resolve().deleteMessage(target, messageId, current), options);
+  override readonly getGroupMuteState = (
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<GroupMuteState> =>
+    this.#run((current) => this.#resolve().getGroupMuteState(groupId, current), options);
+  override readonly muteGroupMember = (
+    groupId: string,
+    userId: string,
+    until: MuteExpiration,
+    options?: MuteMemberOptions,
+  ): Promise<void> =>
+    this.#run(
+      (current) => this.#resolve().muteGroupMember(groupId, userId, until, current),
+      options,
+    );
+  override readonly unmuteGroupMember = (
+    groupId: string,
+    userId: string,
+    options?: RequestOptions,
+  ): Promise<void> =>
+    this.#run((current) => this.#resolve().unmuteGroupMember(groupId, userId, current), options);
+  override readonly setGroupMemberMutes = (
+    groupId: string,
+    changes: readonly GroupMemberMuteChange[],
+    options?: RequestOptions,
+  ): Promise<void> =>
+    this.#run((current) => this.#resolve().setGroupMemberMutes(groupId, changes, current), options);
 }
 
 export function createClientFacade(resolve: () => QQClient, run?: FacadeRunner): QQClient {

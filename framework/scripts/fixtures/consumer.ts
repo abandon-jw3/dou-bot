@@ -212,6 +212,13 @@ try {
   assert.equal(h.messages.at(-1)!.payload.content, 'note.txt');
   assert.equal(selectAttachments([], { kind: 'image', minCount: 1 }).status, 'invalid');
 
+  const botA = h.app.bots.get('a').client;
+  await botA.muteGroupMember('group-smoke', 'member-1', '10m');
+  assert.equal((await botA.getGroupMuteState('group-smoke')).members[0]?.userId, 'member-1');
+  await botA.unmuteGroupMember('group-smoke', 'member-1');
+  assert.equal((await botA.getGroupMuteState('group-smoke')).members.length, 0);
+  assert.equal(h.mutes.length, 2);
+
   const appSnap: ApplicationSnapshot = h.app.snapshot();
   const botSnap: BotSnapshot = h.app.bots.get('a').snapshot();
   assert.equal(appSnap.bots.length, 2);

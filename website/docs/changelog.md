@@ -1,5 +1,12 @@
 # 更新日志
 
+## 1.4.0
+
+新增官方群禁言查询与成员禁言能力，同时补齐双层客户端、有状态离线测试夹具、文档与技能参考：
+
+- **群禁言查询与成员禁言（`QQClient` / `QQApi`）**：`QQClient` 新增 `getGroupMuteState`、`muteGroupMember`、`unmuteGroupMember` 与批量 `setGroupMemberMutes`（`until` 支持毫秒整数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳，入队前同步校验 ≤30 天与 ≤20 人上限）；`QQApi` 同步新增 1:1 底层协议方法 `getGroupMuteState` 与 `setGroupMemberMutes`。
+- **有状态离线禁言模拟（`dou-bot/testing`）**：`TestHarness` 与 `MultiTestHarness` 新增 `mutes` 操作记录，并默认内置按账号与群隔离的有状态内存禁言列表，无需外置网络即可完整验证 `add` / `update` / `del` 与查询闭环（仍支持 `respond` 自定义覆盖）。
+
 ## 1.3.2
 
 全面加固传输层安全、错误处理契约、SQLite 性能与依赖安全：

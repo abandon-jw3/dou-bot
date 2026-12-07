@@ -66,13 +66,16 @@ await Promise.all([
     assert.equal(bot.messages[3]?.payload.content, '这条消息由 ctx.reply 发送。');
     assert.equal(bot.errors.length, 0);
   }),
-  test('内置客户端：通过 BotManager 选择来源账号', async (t) => {
+  test('内置客户端：通过 BotManager 选择来源账号与群禁言管理', async (t) => {
     const bot = await setup(t, Client);
     await bot.dispatch(message('/bot-info'));
     assert.equal(
       bot.messages[0]?.payload.content,
       '高层客户端：offline-bot；底层 API：offline-bot',
     );
+    await bot.dispatch(message('/mute member-1 15m', 'group', 'admin-1', 'admin'));
+    assert.equal(bot.messages[1]?.payload.content, '禁言生效人数：1');
+    assert.equal(bot.mutes.length, 1);
     assert.equal(bot.errors.length, 0);
   }),
   test('生命周期：初始化和关闭释放示例定时器', async (t) => {

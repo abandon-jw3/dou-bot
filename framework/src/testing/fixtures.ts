@@ -1,10 +1,19 @@
-import type { ErrorContext, QQMessagePayload } from '../contracts.js';
-import type { RecordedMessage, TestOptions, TestRequest } from './index.js';
+import type {
+  ErrorContext,
+  QQMemberMuteState,
+  QQMessagePayload,
+  QQSetMemberMuteItem,
+} from '../contracts.js';
+import type { RecordedGroupMute, RecordedMessage, TestOptions, TestRequest } from './index.js';
+import type { RecordedBotGroupMute } from './multi-bot.js';
 import type { FetchPort } from '../qq/http.js';
 import { isRecord } from '../core/utils.js';
 export function createFixtures(options: Pick<TestOptions, 'respond'>) {
   const messages: RecordedMessage[] = [];
   const botMessages: (RecordedMessage & { appId: string })[] = [];
+  const mutes: RecordedGroupMute[] = [];
+  const botMutes: RecordedBotGroupMute[] = [];
+  const groupMutes = new Map<string, Map<string, QQMemberMuteState>>();
   const acknowledgments: { interactionId: string; code: number }[] = [];
   const errors: { error: Error; context: ErrorContext }[] = [];
   const { respond } = options;
@@ -63,8 +72,59 @@ export function createFixtures(options: Pick<TestOptions, 'respond'>) {
       /^\/v2\/(groups|users)\/[^/]+\/messages\/[^/]+$/u.test(url.pathname)
     )
       return new Response(null, { status: 204 });
+    const restrictChat = /^\/v2\/groups\/([^/]+)\/restrict_chat_setting$/u.exec(url.pathname);
+    if (restrictChat && (request.method === 'GET' || request.method === 'POST')) {
+      const groupId = decodeURIComponent(restrictChat[1] ?? '');
+      const appId = request.headers.get('X-Union-Appid') ?? '';
+      const scopeKey = `${appId}\0${groupId}`;
+      if (request.method === 'GET') {
+        const bucket = groupMutes.get(scopeKey);
+        const now = Date.now();
+        const active: QQMemberMuteState[] = [];
+        if (bucket) {
+          for (const [memberId, entry] of bucket) {
+            if (Date.parse(entry.mute_expire_at) <= now) bucket.delete(memberId);
+            else active.push(entry);
+          }
+          if (!bucket.size) groupMutes.delete(scopeKey);
+        }
+        return Response.json({
+          global_rule: { mode: 'none', schedule_rules: [], recurring_rules: [] },
+          members: active,
+        });
+      }
+      const rawList = isRecord(body) && Array.isArray(body.members) ? body.members : [];
+      const recorded: QQSetMemberMuteItem[] = rawList.filter(isRecord).map((item) =>
+        Object.freeze({
+          op: item.op as QQSetMemberMuteItem['op'],
+          member_openid: typeof item.member_openid === 'string' ? item.member_openid : '',
+          ...(typeof item.mute_expire_at === 'string'
+            ? { mute_expire_at: item.mute_expire_at }
+            : {}),
+        }),
+      );
+      const frozen = Object.freeze(recorded);
+      mutes.push({ groupId, members: frozen });
+      botMutes.push({ appId, groupId, members: frozen });
+      let bucket = groupMutes.get(scopeKey);
+      if (!bucket) {
+        bucket = new Map();
+        groupMutes.set(scopeKey, bucket);
+      }
+      for (const item of frozen) {
+        if (item.op === 'del') bucket.delete(item.member_openid);
+        else if ((item.op === 'add' || item.op === 'update') && item.mute_expire_at) {
+          bucket.set(item.member_openid, {
+            member_openid: item.member_openid,
+            mute_expire_at: item.mute_expire_at,
+          });
+        }
+      }
+      if (!bucket.size) groupMutes.delete(scopeKey);
+      return Response.json({});
+    }
     throw new Error(`Unexpected offline request: ${request.method} ${url.pathname}`);
   };
 
-  return { messages, botMessages, acknowledgments, errors, fetcher };
+  return { messages, botMessages, mutes, botMutes, acknowledgments, errors, fetcher };
 }

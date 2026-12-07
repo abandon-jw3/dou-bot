@@ -1,5 +1,15 @@
-import { BotManager, Command, Controller, Ctx, Injectable, Module } from 'dou-bot';
-import type { MessageContext } from 'dou-bot';
+import {
+  Arg,
+  BotManager,
+  Command,
+  Controller,
+  Ctx,
+  GroupManagersOnly,
+  GroupOnly,
+  Injectable,
+  Module,
+} from 'dou-bot';
+import type { GroupMessageContext, MessageContext } from 'dou-bot';
 
 @Injectable()
 export class ProfileService {
@@ -18,6 +28,19 @@ class ProfileController {
   @Command('bot-info')
   async info(@Ctx() ctx: MessageContext): Promise<string> {
     return this.profiles.describe(ctx.appId, ctx.signal);
+  }
+
+  @Command('mute')
+  @GroupOnly()
+  @GroupManagersOnly()
+  async mute(
+    @Ctx() ctx: GroupMessageContext,
+    @Arg(0) userId: string,
+    @Arg(1) duration = '10m',
+  ): Promise<string> {
+    await ctx.client.muteGroupMember(ctx.groupId, userId, duration);
+    const state = await ctx.client.getGroupMuteState(ctx.groupId);
+    return `禁言生效人数：${state.members.length}`;
   }
 }
 @Module({ providers: [ProfileService], controllers: [ProfileController] })

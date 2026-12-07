@@ -5,6 +5,7 @@ import type {
   MessageTarget,
   QQDispatch,
   QQMessagePayload,
+  QQSetMemberMuteItem,
   Type,
 } from '../contracts.js';
 import { SingleTestApplication as Application } from './single-bot.js';
@@ -12,11 +13,20 @@ import type { TestApplication } from './contracts.js';
 export type { TestApplication } from './contracts.js';
 import { createFixtures } from './fixtures.js';
 export { createMultiTestApplication } from './multi-bot.js';
-export type { MultiTestOptions, MultiTestHarness, RecordedBotMessage } from './multi-bot.js';
+export type {
+  MultiTestOptions,
+  MultiTestHarness,
+  RecordedBotGroupMute,
+  RecordedBotMessage,
+} from './multi-bot.js';
 
 export interface RecordedMessage {
   target: MessageTarget;
   payload: QQMessagePayload;
+}
+export interface RecordedGroupMute {
+  groupId: string;
+  members: readonly QQSetMemberMuteItem[];
 }
 export interface TestRequest {
   method: string;
@@ -39,6 +49,7 @@ export type TestAdmission =
 export interface TestHarness {
   app: TestApplication;
   messages: readonly RecordedMessage[];
+  mutes: readonly RecordedGroupMute[];
   acknowledgments: readonly { interactionId: string; code: number }[];
   errors: readonly { error: Error; context: ErrorContext }[];
   enqueue(payload: QQDispatch): TestAdmission;
@@ -50,7 +61,7 @@ export async function createTestApplication(
   root: Type,
   options: TestOptions = {},
 ): Promise<TestHarness> {
-  const { messages, acknowledgments, errors, fetcher } = createFixtures(options);
+  const { messages, mutes, acknowledgments, errors, fetcher } = createFixtures(options);
   const { respond, ...configuration } = options;
   void respond;
   const app = await Application.create(
@@ -79,6 +90,7 @@ export async function createTestApplication(
   return {
     app,
     messages,
+    mutes,
     acknowledgments,
     errors,
     enqueue,

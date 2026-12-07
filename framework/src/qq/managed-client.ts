@@ -4,11 +4,17 @@ import type {
   ApiRequestOptions,
   ApiResponse,
   BotUser,
+  GroupMemberMuteChange,
+  GroupMuteState,
   HttpMethod,
   MessageInput,
   MessageTarget,
+  MuteExpiration,
+  MuteMemberOptions,
   QQFileResult,
+  QQGroupMuteState,
   QQMessagePayload,
+  QQSetGroupMemberMutesPayload,
   QQUploadImagePayload,
   RequestOptions,
   SendOptions,
@@ -24,6 +30,13 @@ import type { PreparedMessage } from '../message/index.js';
 import { isRecord } from '../core/utils.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 import { createClientFacade } from './facade.js';
+import { keys } from '../core/config-validation.js';
+import {
+  checkGroupId,
+  prepareGroupMemberMutes,
+  toGroupMuteState,
+  validateSetGroupMemberMutesPayload,
+} from './mute.js';
 
 function optionsSnapshot<T extends RequestOptions>(input: unknown): T {
   if (input === undefined) return {} as T;
@@ -231,6 +244,36 @@ class ManagedQQApi extends QQApi {
         options,
       );
     }, input?.signal);
+  override readonly getGroupMuteState = (
+    groupId: string,
+    input?: RequestOptions,
+  ): Promise<QQGroupMuteState> =>
+    this.#observe(() => {
+      const options = optionsSnapshot(input);
+      const bytes = (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + 128;
+      return this.#run(
+        bytes,
+        (signal) => this.#raw.getGroupMuteState(groupId, { ...options, signal }),
+        options,
+      );
+    }, input?.signal);
+  override readonly setGroupMemberMutes = (
+    groupId: string,
+    payload: QQSetGroupMemberMutesPayload,
+    input?: RequestOptions,
+  ): Promise<void> =>
+    this.#observe(() => {
+      const options = optionsSnapshot(input);
+      const validated = validateSetGroupMemberMutesPayload(payload);
+      const { cloned, bytes: bodyBytes } = jsonSnapshot(validated);
+      const bytes =
+        (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + bodyBytes + 128;
+      return this.#run(
+        bytes,
+        (signal) => this.#raw.setGroupMemberMutes(groupId, cloned, { ...options, signal }),
+        options,
+      );
+    }, input?.signal);
 }
 
 /** Explicit account client. The raw client and API never escape this wrapper. */
@@ -245,7 +288,7 @@ export class ManagedQQClient extends QQClient {
     private readonly managed: Set<AbortSignal>,
     private readonly isContextSignal: (signal: AbortSignal) => boolean,
     private readonly report: (error: unknown) => void,
-    clock: Clock,
+    private readonly clock: Clock,
     observer?: Diagnostics,
   ) {
     super();
@@ -423,6 +466,76 @@ export class ManagedQQClient extends QQClient {
         copied,
       );
     }, options?.signal);
+  }
+  override getGroupMuteState(groupId: string, options?: RequestOptions): Promise<GroupMuteState> {
+    return this.observe(() => {
+      const checked = checkGroupId(groupId);
+      const copied = optionsSnapshot(options);
+      const bytes = Buffer.byteLength(checked) + 128;
+      return this.run(
+        bytes,
+        async (signal) =>
+          toGroupMuteState(await this.raw.api.getGroupMuteState(checked, { ...copied, signal })),
+        copied,
+      );
+    }, options?.signal);
+  }
+  override setGroupMemberMutes(
+    groupId: string,
+    changes: readonly GroupMemberMuteChange[],
+    options?: RequestOptions,
+  ): Promise<void> {
+    return this.observe(() => {
+      const copied = optionsSnapshot(options);
+      const prepared = prepareGroupMemberMutes(groupId, changes, this.clock.wallTime());
+      return this.run(
+        prepared.bytes,
+        (signal) =>
+          this.raw.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
+            ...copied,
+            signal,
+          }),
+        copied,
+      );
+    }, options?.signal);
+  }
+  override muteGroupMember(
+    groupId: string,
+    userId: string,
+    until: MuteExpiration,
+    options?: MuteMemberOptions,
+  ): Promise<void> {
+    return this.observe(() => {
+      if (options !== undefined)
+        keys(options, ['op', 'signal', 'timeoutMs'], 'mute options', 'HANDLER_CONTRACT');
+      const op = options?.op ?? 'add';
+      if (op !== 'add' && op !== 'update')
+        throw new FrameworkError('HANDLER_CONTRACT', 'Mute op must be add or update');
+      const { op: _op, ...rest } = options ?? {};
+      void _op;
+      const copied = optionsSnapshot(rest);
+      const prepared = prepareGroupMemberMutes(
+        groupId,
+        [{ op, userId, until }],
+        this.clock.wallTime(),
+      );
+      return this.run(
+        prepared.bytes,
+        (signal) =>
+          this.raw.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
+            ...copied,
+            signal,
+          }),
+        copied,
+      );
+    }, options?.signal);
+  }
+  override unmuteGroupMember(
+    groupId: string,
+    userId: string,
+    options?: RequestOptions,
+  ): Promise<void> {
+    return this.setGroupMemberMutes(groupId, [{ op: 'del', userId }], options);
   }
 }
 

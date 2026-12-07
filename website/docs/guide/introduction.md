@@ -10,6 +10,7 @@ dou-bot 是用于 QQ 官方群聊和私聊的轻量 TypeScript 机器人框架�
 | 接收图片、视频、语音和文件   | [附件](./attachments.md)                             |
 | 读取发送者、群和角色         | [身份参数](./identity.md)                            |
 | 限制用户权限和调用频率       | [访问限制](./access.md)、[Guard 与冷却](./guards.md) |
+| 查询群禁言与设置成员禁言     | [账号与 QQ API](../api/client.md)                    |
 | 发送文字、图片和按钮菜单     | [消息](./messages.md)、[按钮](./buttons.md)          |
 | 询问用户并等待下一条输入     | [多轮对话](./prompts.md)                             |
 | 不连接 QQ 测试业务           | [离线测试](./testing.md)                             |

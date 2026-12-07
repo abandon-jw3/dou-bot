@@ -1,10 +1,15 @@
 import { QQClient, QQApi } from '../contracts.js';
 import type {
   BotUser,
+  GroupMemberMuteChange,
+  GroupMuteState,
   MessageInput,
   MessageTarget,
+  MuteExpiration,
+  MuteMemberOptions,
   QQMessagePayload,
   QQReplyFields,
+  QQSetGroupMemberMutesPayload,
   QQUploadImagePayload,
   RequestOptions,
   SendOptions,
@@ -23,6 +28,8 @@ import {
 } from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import { HttpQQApi } from './api.js';
+import { checkGroupId, prepareGroupMemberMutes, toGroupMuteState } from './mute.js';
+import { keys } from '../core/config-validation.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 
@@ -179,5 +186,52 @@ export class DefaultQQClient extends QQClient {
     return target.scene === 'group'
       ? this.api.deleteGroupMessage(target.groupId, messageId, options)
       : this.api.deletePrivateMessage(target.userId, messageId, options);
+  }
+  override async getGroupMuteState(
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<GroupMuteState> {
+    const checked = checkGroupId(groupId);
+    const raw = await this.api.getGroupMuteState(checked, options);
+    return toGroupMuteState(raw);
+  }
+  setPreparedGroupMemberMutes(
+    groupId: string,
+    payload: QQSetGroupMemberMutesPayload,
+    options?: RequestOptions,
+  ): Promise<void> {
+    return this.api instanceof HttpQQApi
+      ? this.api.setPreparedGroupMemberMutes(groupId, payload, options)
+      : this.api.setGroupMemberMutes(groupId, payload, options);
+  }
+  override setGroupMemberMutes(
+    groupId: string,
+    changes: readonly GroupMemberMuteChange[],
+    options?: RequestOptions,
+  ): Promise<void> {
+    const prepared = prepareGroupMemberMutes(groupId, changes, this.clock.wallTime());
+    return this.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, options);
+  }
+  override muteGroupMember(
+    groupId: string,
+    userId: string,
+    until: MuteExpiration,
+    options?: MuteMemberOptions,
+  ): Promise<void> {
+    if (options !== undefined)
+      keys(options, ['op', 'signal', 'timeoutMs'], 'mute options', 'HANDLER_CONTRACT');
+    const op = options?.op ?? 'add';
+    if (op !== 'add' && op !== 'update')
+      throw new FrameworkError('HANDLER_CONTRACT', 'Mute op must be add or update');
+    const { op: _op, ...requestOptions } = options ?? {};
+    void _op;
+    return this.setGroupMemberMutes(groupId, [{ op, userId, until }], requestOptions);
+  }
+  override unmuteGroupMember(
+    groupId: string,
+    userId: string,
+    options?: RequestOptions,
+  ): Promise<void> {
+    return this.setGroupMemberMutes(groupId, [{ op: 'del', userId }], options);
   }
 }

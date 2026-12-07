@@ -5,7 +5,9 @@ import type {
   BotUser,
   HttpMethod,
   QQFileResult,
+  QQGroupMuteState,
   QQMessagePayload,
+  QQSetGroupMemberMutesPayload,
   QQUploadImagePayload,
   RequestOptions,
   SendResult,
@@ -19,6 +21,7 @@ import type { Clock } from '../core/clock.js';
 import type { TokenManager } from './token.js';
 import type { HttpRuntime } from './http.js';
 import { lifetimeSeconds } from './lifetime.js';
+import { parseQQGroupMuteState, validateSetGroupMemberMutesPayload } from './mute.js';
 import { assertKeyboardScene } from '../message/index.js';
 
 function segment(value: string): string {
@@ -460,5 +463,36 @@ export class HttpQQApi extends QQApi {
     if (!Number.isSafeInteger(code) || code < 0)
       throw new FrameworkError('HANDLER_CONTRACT', 'Invalid interaction code');
     await this.perform('PUT', `/interactions/${segment(id)}`, { ...options, body: { code } }, true);
+  }
+  override async getGroupMuteState(
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<QQGroupMuteState> {
+    const { data } = await this.request(
+      'GET',
+      `/v2/groups/${segment(groupId)}/restrict_chat_setting`,
+      options,
+    );
+    return parseQQGroupMuteState(data);
+  }
+  async setPreparedGroupMemberMutes(
+    groupId: string,
+    payload: QQSetGroupMemberMutesPayload,
+    options?: RequestOptions,
+  ): Promise<void> {
+    await this.perform(
+      'POST',
+      `/v2/groups/${segment(groupId)}/restrict_chat_setting`,
+      { ...options, body: payload },
+      true,
+    );
+  }
+  override setGroupMemberMutes(
+    groupId: string,
+    payload: QQSetGroupMemberMutesPayload,
+    options?: RequestOptions,
+  ): Promise<void> {
+    const validated = validateSetGroupMemberMutesPayload(payload);
+    return this.setPreparedGroupMemberMutes(groupId, validated, options);
   }
 }

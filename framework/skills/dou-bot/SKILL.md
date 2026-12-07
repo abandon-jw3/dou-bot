@@ -1,6 +1,6 @@
 ---
 name: dou-bot
-description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应用项目中添加命令、附件处理、多轮对话、权限、多账号通知和业务数据查询，并测试、排查这些功能。'
+description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应用项目中添加命令、附件处理、多轮对话、权限与群禁言、多账号通知和业务数据查询，并测试、排查这些功能。'
 ---
 
 # 用 dou-bot 开发 QQ 机器人
@@ -16,17 +16,17 @@ description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应�
 
 ## 按需求读取
 
-| 要做的事                         | 参考                                             |
-| -------------------------------- | ------------------------------------------------ |
-| 启动机器人、组织模块和服务       | [项目与服务](references/project.md)              |
-| 添加命令、处理参数和别名         | [命令与参数](references/commands.md)             |
-| 限制权限、回复图片、添加按钮     | [权限与交互](references/runtime.md)              |
-| 等待下一条回答或附件             | [多轮对话](references/prompts.md)                |
-| 接收图片或文档、读取用户和群信息 | [附件与身份](references/attachments-identity.md) |
-| 预先查询或懒加载本次请求的数据   | [上下文中间件](references/context.md)            |
-| 选择发送账号、接入后台通知       | [多机器人](references/multi-bot.md)              |
-| 使用数据库或 ORM、部署和排查延迟 | [数据与运行](references/operations.md)           |
-| 测试命令和交互、定位收发问题     | [测试与排错](references/testing.md)              |
+| 要做的事                             | 参考                                             |
+| ------------------------------------ | ------------------------------------------------ |
+| 启动机器人、组织模块和服务           | [项目与服务](references/project.md)              |
+| 添加命令、处理参数和别名             | [命令与参数](references/commands.md)             |
+| 限制权限、群禁言、回复图片、添加按钮 | [权限与交互](references/runtime.md)              |
+| 等待下一条回答或附件                 | [多轮对话](references/prompts.md)                |
+| 接收图片或文档、读取用户和群信息     | [附件与身份](references/attachments-identity.md) |
+| 预先查询或懒加载本次请求的数据       | [上下文中间件](references/context.md)            |
+| 选择发送账号、接入后台通知           | [多机器人](references/multi-bot.md)              |
+| 使用数据库或 ORM、部署和排查延迟     | [数据与运行](references/operations.md)           |
+| 测试命令和交互、定位收发问题         | [测试与排错](references/testing.md)              |
 
 只读取当前任务相关的参考页。可复制的业务模块和测试位于 `assets/`，从对应参考页进入。
 

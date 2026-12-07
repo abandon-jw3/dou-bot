@@ -7,8 +7,17 @@ import type {
 import { Application } from '../core/application.js';
 import { MemoryPersistence } from './memory-persistence.js';
 import { createFixtures } from './fixtures.js';
-import type { RecordedMessage, TestAdmission, TestHarness, TestRequest } from './index.js';
+import type {
+  RecordedGroupMute,
+  RecordedMessage,
+  TestAdmission,
+  TestHarness,
+  TestRequest,
+} from './index.js';
 export interface RecordedBotMessage extends RecordedMessage {
+  readonly appId: string;
+}
+export interface RecordedBotGroupMute extends RecordedGroupMute {
   readonly appId: string;
 }
 export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' | 'webhook'> {
@@ -18,6 +27,7 @@ export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' |
 export interface MultiTestHarness {
   app: ApplicationContract;
   messages: readonly RecordedBotMessage[];
+  mutes: readonly RecordedBotGroupMute[];
   acknowledgments: TestHarness['acknowledgments'];
   errors: TestHarness['errors'];
   enqueue(appId: string, payload: QQDispatch): TestAdmission;
@@ -61,6 +71,7 @@ export async function createMultiTestApplication(
   return {
     app,
     messages: fixture.botMessages,
+    mutes: fixture.botMutes,
     acknowledgments: fixture.acknowledgments,
     errors: fixture.errors,
     enqueue,

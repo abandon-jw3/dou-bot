@@ -11,6 +11,7 @@ import type {
   MessageTarget,
   QQDispatch,
   QQMessagePayload,
+  QQSetMemberMuteItem,
   Type,
   DiagnosticsReader,
 } from './public-api.js';
@@ -18,6 +19,10 @@ import type {
 export interface RecordedMessage {
   target: MessageTarget;
   payload: QQMessagePayload;
+}
+export interface RecordedGroupMute {
+  groupId: string;
+  members: readonly QQSetMemberMuteItem[];
 }
 export interface TestRequest {
   method: string;
@@ -38,6 +43,7 @@ export type TestAdmission =
 export interface TestHarness {
   app: TestApplication;
   messages: readonly RecordedMessage[];
+  mutes: readonly RecordedGroupMute[];
   acknowledgments: readonly { interactionId: string; code: number }[];
   errors: readonly { error: Error; context: ErrorContext }[];
   enqueue(payload: QQDispatch): TestAdmission;
@@ -63,6 +69,9 @@ export interface TestApplication {
 export interface RecordedBotMessage extends RecordedMessage {
   readonly appId: string;
 }
+export interface RecordedBotGroupMute extends RecordedGroupMute {
+  readonly appId: string;
+}
 export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' | 'webhook'> {
   bots?: readonly { appId: string; interactions?: { acknowledge?: 'auto' | 'manual' } }[];
   respond?: (request: TestRequest) => Response | Promise<Response> | undefined;
@@ -70,6 +79,7 @@ export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' |
 export interface MultiTestHarness {
   app: Application;
   messages: readonly RecordedBotMessage[];
+  mutes: readonly RecordedBotGroupMute[];
   acknowledgments: TestHarness['acknowledgments'];
   errors: TestHarness['errors'];
   enqueue(appId: string, payload: QQDispatch): TestAdmission;

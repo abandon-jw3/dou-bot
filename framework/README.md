@@ -2,7 +2,7 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
-**本页面向 dou-bot 1.3.2。**
+**本页面向 dou-bot 1.4.0。**
 
 ## 功能
 
@@ -15,6 +15,7 @@
 | 消息按钮     | `keyboard(btns, 4)` 每行最多 4 个；`keyboard(btns, [2, 3])` 首行 2 个、后续每行最多 3 个                |
 | 用户与群信息 | User、UserId、Group、GroupId、Role；[指南](docs/command-parameters.md#身份参数)                         |
 | 权限与冷却   | 内置限制、自定义 Guard、调用频率；[指南](docs/access-control.md)                                        |
+| 群禁言管理   | 查询全员/成员禁言状态，单人或批量禁言与解禁（`QQClient` / `QQApi`）                                     |
 | 多轮对话     | 等待下一条输入，支持超时与取消；[指南](docs/prompts.md)                                                 |
 | 上下文与模块 | 全局模块、`AppOptions.providers/middlewares/onHandlerError`；[指南](docs/context-middleware.md)         |
 | 数据库       | SQLite（内置）与 PostgreSQL、群地址路由、近 30 天群活跃成员（`GroupMembers`）；[指南](docs/database.md) |
@@ -28,7 +29,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@1.3.2
+npm install --save-exact dou-bot@1.4.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置：

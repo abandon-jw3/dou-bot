@@ -54,6 +54,42 @@
 - 图片可用 HTTP(S) URL、有效二进制或 UploadedImage。业务渲染服务返回图片后，用 `image(...)` 构造消息。
 - UploadedImage 受机器人和目标限制，不能直接跨账号或跨群复用。
 
+## 群禁言查询与成员禁言
+
+```ts
+import { Arg, Command, Controller, Ctx, GroupManagersOnly, GroupOnly } from 'dou-bot';
+import type { GroupMessageContext } from 'dou-bot';
+
+@Controller()
+@GroupOnly()
+@GroupManagersOnly()
+export class ModerationController {
+  @Command('禁言')
+  async mute(
+    @Ctx() ctx: GroupMessageContext,
+    @Arg(0) userId: string,
+    @Arg(1) duration = '10m',
+  ): Promise<string> {
+    await ctx.client.muteGroupMember(ctx.groupId, userId, duration);
+    const state = await ctx.client.getGroupMuteState(ctx.groupId);
+    return `已禁言，当前禁言人数：${state.members.length}`;
+  }
+
+  @Command('解禁')
+  async unmute(@Ctx() ctx: GroupMessageContext, @Arg(0) userId: string): Promise<string> {
+    await ctx.client.unmuteGroupMember(ctx.groupId, userId);
+    return '已解除禁言。';
+  }
+}
+```
+
+- 机器人需具备目标群**管理员**身份；通过 `ctx.client` 或 `bots.get(appId).client` 调用：
+  - `await client.getGroupMuteState(groupId, options?)`：查询全员禁言规则（`globalRule`）与当前禁言中的成员列表（`members`）。
+  - `await client.muteGroupMember(groupId, userId, until, { op?: 'add' | 'update', ... })`：禁言普通群成员（`until` 支持毫秒数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳，最长 30 天；默认 `op: 'add'`，修改已生效禁言的到期时间传 `op: 'update'`）。
+  - `await client.unmuteGroupMember(groupId, userId, options?)`：立即解除成员禁言。
+  - `await client.setGroupMemberMutes(groupId, changes, options?)`：单次批量处理 1～20 名成员的 `add` / `update` / `del`。
+- 官方 POST 接口仅支持操作普通群成员（不能禁言群主、管理员或机器人，也不支持修改全员禁言 `globalRule`）。
+
 ## 添加确认按钮
 
 ```ts

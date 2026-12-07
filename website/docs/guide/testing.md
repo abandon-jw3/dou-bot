@@ -78,6 +78,7 @@ const groupEvent = {
 ## 观察结果
 
 - messages 保存默认模拟发送的 target 和 QQ payload。
+- mutes 保存群成员禁言请求记录，并同步维护有状态内存禁言列表供 `getGroupMuteState` 查询。
 - acknowledgments 保存 interactionId 与确认 code。
 - errors 保存 Error 与 ErrorContext；事件被接纳不代表业务成功。
 - enqueue 立即返回接纳状态；被接纳或去重的结果带 done。
