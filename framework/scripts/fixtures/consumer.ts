@@ -157,8 +157,28 @@ try {
       d: {
         id: `ping-${id}`,
         group_openid: `group-${id}`,
-        content: '/ping',
-        author: { member_openid: 'same', member_role: 'admin' },
+        union_group_openid: `union-group-${id}`,
+        message_type: 103,
+        content:
+          '<attachmentType="image/png",attachmentIndex=0,description="eyJ0ZXh0IjoiW+WbvueJh10ifQ=="><faceType=1,faceId="182",ext="eyJ0ZXh0Ijoi56yR5ZOtIn0=">/ping',
+        author: {
+          member_openid: 'same',
+          member_role: 'admin',
+          avatar: 'https://thirdqq.qlogo.cn/avatar',
+          union_openid: 'union-user',
+        },
+        mentions: [
+          { username: '全体成员', scope: 'all', is_you: true },
+          { id: 'bot-self', scope: 'single', is_you: true, bot: true },
+        ],
+        msg_elements: [
+          {
+            msg_idx: 'REFIDX_1',
+            message_type: 103,
+            content: 'quoted',
+            attachments: [{ url: 'https://example.invalid/quoted.png', content_type: 'image/png' }],
+          },
+        ],
       },
     });
   }
@@ -169,6 +189,18 @@ try {
     role: 'admin',
     trace: 'a:group',
   });
+  // author.bot === true is ignored for commands by default and excluded from GroupMembers.
+  await h.dispatch('a', {
+    op: 0,
+    t: 'GROUP_MESSAGE_CREATE',
+    d: {
+      id: 'bot-ping',
+      group_openid: 'group-a',
+      content: '/ping',
+      author: { member_openid: 'other-bot', bot: true, member_role: 'admin' },
+    },
+  });
+  assert.equal(h.messages.length, 2);
 
   const target: BotTarget = { appId: 'b', scene: 'group', groupId: 'group-b' };
   await h.app.get(MessageSender).sendMessage(target, 'background');

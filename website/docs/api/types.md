@@ -165,6 +165,7 @@ export interface AppOptions {
   commands?: {
     prefix?: string;
     invalidInput?: 'report' | 'reply';
+    ignoreBots?: boolean;
   };
   execution?: ExecutionOptions;
   outbound?: OutboundOptions;
@@ -233,6 +234,7 @@ export interface Attachment {
   readonly url: string;
   readonly filename?: string;
   readonly contentType?: string;
+  readonly content?: string;
   readonly size?: number;
   readonly width?: number;
   readonly height?: number;
@@ -1111,6 +1113,7 @@ export declare const GroupId: () => ParameterDecorator;
 ```ts
 export interface GroupInfo {
   readonly id: string;
+  readonly unionOpenId?: string;
 }
 ```
 
@@ -1295,14 +1298,24 @@ export type GuardContext = Omit<QQEventContext, 'client'> & {
         readonly kind: 'command';
         readonly messageId: string;
         readonly content: string;
+        readonly rawContent?: string;
         readonly attachments: readonly Attachment[];
+        readonly mentions?: readonly MessageMention[];
+        readonly mentionedBot?: boolean;
+        readonly faces?: readonly MessageFace[];
+        readonly reference?: MessageReference;
       }
     | {
         readonly kind: 'attachment';
         readonly messageId: string;
         readonly content: string;
+        readonly rawContent?: string;
         readonly attachments: readonly Attachment[];
         readonly matchedAttachments: readonly Attachment[];
+        readonly mentions?: readonly MessageMention[];
+        readonly mentionedBot?: boolean;
+        readonly faces?: readonly MessageFace[];
+        readonly reference?: MessageReference;
       }
     | {
         readonly kind: 'button';
@@ -1565,10 +1578,18 @@ export interface MessageContextBase extends QQEventContext {
   readonly state: ContextReader;
   readonly messageId: string;
   readonly userId: string;
-  /** Group content omits leading mentions explicitly marked as this bot; raw.d is unchanged. */
+  /** Normalized content omitting QQ inline attachment/face tags and leading self mentions; rawContent and raw.d are unchanged. */
   readonly content: string;
+  /** Exact wire content string before mention and rich-tag stripping ('' when absent). */
+  readonly rawContent: string;
+  readonly messageType?: number;
   readonly timestamp?: number;
   readonly attachments: readonly Attachment[];
+  readonly mentions: readonly MessageMention[];
+  /** True for GROUP_AT_MESSAGE_CREATE or GROUP_MESSAGE_CREATE with a direct (non-@all) self mention. */
+  readonly mentionedBot: boolean;
+  readonly faces: readonly MessageFace[];
+  readonly reference?: MessageReference;
   reply(message: MessageInput): Promise<SendResult>;
   send(message: MessageInput): Promise<SendResult>;
   /** Ask and await this user's next message. Always await; replies are owned by this workflow. */
@@ -1576,10 +1597,55 @@ export interface MessageContextBase extends QQEventContext {
 }
 ```
 
+### MessageFace {#root-MessageFace}
+
+```ts
+export interface MessageFace {
+  readonly type: number;
+  readonly id: string;
+  readonly text?: string;
+  readonly raw: string;
+}
+```
+
 ### MessageInput {#root-MessageInput}
 
 ```ts
 export type MessageInput = string | OutgoingMessage;
+```
+
+### MessageMention {#root-MessageMention}
+
+```ts
+export interface MessageMention {
+  readonly scope: MessageMentionScope;
+  readonly isYou: boolean;
+  readonly id?: string;
+  readonly username?: string;
+  readonly bot?: boolean;
+  readonly memberRole?: GroupRole;
+}
+```
+
+### MessageMentionScope {#root-MessageMentionScope}
+
+```ts
+export type MessageMentionScope = 'single' | 'all';
+```
+
+### MessageReference {#root-MessageReference}
+
+```ts
+export interface MessageReference {
+  /** Referenced message index from message_scene.ext (ref_msg_idx) or msg_elements[].msg_idx. */
+  readonly msgIdx?: string;
+  readonly messageType?: number;
+  readonly content: string;
+  /** Summary text from parallel_message.msg_nodes when provided by QQ. */
+  readonly summary?: string;
+  readonly attachments: readonly Attachment[];
+  readonly raw?: Readonly<Record<string, unknown>>;
+}
 ```
 
 ### MessageSender {#root-MessageSender}
@@ -2617,6 +2683,8 @@ export declare const UserId: () => ParameterDecorator;
 export interface UserInfo {
   readonly id: string;
   readonly username?: string;
+  readonly avatar?: string;
+  readonly unionOpenId?: string;
   readonly bot?: boolean;
   readonly memberRole?: GroupRole;
 }

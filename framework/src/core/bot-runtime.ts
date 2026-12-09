@@ -127,6 +127,7 @@ export class BotRuntime {
         const memberMessage =
           event.kind === 'message' &&
           event.target.scene === 'group' &&
+          event.identity.user.bot !== true &&
           members.needsSync(
             config.appId,
             event.target.groupId,
@@ -213,6 +214,7 @@ export class BotRuntime {
         if (
           event.kind === 'message' &&
           event.target.scene === 'group' &&
+          event.identity.user.bot !== true &&
           members.needsAdmit(
             config.appId,
             event.target.groupId,

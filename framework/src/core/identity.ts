@@ -8,10 +8,21 @@ export interface IdentitySnapshot {
 }
 
 /** Copy only normalized values before observers or guards can see the raw event. */
-export function identitySnapshot(user: UserInfo, target: MessageTarget): IdentitySnapshot {
+export function identitySnapshot(
+  user: UserInfo,
+  target: MessageTarget,
+  groupUnionOpenId?: string,
+): IdentitySnapshot {
   return Object.freeze({
     user: Object.freeze({ ...user }),
-    ...(target.scene === 'group' ? { group: Object.freeze({ id: target.groupId }) } : {}),
+    ...(target.scene === 'group'
+      ? {
+          group: Object.freeze({
+            id: target.groupId,
+            ...(groupUnionOpenId === undefined ? {} : { unionOpenId: groupUnionOpenId }),
+          }),
+        }
+      : {}),
   });
 }
 

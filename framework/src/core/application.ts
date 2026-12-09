@@ -186,6 +186,7 @@ export class Application implements ApplicationContract {
       cooldownMaxEntries: shared.execution.cooldownMaxEntries,
       errorHandlerTimeoutMs: shared.execution.errorHandlerTimeoutMs,
       acknowledge: (appId) => this.handles.get(appId)?.runtime.config.acknowledge ?? 'auto',
+      ignoreBots: shared.ignoreBots,
       middlewares: shared.middlewares,
       ...(shared.onHandlerError === undefined ? {} : { onHandlerError: shared.onHandlerError }),
     });

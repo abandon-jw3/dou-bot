@@ -114,12 +114,18 @@ if (selection.status === 'valid') {
 function inspectIdentity(user: runtime.UserInfo, group: runtime.GroupInfo | undefined): void {
   // @ts-expect-error Identity snapshots are readonly.
   user.id = 'changed';
+  // @ts-expect-error Avatar field is readonly.
+  user.avatar = 'changed';
+  // @ts-expect-error Union OpenID is readonly.
+  user.unionOpenId = 'changed';
   // @ts-expect-error An unavailable role cannot be assumed to be a known role.
   const requiredRole: runtime.GroupRole = user.memberRole;
   void requiredRole;
   if (group) {
     // @ts-expect-error Group snapshots are readonly.
     group.id = 'changed';
+    // @ts-expect-error Group unionOpenId is readonly.
+    group.unionOpenId = 'changed';
   }
 }
 void inspectIdentity;
@@ -147,6 +153,20 @@ function inspectGuardContext(ctx: runtime.GuardContext): void {
 }
 void inspectGuardContext;
 function inspectGroupRole(ctx: runtime.MessageContext): void {
+  const mentioned: boolean = ctx.mentionedBot;
+  const rawContent: string = ctx.rawContent;
+  const firstMention: runtime.MessageMention | undefined = ctx.mentions[0];
+  const firstFace: runtime.MessageFace | undefined = ctx.faces[0];
+  const ref: runtime.MessageReference | undefined = ctx.reference;
+  void [mentioned, rawContent, firstMention, firstFace, ref];
+  // @ts-expect-error Mentions array is readonly.
+  ctx.mentions[0] = { scope: 'single', isYou: false };
+  // @ts-expect-error Faces array is readonly.
+  ctx.faces[0] = { type: 1, id: '1', raw: '' };
+  if (ctx.reference) {
+    // @ts-expect-error Reference attachments are readonly.
+    ctx.reference.attachments[0] = { url: 'unused', raw: {} };
+  }
   if (ctx.scene === 'private') {
     // @ts-expect-error Private messages have no group role.
     void ctx.memberRole;
@@ -242,6 +262,7 @@ void noDatabase;
 const sqliteApp: runtime.AppOptions = {
   database: { type: 'sqlite', path: ':memory:' },
   bots: [{ appId: 'a', secret: 's' }],
+  commands: { ignoreBots: false },
 };
 void sqliteApp;
 const pgApp: runtime.AppOptions = {

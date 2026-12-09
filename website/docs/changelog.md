@@ -1,5 +1,17 @@
 # 更新日志
 
+## 2.2.0
+
+补全 QQ 内联按钮与自定义键盘规范，并基于大规模真实群消息数据完善消息标准化、引用回复与机器人隔离：
+
+- **QQ 内联按钮与键盘全规格支持**：按钮 `style` 扩展至 `0～4`（`'secondary'` / `'primary'` / `2` / `'danger'` / `'filled'`），新增 `unsupportTips`；回调按钮支持 `groupId` 互斥分组；指令按钮支持 `reply`、`modal`（二次确认弹窗，按钮文案 ≤ 4 字符）与 `anchor: 1 | 'image-picker'`；链接按钮开放客户端/小程序 scheme 并拦截危险协议与控制字符；`keyboard()` 支持 `{ style: { fontSize: 'small' } }` 并严格校验 1～5 行上限。
+- **交互上下文与 ACK 码完善**：`ButtonContextBase` 新增可选 `timestamp`，`GroupButtonContext` 新增顶层只读 `groupId`；新增 `InteractionAckCode = 0 | 1 | 2 | 3 | 4 | 5`，`ctx.ack()` 与 `QQApi.acknowledgeInteraction()` 同步校验 `0～5` 合法范围。
+- **机器人发言默认隔离（`commands.ignoreBots`）**：新增 `commands.ignoreBots`（默认 `true`），默认阻止 `author.bot === true` 触发 `@Command` 与 `@OnAttachment` 并排除出 `GroupMembers` 活跃成员表（保留 `@On` 原始观察器完整接收）；如需放行可显式设为 `false`。
+- **结构化 `mentions`、`mentionedBot`、引用回复与富文本标签处理**：
+  - `MessageContext`（及消息类 `GuardContext`）新增只读 `mentions`、`mentionedBot`（区分单点 `@机器人` 与 `@全体成员` `scope: 'all'`，避免 `<@all>` 误判）、`rawContent`、`faces`（`MessageFace[]`，自动解码 `ext` 表情文案）、可选 `messageType` 与引用回复 `reference`（`MessageReference`，独立承载 `ref_msg_idx`、`msg_elements` 文本/附件与 `parallel_message` 摘要，不混入顶层 `ctx.attachments`）。
+  - 标准化 `content` 自动剥离 QQ 内联 `<attachmentType=...>` 与 `<faceType=...>` 标签，避免图文或表情前置阻断命令匹配与引号分词。
+- **附件与身份字段补全**：自动跳过空/空白 `url` 的异常附件（不整条拒收消息）并暴露非空 `Attachment.content` 描述（如表情包文案）；`UserInfo` 新增可选 `avatar` 与 `unionOpenId`，`GroupInfo` 新增可选 `unionOpenId`（消息与按钮事件统一支持）。
+
 ## 2.1.1
 
 对齐 QQ 2026-11 官方错误码表与事件载荷字段：

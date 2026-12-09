@@ -1,4 +1,13 @@
-import type { Attachment, GroupRole, MessageTarget, QQDispatch } from '../contracts.js';
+import type {
+  Attachment,
+  GroupRole,
+  MessageFace,
+  MessageMention,
+  MessageMentionScope,
+  MessageReference,
+  MessageTarget,
+  QQDispatch,
+} from '../contracts.js';
 import { isGroupRole } from '../core/access.js';
 import { isRecord, own } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
@@ -16,7 +25,13 @@ export type NormalizedEvent =
       identity: IdentitySnapshot;
       messageId: string;
       content: string;
+      rawContent: string;
+      messageType?: number;
       attachments: readonly Attachment[];
+      mentions: readonly MessageMention[];
+      mentionedBot: boolean;
+      faces: readonly MessageFace[];
+      reference?: MessageReference;
       timestamp?: number;
       sourceIndex: string;
     }
@@ -38,6 +53,13 @@ export type NormalizeResult =
   | { status: 'invalid'; reason: string };
 const id = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined;
+
+const EMPTY_ATTACHMENTS: readonly Attachment[] = Object.freeze([]);
+const EMPTY_MENTIONS: readonly MessageMention[] = Object.freeze([]);
+const EMPTY_FACES: readonly MessageFace[] = Object.freeze([]);
+const ATTACHMENT_TAG_RE =
+  /<attachmentType="[^"]*"(?:,\s*[a-zA-Z_][a-zA-Z0-9_]*=(?:"[^"]*"|\d+))*>/gu;
+const FACE_TAG_RE = /<faceType=(\d+),\s*faceId="([^"]*)",\s*ext="([^"]*)">/gu;
 
 export function isDispatch(value: unknown): value is QQDispatch {
   return (
@@ -63,18 +85,163 @@ function timestamp(value: unknown): number | undefined {
   return Number.isFinite(result) ? result : undefined;
 }
 
+function normalizeAttachment(entry: unknown): Attachment | 'skip' | 'invalid' {
+  if (!isRecord(entry) || typeof entry.url !== 'string') return 'invalid';
+  if (entry.url.trim().length === 0) return 'skip';
+  return Object.freeze({
+    url: entry.url,
+    raw: entry,
+    ...(typeof entry.filename === 'string' ? { filename: entry.filename } : {}),
+    ...(typeof entry.content_type === 'string' ? { contentType: entry.content_type } : {}),
+    ...(typeof entry.content === 'string' && entry.content.length > 0
+      ? { content: entry.content }
+      : {}),
+    ...(typeof entry.width === 'number' ? { width: entry.width } : {}),
+    ...(typeof entry.height === 'number' ? { height: entry.height } : {}),
+    ...(typeof entry.size === 'number' ? { size: entry.size } : {}),
+    ...(typeof entry.voice_wav_url === 'string' ? { voiceWavUrl: entry.voice_wav_url } : {}),
+    ...(typeof entry.asr_refer_text === 'string' ? { asrReferText: entry.asr_refer_text } : {}),
+  });
+}
+
+function decodeFaceText(ext: string): string | undefined {
+  if (!ext) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(ext, 'base64').toString('utf8'));
+    return isRecord(parsed) && typeof parsed.text === 'string' && parsed.text.length > 0
+      ? parsed.text
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseRichContent(rawContent: string): { content: string; faces: readonly MessageFace[] } {
+  if (!rawContent.includes('<faceType=') && !rawContent.includes('<attachmentType='))
+    return { content: rawContent, faces: EMPTY_FACES };
+  const faces: MessageFace[] = [];
+  if (rawContent.includes('<faceType=')) {
+    for (const match of rawContent.matchAll(FACE_TAG_RE)) {
+      const type = Number(match[1]);
+      if (!Number.isSafeInteger(type)) continue;
+      const text = decodeFaceText(match[3] ?? '');
+      faces.push(
+        Object.freeze({
+          type,
+          id: match[2] ?? '',
+          ...(text === undefined ? {} : { text }),
+          raw: match[0],
+        }),
+      );
+    }
+  }
+  const content = rawContent.replace(ATTACHMENT_TAG_RE, '').replace(FACE_TAG_RE, '');
+  return {
+    content,
+    faces: faces.length > 0 ? Object.freeze(faces) : EMPTY_FACES,
+  };
+}
+
+function normalizeMentions(input: unknown): readonly MessageMention[] {
+  if (!Array.isArray(input) || input.length === 0) return EMPTY_MENTIONS;
+  const mentions: MessageMention[] = [];
+  for (const entry of input as unknown[]) {
+    if (!isRecord(entry)) continue;
+    const scope: MessageMentionScope = entry.scope === 'all' ? 'all' : 'single';
+    const isYou = entry.is_you === true;
+    const mentionId = scope === 'all' ? undefined : (id(entry.id) ?? id(entry.member_openid));
+    const username =
+      typeof entry.username === 'string' && entry.username.length > 0
+        ? entry.username
+        : typeof entry.member_nickname === 'string' && entry.member_nickname.length > 0
+          ? entry.member_nickname
+          : typeof entry.username === 'string'
+            ? entry.username
+            : undefined;
+    if (scope !== 'all' && mentionId === undefined && username === undefined) continue;
+    const memberRole = isGroupRole(entry.member_role) ? entry.member_role : undefined;
+    mentions.push(
+      Object.freeze({
+        scope,
+        isYou,
+        ...(mentionId === undefined ? {} : { id: mentionId }),
+        ...(username === undefined ? {} : { username }),
+        ...(typeof entry.bot === 'boolean' ? { bot: entry.bot } : {}),
+        ...(memberRole === undefined ? {} : { memberRole }),
+      }),
+    );
+  }
+  return mentions.length > 0 ? Object.freeze(mentions) : EMPTY_MENTIONS;
+}
+
+function normalizeReference(
+  data: Record<string, unknown>,
+  refMsgIdx: string | undefined,
+): MessageReference | undefined {
+  const elements = Array.isArray(data.msg_elements)
+    ? (data.msg_elements as unknown[]).filter(isRecord)
+    : [];
+  const nodes =
+    isRecord(data.parallel_message) && Array.isArray(data.parallel_message.msg_nodes)
+      ? (data.parallel_message.msg_nodes as unknown[]).filter(isRecord)
+      : [];
+  if (!refMsgIdx && elements.length === 0 && nodes.length === 0) return undefined;
+  const msgIdx = refMsgIdx ?? elements.map((el) => id(el.msg_idx)).find((v) => v !== undefined);
+  let messageType: number | undefined;
+  for (const el of elements) {
+    if (typeof el.message_type === 'number' && Number.isSafeInteger(el.message_type)) {
+      messageType = el.message_type;
+      break;
+    }
+  }
+  if (messageType === undefined) {
+    for (const node of nodes) {
+      if (typeof node.message_type === 'number' && Number.isSafeInteger(node.message_type)) {
+        messageType = node.message_type;
+        break;
+      }
+    }
+  }
+  const contentParts: string[] = [];
+  const attachments: Attachment[] = [];
+  for (const el of elements) {
+    if (typeof el.content === 'string' && el.content.length > 0) contentParts.push(el.content);
+    if (Array.isArray(el.attachments)) {
+      for (const entry of el.attachments as unknown[]) {
+        const normalized = normalizeAttachment(entry);
+        if (normalized !== 'invalid' && normalized !== 'skip') attachments.push(normalized);
+      }
+    }
+  }
+  const summaryParts: string[] = [];
+  for (const node of nodes) {
+    if (typeof node.content === 'string' && node.content.length > 0)
+      summaryParts.push(node.content);
+  }
+  const summary = summaryParts.length > 0 ? summaryParts.join('\n') : undefined;
+  const firstElement = elements[0];
+  return Object.freeze({
+    ...(msgIdx === undefined ? {} : { msgIdx }),
+    ...(messageType === undefined ? {} : { messageType }),
+    content: contentParts.join('\n'),
+    ...(summary === undefined ? {} : { summary }),
+    attachments: attachments.length > 0 ? Object.freeze(attachments) : EMPTY_ATTACHMENTS,
+    ...(firstElement === undefined ? {} : { raw: firstElement }),
+  });
+}
+
 function groupContent(content: string, mentions: unknown): string {
   if (!Array.isArray(mentions)) return content;
   const selfIds = new Set<string>();
   for (const mention of mentions as unknown[]) {
-    if (!isRecord(mention) || mention.is_you !== true) continue;
+    if (!isRecord(mention) || mention.is_you !== true || mention.scope === 'all') continue;
     for (const value of [mention.id, mention.member_openid]) {
       const mentionId = id(value);
       if (mentionId) selfIds.add(mentionId);
     }
   }
   // Match only leading mentions proven to address this bot in this event.
-  // Other users, other bots, and mentions inside command arguments stay intact.
+  // Other users, other bots, @all, and mentions inside command arguments stay intact.
   let offset = 0;
   while (selfIds.size > 0) {
     const match = /^\s*<@!?([A-Za-z0-9_-]+)>\s*/u.exec(content.slice(offset));
@@ -114,30 +281,36 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       return invalid('Invalid message content');
     const target: MessageTarget =
       scene === 'private' ? { scene, userId } : { scene, groupId: groupId ?? '' };
-    const attachments: Attachment[] = [];
+    const attachmentList: Attachment[] = [];
     if (data.attachments !== undefined && !Array.isArray(data.attachments))
       return invalid('Invalid attachments');
     for (const entry of (data.attachments ?? []) as unknown[]) {
-      if (!isRecord(entry) || typeof entry.url !== 'string') return invalid('Invalid attachment');
-      attachments.push({
-        url: entry.url,
-        raw: entry,
-        ...(typeof entry.filename === 'string' ? { filename: entry.filename } : {}),
-        ...(typeof entry.content_type === 'string' ? { contentType: entry.content_type } : {}),
-        ...(typeof entry.width === 'number' ? { width: entry.width } : {}),
-        ...(typeof entry.height === 'number' ? { height: entry.height } : {}),
-        ...(typeof entry.size === 'number' ? { size: entry.size } : {}),
-        ...(typeof entry.voice_wav_url === 'string' ? { voiceWavUrl: entry.voice_wav_url } : {}),
-        ...(typeof entry.asr_refer_text === 'string' ? { asrReferText: entry.asr_refer_text } : {}),
-      });
+      const normalized = normalizeAttachment(entry);
+      if (normalized === 'invalid') return invalid('Invalid attachment');
+      if (normalized !== 'skip') attachmentList.push(normalized);
     }
+    const attachments =
+      attachmentList.length > 0 ? Object.freeze(attachmentList) : EMPTY_ATTACHMENTS;
     const ext: unknown = isRecord(data.message_scene) ? data.message_scene.ext : undefined;
     const sourceIndex = Array.isArray(ext)
       ? (ext as unknown[])
           .find((item): item is string => typeof item === 'string' && item.startsWith('msg_idx='))
           ?.slice(8)
       : undefined;
+    const refMsgIdx = Array.isArray(ext)
+      ? id(
+          (ext as unknown[])
+            .find(
+              (item): item is string => typeof item === 'string' && item.startsWith('ref_msg_idx='),
+            )
+            ?.slice(12),
+        )
+      : undefined;
     const time = timestamp(data.timestamp);
+    const messageType =
+      typeof data.message_type === 'number' && Number.isSafeInteger(data.message_type)
+        ? data.message_type
+        : undefined;
     const memberRole =
       scene === 'group' && isGroupRole(data.author.member_role)
         ? data.author.member_role
@@ -152,6 +325,16 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
           : typeof data.author.username === 'string'
             ? data.author.username
             : undefined;
+    const avatar = id(data.author.avatar);
+    const userUnionOpenId = id(data.author.union_openid);
+    const groupUnionOpenId = scene === 'group' ? id(data.union_group_openid) : undefined;
+    const rawContent = typeof data.content === 'string' ? data.content : '';
+    const { content: strippedContent, faces } = parseRichContent(rawContent);
+    const mentions = scene === 'group' ? normalizeMentions(data.mentions) : EMPTY_MENTIONS;
+    const mentionedBot =
+      scene === 'group' &&
+      (raw.t === 'GROUP_AT_MESSAGE_CREATE' || mentions.some((m) => m.isYou && m.scope !== 'all'));
+    const reference = normalizeReference(data, refMsgIdx);
     return {
       status: 'ok',
       ...(conflictingFields.length ? { conflictingFields } : {}),
@@ -166,19 +349,23 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
           {
             id: userId,
             ...(username === undefined ? {} : { username }),
+            ...(avatar === undefined ? {} : { avatar }),
+            ...(userUnionOpenId === undefined ? {} : { unionOpenId: userUnionOpenId }),
             ...(typeof data.author.bot === 'boolean' ? { bot: data.author.bot } : {}),
             ...(memberRole === undefined ? {} : { memberRole }),
           },
           target,
+          groupUnionOpenId,
         ),
         messageId,
-        content:
-          typeof data.content !== 'string'
-            ? ''
-            : scene === 'group'
-              ? groupContent(data.content, data.mentions)
-              : data.content,
+        rawContent,
+        content: scene === 'group' ? groupContent(strippedContent, data.mentions) : strippedContent,
+        ...(messageType === undefined ? {} : { messageType }),
         attachments,
+        mentions,
+        mentionedBot,
+        faces,
+        ...(reference === undefined ? {} : { reference }),
         ...(time === undefined ? {} : { timestamp: time }),
         sourceIndex: sourceIndex ?? (typeof data.msg_seq === 'number' ? String(data.msg_seq) : ''),
       },
@@ -216,6 +403,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       return invalid('Interaction identity is missing');
     const target: MessageTarget =
       scene === 'group' ? { scene, groupId: groupId ?? '' } : { scene, userId };
+    const groupUnionOpenId = scene === 'group' ? id(data.union_group_openid) : undefined;
     const time = timestamp(data.timestamp);
     return {
       status: 'ok',
@@ -224,7 +412,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
         raw,
         receivedAt,
         userId,
-        identity: identitySnapshot({ id: userId }, target),
+        identity: identitySnapshot({ id: userId }, target, groupUnionOpenId),
         interactionId,
         buttonId,
         target,

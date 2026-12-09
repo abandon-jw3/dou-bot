@@ -2,7 +2,7 @@
 
 ## 选择起点
 
-- 在应用目录用 `npm install --save-exact dou-bot@2.1.1` 安装 SDK。
+- 在应用目录用 `npm install --save-exact dou-bot@2.2.0` 安装 SDK。
 - 准备配置文件（如 `config.json` 或 `.env`），填写 QQ 凭证与数据库配置：单机推荐使用内置 SQLite（`{ type: 'sqlite', path: './data/dou-bot.db' }`，零外置依赖）；多实例共享使用 PostgreSQL 并先执行 `migrateDatabase`。
 - 已有项目沿用自己的目录和脚本，只添加需要的模块。
 

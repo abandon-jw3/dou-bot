@@ -26,7 +26,7 @@
 ## MessageContext
 
 - MessageContext 为 GroupMessageContext 或 PrivateMessageContext。
-- 共同提供 messageId、userId、content、可选 timestamp、attachments、target，以及以下方法：
+- 共同提供 messageId、userId、content、rawContent、可选 messageType、可选 timestamp、attachments、mentions、mentionedBot、faces、可选 reference、target，以及以下方法：
 
 | 方法                       | 返回                        | 行为                                   |
 | -------------------------- | --------------------------- | -------------------------------------- |
@@ -36,8 +36,11 @@
 
 - 通过 ctx.scene 区分 group/private。
 - 群消息上下文额外包含 groupId 和可能缺失的 memberRole；groupId 是群 OpenID，不是显示用群号。
-
-content 是用于路由的正文；原始正文仍在 raw.d。只会移除明确匹配本机器人身份的开头提及，不会从任意文字推测 @ 对象。
+- `content` 是用于命令路由的标准化正文：会先剥离 QQ 内联 `<attachmentType=...>` 与 `<faceType=...>` 富文本标签（表情信息保留在只读 `faces` 数组中），再移除明确指向本机器人的开头提及（不包含 `@全体成员`）；原始文本完整保留在 `rawContent` 与 `raw.d.content`。
+- `mentions` 结构化保留群聊 `@` 记录（`scope: 'single' | 'all'`、`isYou`、`id`、`username`、`bot`、`memberRole`）；`mentionedBot` 仅在 `GROUP_AT_MESSAGE_CREATE` 或 `GROUP_MESSAGE_CREATE` 中存在单点（非 `scope: 'all'`）`is_you: true` 提及时为 `true`。
+- `reference` 在收到引用回复（`ref_msg_idx`、`msg_elements` 或 `parallel_message`）时提供被引用消息的 `msgIdx`、`messageType`、`content`、`summary` 与 `attachments`（独立于当前消息的 `ctx.attachments`）。
+- 附件列表自动跳过空 URL 异常条目（不整条拒收消息）并保留非空 `content` 描述（如表情包文案）；`UserInfo` 支持可选 `avatar` 与 `unionOpenId`，`GroupInfo` 支持可选 `unionOpenId`。
+- 默认配置 `commands.ignoreBots: true`：来自 `author.bot === true` 的消息不会触发 `@Command` / `@OnAttachment`，也不会写入 `GroupMembers` 活跃成员表（`@On` 原始观察器仍正常接收）。
 
 ## PromptResult 与选项
 
@@ -69,7 +72,7 @@ content 是用于路由的正文；原始正文仍在 raw.d。只会移除明确
 
 - 提供请求与路由信息，包括 appId、eventName、raw、signal、userId、scene、target、controller、method、route。
 - route 为规范命令名、按钮 ID 或 `attachment:控制器名.方法名`；命令别名不改变 route。
-- kind=command 时有 messageId、content、attachments；kind=attachment 还提供本处理器的 matchedAttachments；
+- kind=command 时有 messageId、content、rawContent、attachments、mentions、mentionedBot、faces 及可选 reference；kind=attachment 还提供本处理器的 matchedAttachments；
 - kind=button 时有 interactionId、buttonId、data。
 - 群上下文有 groupId，群消息可能有 memberRole。
 - GuardContext 没有 reply/send/ack/client。

@@ -284,7 +284,13 @@ export class EventTask {
       messageId: event.messageId,
       userId: event.userId,
       content: event.content,
+      rawContent: event.rawContent,
+      ...(event.messageType === undefined ? {} : { messageType: event.messageType }),
       attachments: event.attachments,
+      mentions: event.mentions,
+      mentionedBot: event.mentionedBot,
+      faces: event.faces,
+      ...(event.reference === undefined ? {} : { reference: event.reference }),
       ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }),
       reply: (message: MessageInput) =>
         this.recordManualReply(this.send(message, true, location, source)),

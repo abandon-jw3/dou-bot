@@ -140,6 +140,8 @@ QQ 自定义键盘限制为 **1～5 行**、每行 **1～5 个按钮**。`keyboa
 
 - `@On('事件名')` 适合观察 QQ 原始事件，参数使用 `@Ctx() ctx: QQEventContext`，返回 void。
 - 原始 On 不执行入口 Guard、中间件或冷却，也没有消息 reply；自动处理文件用 OnAttachment。
+- 默认 `commands.ignoreBots: true` 阻止 `author.bot === true` 的消息触发 `@Command` / `@OnAttachment` 及写入 `GroupMembers`（原始 `@On` 仍正常接收）；需显式放行时配置 `commands: { ignoreBots: false }`。
+- `MessageContext`（及消息类 `GuardContext`）提供结构化 `mentions`、`mentionedBot`（区分单点 `@机器人` 与 `@全体成员` `scope: 'all'`）、`rawContent`、`faces`（已从 `content` 剥离 `<attachmentType=...>` 与 `<faceType=...>` 避免阻断命令匹配）、`messageType` 及引用回复 `reference`（含被引用消息的 `msgIdx`、`content`、`summary`、`attachments`）；`Attachment` 自动跳过空 URL 并暴露非空 `content` 描述；`UserInfo` / `GroupInfo` 按需暴露非空 `avatar` 与 `unionOpenId`。
 - 外部请求传入 `ctx.signal` 并等待完成；执行结束后不再使用旧 Context。
 - 异常处理推荐在应用入口配置 `AppOptions.onHandlerError(error, context)`：返回消息或 `{ reply?, report? }` 统一映射业务提示（`report: false`）与通用兜底文案（同时覆盖 `middleware`/`guard`/`context`/`cooldown` 阶段故障，参数解析错误由 `invalidInput` 独立控制）；未知异常仍交给 `onError` 或日志，不将凭证、完整响应或堆栈发到聊天中。
 - 若处理器内已手动 `ctx.reply()`，框架不会再发送 `onHandlerError` 的 `reply` 避免重复回复。

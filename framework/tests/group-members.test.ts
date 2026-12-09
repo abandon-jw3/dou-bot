@@ -38,6 +38,7 @@ function groupMessage(
     username?: string;
     mentioned?: boolean;
     memberRole?: string;
+    bot?: boolean;
   } = {},
 ): QQDispatch {
   return {
@@ -51,6 +52,7 @@ function groupMessage(
         member_openid: userId,
         ...(options.username === undefined ? {} : { username: options.username }),
         ...(options.memberRole === undefined ? {} : { member_role: options.memberRole }),
+        ...(options.bot === undefined ? {} : { bot: options.bot }),
       },
     },
   };
@@ -156,6 +158,21 @@ await test('caches group message senders by default, excludes private/button/mem
     );
     await h.flush();
     assert.equal(h.app.bots.get('bot-a').snapshot().events.accepted, acceptedBefore);
+
+    // Bot accounts (author.bot === true) are never cached in GroupMembers.
+    assert.equal(
+      await h.dispatch(
+        'bot-a',
+        groupMessage('g1', 'other-bot', {
+          content: 'bot chatter',
+          username: 'OtherBot',
+          bot: true,
+        }),
+      ),
+      'ignored',
+    );
+    await h.flush();
+    assert.equal(await members.get(groupA, 'other-bot'), undefined);
 
     // Private messages and group buttons are not cached.
     await h.dispatch('bot-a', {

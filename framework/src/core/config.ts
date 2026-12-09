@@ -102,10 +102,11 @@ export function resolveSharedOptions(raw: SharedOptions) {
   const commands = raw.commands ?? {};
   const context = raw.context === undefined ? {} : raw.context;
   keys(context, ['prepareTimeoutMs', 'loadTimeoutMs', 'maxEntries'], 'context');
-  keys(commands, ['prefix', 'invalidInput'], 'commands');
+  keys(commands, ['prefix', 'invalidInput', 'ignoreBots'], 'commands');
   const invalidInput = commands.invalidInput === undefined ? 'report' : commands.invalidInput;
   if (invalidInput !== 'report' && invalidInput !== 'reply')
     throw new FrameworkError('CONFIG', 'commands.invalidInput must be report or reply');
+  const ignoreBots = boolean(commands.ignoreBots, true, 'commands.ignoreBots');
   const prefix = commands.prefix === undefined ? '/' : commands.prefix;
   if (typeof prefix !== 'string')
     throw new FrameworkError('CONFIG', 'Command prefix must be a string');
@@ -136,6 +137,7 @@ export function resolveSharedOptions(raw: SharedOptions) {
   return Object.freeze({
     prefix,
     invalidInput,
+    ignoreBots,
     logger: raw.logger,
     onError: raw.onError,
     onHandlerError: raw.onHandlerError,

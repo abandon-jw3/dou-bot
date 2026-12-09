@@ -88,12 +88,15 @@ export type GroupRole = 'member' | 'admin' | 'owner';
 export interface UserInfo {
   readonly id: string;
   readonly username?: string;
+  readonly avatar?: string;
+  readonly unionOpenId?: string;
   readonly bot?: boolean;
   readonly memberRole?: GroupRole;
 }
 /** Frozen group identity from the current event; id is an OpenID, not a displayed group number. */
 export interface GroupInfo {
   readonly id: string;
+  readonly unionOpenId?: string;
 }
 export interface AccessOptions {
   /** Omit for the default denial hint; false denies silently. */
@@ -129,14 +132,24 @@ export type GuardContext = Omit<QQEventContext, 'client'> & {
         readonly kind: 'command';
         readonly messageId: string;
         readonly content: string;
+        readonly rawContent?: string;
         readonly attachments: readonly Attachment[];
+        readonly mentions?: readonly MessageMention[];
+        readonly mentionedBot?: boolean;
+        readonly faces?: readonly MessageFace[];
+        readonly reference?: MessageReference;
       }
     | {
         readonly kind: 'attachment';
         readonly messageId: string;
         readonly content: string;
+        readonly rawContent?: string;
         readonly attachments: readonly Attachment[];
         readonly matchedAttachments: readonly Attachment[];
+        readonly mentions?: readonly MessageMention[];
+        readonly mentionedBot?: boolean;
+        readonly faces?: readonly MessageFace[];
+        readonly reference?: MessageReference;
       }
     | {
         readonly kind: 'button';
@@ -389,7 +402,7 @@ export interface GroupMembersOptions {
 export interface AppOptions {
   database: DatabaseOptions;
   bots: readonly BotOptions[];
-  commands?: { prefix?: string; invalidInput?: 'report' | 'reply' };
+  commands?: { prefix?: string; invalidInput?: 'report' | 'reply'; ignoreBots?: boolean };
   execution?: ExecutionOptions;
   outbound?: OutboundOptions;
   diagnostics?: DiagnosticsOptions;
@@ -662,12 +675,42 @@ export interface Attachment {
   readonly url: string;
   readonly filename?: string;
   readonly contentType?: string;
+  readonly content?: string;
   readonly size?: number;
   readonly width?: number;
   readonly height?: number;
   readonly voiceWavUrl?: string;
   readonly asrReferText?: string;
   readonly raw: Readonly<Record<string, unknown>>;
+}
+
+export type MessageMentionScope = 'single' | 'all';
+
+export interface MessageMention {
+  readonly scope: MessageMentionScope;
+  readonly isYou: boolean;
+  readonly id?: string;
+  readonly username?: string;
+  readonly bot?: boolean;
+  readonly memberRole?: GroupRole;
+}
+
+export interface MessageFace {
+  readonly type: number;
+  readonly id: string;
+  readonly text?: string;
+  readonly raw: string;
+}
+
+export interface MessageReference {
+  /** Referenced message index from message_scene.ext (ref_msg_idx) or msg_elements[].msg_idx. */
+  readonly msgIdx?: string;
+  readonly messageType?: number;
+  readonly content: string;
+  /** Summary text from parallel_message.msg_nodes when provided by QQ. */
+  readonly summary?: string;
+  readonly attachments: readonly Attachment[];
+  readonly raw?: Readonly<Record<string, unknown>>;
 }
 
 export interface QQEventContext<T = unknown> {
@@ -684,10 +727,18 @@ export interface MessageContextBase extends QQEventContext {
   readonly state: ContextReader;
   readonly messageId: string;
   readonly userId: string;
-  /** Group content omits leading mentions explicitly marked as this bot; raw.d is unchanged. */
+  /** Normalized content omitting QQ inline attachment/face tags and leading self mentions; rawContent and raw.d are unchanged. */
   readonly content: string;
+  /** Exact wire content string before mention and rich-tag stripping ('' when absent). */
+  readonly rawContent: string;
+  readonly messageType?: number;
   readonly timestamp?: number;
   readonly attachments: readonly Attachment[];
+  readonly mentions: readonly MessageMention[];
+  /** True for GROUP_AT_MESSAGE_CREATE or GROUP_MESSAGE_CREATE with a direct (non-@all) self mention. */
+  readonly mentionedBot: boolean;
+  readonly faces: readonly MessageFace[];
+  readonly reference?: MessageReference;
   reply(message: MessageInput): Promise<SendResult>;
   send(message: MessageInput): Promise<SendResult>;
   /** Ask and await this user's next message. Always await; replies are owned by this workflow. */

@@ -50,8 +50,13 @@ export function guardContext(
             ? { kind: 'command' as const }
             : { kind: 'attachment' as const, matchedAttachments }),
           content: event.content,
+          rawContent: event.rawContent,
           messageId: event.messageId,
           attachments: event.attachments,
+          mentions: event.mentions,
+          mentionedBot: event.mentionedBot,
+          faces: event.faces,
+          ...(event.reference === undefined ? {} : { reference: event.reference }),
         }
       : {
           kind: 'button' as const,

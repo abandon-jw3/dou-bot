@@ -20,6 +20,7 @@ import {
   Injectable,
   Module,
   On,
+  OnAttachment,
   OnButton,
   Option,
   Rest,
@@ -35,6 +36,7 @@ import type {
   CanActivate,
   GroupInfo,
   GroupRole,
+  GuardContext,
   GuardResult,
   MessageContext,
   QQDispatch,
@@ -123,7 +125,7 @@ await test('identity decorators inject current private/group/mentioned senders a
       seen.push({ user, group, role });
     }
   }
-  const harness = await open(t, Inspect);
+  const harness = await open(t, Inspect, { commands: { ignoreBots: false } });
   await harness.dispatch(
     message('/identity', 'private', {
       author: { user_openid: 'private-user', username: '', bot: false, member_role: 'owner' },
@@ -214,7 +216,7 @@ await test('missing, invalid and unknown optional author fields are omitted with
       users.push(user);
     }
   }
-  const harness = await open(t, Inspect);
+  const harness = await open(t, Inspect, { commands: { ignoreBots: false } });
   for (const fields of [
     {},
     { username: 1, bot: 'false', member_role: 'OWNER' },
@@ -285,21 +287,22 @@ await test('button operators use event IDs or resolved fallback and never inheri
   ]);
 });
 
-await test('identity profiles exclude mentions, quoted authors and unrequested platform fields', async (t) => {
+await test('identity profiles include avatar/unionOpenId when non-empty and exclude mentions, quoted authors and unrequested fields', async (t) => {
+  const seen: { user: UserInfo; group: GroupInfo | undefined }[] = [];
   @Controller()
   class Inspect {
     @Command('identity') inspect(
       @User() user: UserInfo,
       @Group() group: GroupInfo | undefined,
     ): void {
-      assert.deepEqual(user, { id: 'user' });
-      assert.deepEqual(group, { id: 'group' });
+      seen.push({ user, group });
     }
   }
   const harness = await open(t, Inspect);
   const other = { id: 'other', username: 'nested', bot: true, member_role: 'owner' };
   await harness.dispatch(
     message('/identity', 'group', {
+      union_group_openid: 'union-group',
       author: {
         member_openid: 'user',
         union_openid: 'union',
@@ -312,6 +315,26 @@ await test('identity profiles exclude mentions, quoted authors and unrequested p
       group_name: 'not-a-profile',
     }),
   );
+  await harness.dispatch(
+    message('/identity', 'group', {
+      union_group_openid: '',
+      author: {
+        member_openid: 'user-2',
+        union_openid: '',
+        avatar: '',
+      },
+    }),
+  );
+  assert.deepEqual(seen, [
+    {
+      user: { id: 'user', avatar: 'avatar-url', unionOpenId: 'union' },
+      group: { id: 'group', unionOpenId: 'union-group' },
+    },
+    {
+      user: { id: 'user-2' },
+      group: { id: 'group' },
+    },
+  ]);
   assert.deepEqual(harness.errors, []);
 });
 
@@ -690,6 +713,366 @@ await test('group author.member_nickname fallback and INTERACTION_CREATE scene f
   assert.deepEqual(seenButtons, [
     { scene: 'group', userId: 'u-group', groupId: 'g-scene' },
     { scene: 'private', userId: 'u-priv' },
+  ]);
+  assert.deepEqual(harness.errors, []);
+});
+
+await test('commands.ignoreBots defaults to true for commands and attachments while keeping raw observers active', async (t) => {
+  const seen: string[] = [];
+  @Controller()
+  class Inspect {
+    @On('GROUP_MESSAGE_CREATE')
+    onRawGroup(): void {
+      seen.push('raw:group');
+    }
+    @On('GROUP_AT_MESSAGE_CREATE')
+    onRawAt(): void {
+      seen.push('raw:at');
+    }
+    @Command('ping')
+    ping(@UserId() userId: string): string {
+      seen.push(`cmd:${userId}`);
+      return 'pong';
+    }
+    @OnAttachment({ kind: 'image' })
+    onImage(@UserId() userId: string): void {
+      seen.push(`att:${userId}`);
+    }
+  }
+
+  const defaultHarness = await open(t, Inspect);
+  await defaultHarness.dispatch(
+    message('/ping', 'group', { author: { member_openid: 'bot-1', bot: true } }),
+  );
+  await defaultHarness.dispatch(
+    message('/ping', 'mentioned', { author: { member_openid: 'bot-2', bot: true } }),
+  );
+  await defaultHarness.dispatch(
+    message('', 'group', {
+      author: { member_openid: 'bot-3', bot: true },
+      attachments: [{ url: 'https://example.invalid/a.png', content_type: 'image/png' }],
+    }),
+  );
+  await defaultHarness.dispatch(
+    message('/ping', 'group', { author: { member_openid: 'human-1', bot: false } }),
+  );
+  assert.deepEqual(seen, ['raw:group', 'raw:at', 'raw:group', 'raw:group', 'cmd:human-1']);
+  assert.equal(defaultHarness.messages.length, 1);
+  assert.deepEqual(defaultHarness.errors, []);
+
+  seen.length = 0;
+  const allowHarness = await open(t, Inspect, { commands: { ignoreBots: false } });
+  await allowHarness.dispatch(
+    message('/ping', 'group', { author: { member_openid: 'bot-1', bot: true } }),
+  );
+  await allowHarness.dispatch(
+    message('', 'group', {
+      author: { member_openid: 'bot-2', bot: true },
+      attachments: [{ url: 'https://example.invalid/a.png', content_type: 'image/png' }],
+    }),
+  );
+  assert.deepEqual(seen, ['raw:group', 'cmd:bot-1', 'raw:group', 'att:bot-2']);
+  assert.deepEqual(allowHarness.errors, []);
+
+  @Module({ controllers: [Inspect] })
+  class Root {}
+  await assert.rejects(
+    createTestApplication(Root, { commands: { ignoreBots: 'yes' as unknown as boolean } }),
+    configError,
+  );
+});
+
+await test('structured mentions distinguish @all from direct bot mentions and propagate to MessageContext and GuardContext', async (t) => {
+  const captured: unknown[] = [];
+  const guardCaptured: unknown[] = [];
+
+  @Injectable()
+  class CaptureGuard implements CanActivate {
+    canActivate(ctx: GuardContext): boolean {
+      if (ctx.kind === 'command') {
+        guardCaptured.push({
+          mentionedBot: ctx.mentionedBot,
+          mentions: ctx.mentions,
+          rawContent: ctx.rawContent,
+        });
+      }
+      return true;
+    }
+  }
+
+  @Controller()
+  class Inspect {
+    @Command('check')
+    @UseGuards(CaptureGuard)
+    check(@Ctx() ctx: MessageContext): void {
+      assert.ok(Object.isFrozen(ctx.mentions));
+      captured.push({
+        eventName: ctx.eventName,
+        content: ctx.content,
+        rawContent: ctx.rawContent,
+        mentionedBot: ctx.mentionedBot,
+        mentions: ctx.mentions,
+      });
+    }
+  }
+
+  @Module({ controllers: [Inspect], providers: [CaptureGuard] })
+  class Root {}
+  const harness = await createTestApplication(Root);
+  t.after(() => harness.app.close());
+  await harness.app.start();
+
+  // 1. GROUP_AT_MESSAGE_CREATE without mentions array -> mentionedBot: true
+  await harness.dispatch(message(' /check', 'mentioned'));
+  // 2. GROUP_MESSAGE_CREATE with direct @bot mention (non-leading) -> mentionedBot: true
+  await harness.dispatch(
+    message('/check <@bot-1>', 'group', {
+      mentions: [
+        {
+          id: 'bot-1',
+          member_openid: 'bot-1',
+          username: '刀豆',
+          member_role: 'admin',
+          bot: true,
+          scope: 'single',
+          is_you: true,
+        },
+      ],
+    }),
+  );
+  // 3. GROUP_MESSAGE_CREATE with @全体成员 only (scope: 'all', is_you: true) -> mentionedBot: false, <@all> untouched
+  const allOnly = normalize(
+    message('<@all> /check', 'group', {
+      mentions: [{ username: '全体成员', scope: 'all', is_you: true }],
+    }),
+  );
+  assert.ok(allOnly.status === 'ok' && allOnly.event.kind === 'message');
+  assert.equal(allOnly.event.content, '<@all> /check');
+  assert.equal(allOnly.event.mentionedBot, false);
+  assert.deepEqual(allOnly.event.mentions, [{ scope: 'all', isYou: true, username: '全体成员' }]);
+  // 4. GROUP_MESSAGE_CREATE with @all + direct @bot -> mentionedBot: true
+  await harness.dispatch(
+    message('<@bot-1> /check', 'group', {
+      mentions: [
+        { username: '全体成员', scope: 'all', is_you: true },
+        { member_openid: 'bot-1', member_nickname: '刀豆群名', scope: 'single', is_you: true },
+      ],
+    }),
+  );
+  // 5. Private message -> mentionedBot: false, mentions: []
+  await harness.dispatch(message('/check', 'private'));
+
+  assert.deepEqual(captured, [
+    {
+      eventName: 'GROUP_AT_MESSAGE_CREATE',
+      content: ' /check',
+      rawContent: ' /check',
+      mentionedBot: true,
+      mentions: [],
+    },
+    {
+      eventName: 'GROUP_MESSAGE_CREATE',
+      content: '/check <@bot-1>',
+      rawContent: '/check <@bot-1>',
+      mentionedBot: true,
+      mentions: [
+        {
+          scope: 'single',
+          isYou: true,
+          id: 'bot-1',
+          username: '刀豆',
+          bot: true,
+          memberRole: 'admin',
+        },
+      ],
+    },
+    {
+      eventName: 'GROUP_MESSAGE_CREATE',
+      content: '/check',
+      rawContent: '<@bot-1> /check',
+      mentionedBot: true,
+      mentions: [
+        { scope: 'all', isYou: true, username: '全体成员' },
+        { scope: 'single', isYou: true, id: 'bot-1', username: '刀豆群名' },
+      ],
+    },
+    {
+      eventName: 'C2C_MESSAGE_CREATE',
+      content: '/check',
+      rawContent: '/check',
+      mentionedBot: false,
+      mentions: [],
+    },
+  ]);
+  assert.equal(guardCaptured.length, 4);
+  assert.deepEqual(harness.errors, []);
+});
+
+await test('quoted reply reference, inline attachment/face rich tags, and empty-URL/content attachments normalize safely', async (t) => {
+  const seen: unknown[] = [];
+  @Controller()
+  class Inspect {
+    @Command('inspect')
+    inspect(@Ctx() ctx: MessageContext, @Arg(0) arg0?: string): void {
+      assert.ok(Object.isFrozen(ctx.faces));
+      assert.ok(Object.isFrozen(ctx.attachments));
+      if (ctx.reference) {
+        assert.ok(Object.isFrozen(ctx.reference));
+        assert.ok(Object.isFrozen(ctx.reference.attachments));
+      }
+      seen.push({
+        arg0,
+        content: ctx.content,
+        rawContent: ctx.rawContent,
+        messageType: ctx.messageType,
+        faces: ctx.faces,
+        attachments: ctx.attachments.map((att) => ({
+          url: att.url,
+          contentType: att.contentType,
+          content: att.content,
+        })),
+        reference: ctx.reference
+          ? {
+              msgIdx: ctx.reference.msgIdx,
+              messageType: ctx.reference.messageType,
+              content: ctx.reference.content,
+              summary: ctx.reference.summary,
+              attachments: ctx.reference.attachments.map((att) => ({
+                url: att.url,
+                contentType: att.contentType,
+                content: att.content,
+              })),
+            }
+          : undefined,
+      });
+    }
+  }
+
+  const harness = await open(t, Inspect);
+  const rawContent =
+    '<attachmentType="image/png",attachmentIndex=0,description="eyJ0ZXh0IjoiW+WbvueJh10ifQ==">' +
+    '<faceType=1,faceId="182",ext="eyJ0ZXh0Ijoi56yR5ZOtIn0="> ' +
+    '<@bot-self> /inspect 梦江南' +
+    '<faceType=6,faceId="0",ext="eyJ0ZXh0IjoiIn0=">';
+
+  await harness.dispatch(
+    message(rawContent, 'group', {
+      message_type: 103,
+      mentions: [{ id: 'bot-self', scope: 'single', is_you: true }],
+      message_scene: { source: 'default', ext: ['ref_msg_idx=REFIDX_ABC', 'msg_idx=MSG_1'] },
+      attachments: [
+        {
+          url: '',
+          filename: 'broken.jpg',
+          content_type: 'image/jpeg',
+          content: '',
+        },
+        {
+          url: 'https://multimedia.nt.qq.com.cn/sticker.gif',
+          filename: 'sticker.gif',
+          content_type: 'image/gif',
+          content: '[欧气]',
+        },
+      ],
+      parallel_message: { msg_nodes: [{ message_type: 7, content: '[图片]' }] },
+      msg_elements: [
+        {
+          msg_idx: 'REFIDX_ABC',
+          message_type: 103,
+          content: '原消息文本',
+          attachments: [
+            { url: '', content_type: 'image/jpeg' },
+            {
+              url: 'https://multimedia.nt.qq.com.cn/quoted.png',
+              content_type: 'image/png',
+              content: '',
+            },
+          ],
+        },
+      ],
+    }),
+  );
+
+  // ref_msg_idx-only reference (without msg_elements / parallel_message) and malformed face ext
+  await harness.dispatch(
+    message('<faceType=1,faceId="9",ext="not-valid-base64">/inspect ok', 'group', {
+      message_scene: { source: 'default', ext: ['ref_msg_idx=REFIDX_ONLY', 'msg_idx=MSG_2'] },
+      parallel_message: { msg_nodes: [{ message_type: 7, content: '[图片]' }] },
+      msg_elements: [{ content: '摘要文本' }],
+    }),
+  );
+
+  const buttonNorm = normalize({
+    op: 0,
+    t: 'INTERACTION_CREATE',
+    d: {
+      id: 'inter-union',
+      type: 11,
+      chat_type: 1,
+      group_openid: 'g-u',
+      union_group_openid: 'ug-1',
+      group_member_openid: 'u-1',
+      data: { resolved: { button_id: 'btn-1', button_data: '' } },
+    },
+  });
+  assert.ok(buttonNorm.status === 'ok' && buttonNorm.event.kind === 'button');
+  assert.deepEqual(buttonNorm.event.identity.group, { id: 'g-u', unionOpenId: 'ug-1' });
+
+  assert.deepEqual(seen, [
+    {
+      arg0: '梦江南',
+      content: '/inspect 梦江南',
+      rawContent,
+      messageType: 103,
+      faces: [
+        {
+          type: 1,
+          id: '182',
+          text: '笑哭',
+          raw: '<faceType=1,faceId="182",ext="eyJ0ZXh0Ijoi56yR5ZOtIn0=">',
+        },
+        {
+          type: 6,
+          id: '0',
+          raw: '<faceType=6,faceId="0",ext="eyJ0ZXh0IjoiIn0=">',
+        },
+      ],
+      attachments: [
+        {
+          url: 'https://multimedia.nt.qq.com.cn/sticker.gif',
+          contentType: 'image/gif',
+          content: '[欧气]',
+        },
+      ],
+      reference: {
+        msgIdx: 'REFIDX_ABC',
+        messageType: 103,
+        content: '原消息文本',
+        summary: '[图片]',
+        attachments: [
+          {
+            url: 'https://multimedia.nt.qq.com.cn/quoted.png',
+            contentType: 'image/png',
+            content: undefined,
+          },
+        ],
+      },
+    },
+    {
+      arg0: 'ok',
+      content: '/inspect ok',
+      rawContent: '<faceType=1,faceId="9",ext="not-valid-base64">/inspect ok',
+      messageType: undefined,
+      faces: [{ type: 1, id: '9', raw: '<faceType=1,faceId="9",ext="not-valid-base64">' }],
+      attachments: [],
+      reference: {
+        msgIdx: 'REFIDX_ONLY',
+        messageType: 7,
+        content: '摘要文本',
+        summary: '[图片]',
+        attachments: [],
+      },
+    },
   ]);
   assert.deepEqual(harness.errors, []);
 });

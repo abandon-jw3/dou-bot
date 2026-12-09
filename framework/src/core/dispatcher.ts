@@ -66,6 +66,7 @@ export class Dispatcher {
   private readonly clock: Clock;
   private readonly cooldowns: CooldownStore;
   private readonly acknowledge: 'auto' | 'manual' | ((appId: string) => 'auto' | 'manual');
+  private readonly ignoreBots: boolean;
   private readonly onHandlerError: HandlerErrorHandler | undefined;
   private readonly errorHandlerTimeoutMs: number;
   constructor(
@@ -78,6 +79,7 @@ export class Dispatcher {
       cooldownMaxEntries?: number;
       errorHandlerTimeoutMs?: number;
       acknowledge?: 'auto' | 'manual' | ((appId: string) => 'auto' | 'manual');
+      ignoreBots?: boolean;
       middlewares?: readonly InjectionToken<ContextMiddleware>[];
       onHandlerError?: HandlerErrorHandler | undefined;
     } = {},
@@ -86,6 +88,7 @@ export class Dispatcher {
     this.cooldowns = new CooldownStore(controls.cooldownMaxEntries ?? 10000, this.clock);
     this.errorHandlerTimeoutMs = controls.errorHandlerTimeoutMs ?? 1000;
     this.acknowledge = controls.acknowledge ?? 'auto';
+    this.ignoreBots = controls.ignoreBots ?? true;
     this.onHandlerError = controls.onHandlerError;
     const appMiddlewares = (controls.middlewares ?? []).map((declaration) => {
       const reference = container.reference(declaration, container.rootModule);
@@ -442,6 +445,7 @@ export class Dispatcher {
     if (this.events.has(event.raw.t)) return true;
     if (event.kind === 'button') return this.matchButton(event.buttonId) !== undefined;
     if (event.kind !== 'message') return false;
+    if (this.ignoreBots && event.identity.user.bot === true) return false;
     return (
       this.matchCommand(event.content) !== undefined ||
       this.attachments.some((route) => route.attachment!.matches(event.attachments))
@@ -484,6 +488,7 @@ export class Dispatcher {
       return;
     }
     if (task.event.kind !== 'message') return;
+    if (this.ignoreBots && task.event.identity.user.bot === true) return;
     const command = this.matchCommand(task.event.content);
     if (command) {
       await this.controlled(task, command.route, command.name);
