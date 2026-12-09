@@ -629,19 +629,24 @@ export interface PrivateMessageContext extends MessageContextBase {
 
 export type MessageContext = GroupMessageContext | PrivateMessageContext;
 
+/** 0=ok, 1=failed, 2=rate-limited, 3=duplicate, 4=forbidden, 5=managers-only. */
+export type InteractionAckCode = 0 | 1 | 2 | 3 | 4 | 5;
+
 export interface ButtonContextBase extends QQEventContext {
   readonly state: ContextReader;
   readonly interactionId: string;
   readonly userId: string;
   readonly buttonId: string;
   readonly data: string;
-  ack(code?: number): Promise<void>;
+  readonly timestamp?: number;
+  ack(code?: InteractionAckCode): Promise<void>;
   reply(message: MessageInput): Promise<SendResult>;
   send(message: MessageInput): Promise<SendResult>;
 }
 
 export interface GroupButtonContext extends ButtonContextBase {
   readonly scene: 'group';
+  readonly groupId: string;
   readonly target: Extract<
     BotTarget,
     {
@@ -706,12 +711,16 @@ export type ButtonPermission =
       readonly userIds: readonly string[];
     };
 
+export type ButtonStyle = 'secondary' | 'primary' | 'danger' | 'filled' | 0 | 1 | 2 | 3 | 4;
+
 export interface ButtonOptions {
   readonly id?: string;
   /** Label after clicking; defaults to the original label. An explicit '' is preserved. */
   readonly visitedLabel?: string;
-  readonly style?: 'secondary' | 'primary';
+  readonly style?: ButtonStyle;
   readonly permission?: ButtonPermission;
+  /** Toast message shown when the client version does not support this button action. */
+  readonly unsupportTips?: string;
 }
 
 export interface ButtonBase {
@@ -720,7 +729,26 @@ export interface ButtonBase {
 
 export type CallbackButtonOptions = Omit<ButtonOptions, 'id'> & {
   readonly id?: never;
+  /** Mutual-exclusion group ID for callback buttons within this keyboard. */
+  readonly groupId?: string;
 };
+
+export interface CommandButtonModal {
+  readonly content: string;
+  /** Confirmation button label (up to 4 characters on mobile QQ). */
+  readonly confirmText?: string;
+  /** Cancel button label (up to 4 characters on mobile QQ). */
+  readonly cancelText?: string;
+}
+
+export type CommandButtonAnchor = 1 | 'image-picker';
+
+export interface CommandButtonOptions extends ButtonOptions {
+  readonly enter?: boolean;
+  readonly reply?: boolean;
+  readonly modal?: CommandButtonModal;
+  readonly anchor?: CommandButtonAnchor;
+}
 
 export type KeyboardButton =
   | (ButtonBase & {
@@ -732,6 +760,9 @@ export type KeyboardButton =
       readonly type: 'command';
       readonly command: string;
       readonly enter: boolean;
+      readonly reply?: boolean;
+      readonly modal?: CommandButtonModal;
+      readonly anchor?: 1;
       readonly options?: ButtonOptions;
     })
   | (ButtonBase & {
@@ -741,9 +772,20 @@ export type KeyboardButton =
       readonly options?: CallbackButtonOptions;
     });
 
+export type KeyboardFontSize = 'small';
+
+export interface KeyboardStyle {
+  readonly fontSize?: KeyboardFontSize;
+}
+
+export interface KeyboardOptions {
+  readonly style?: KeyboardStyle;
+}
+
 export interface Keyboard {
   readonly kind: 'inline';
   readonly rows: readonly (readonly KeyboardButton[])[];
+  readonly style?: KeyboardStyle;
   readonly id?: never;
 }
 
@@ -855,7 +897,7 @@ export abstract class QQApi {
   ): Promise<void>;
   abstract acknowledgeInteraction(
     interactionId: string,
-    code?: number,
+    code?: InteractionAckCode,
     options?: RequestOptions,
   ): Promise<void>;
   abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<QQGroupMuteState>;
@@ -913,6 +955,7 @@ export interface QQInlineKeyboardPayload {
   rows: readonly {
     buttons: readonly {
       id?: string;
+      group_id?: string;
       render_data: {
         label: string;
         visited_label?: string;
@@ -921,7 +964,15 @@ export interface QQInlineKeyboardPayload {
       action: {
         type: number;
         data: string;
+        reply?: boolean;
         enter?: boolean;
+        anchor?: number;
+        unsupport_tips?: string;
+        modal?: {
+          content: string;
+          confirm_text?: string;
+          cancel_text?: string;
+        };
         permission: {
           type: number;
           specify_user_ids?: readonly string[];
@@ -929,6 +980,9 @@ export interface QQInlineKeyboardPayload {
       };
     }[];
   }[];
+  style?: {
+    font_size?: KeyboardFontSize;
+  };
 }
 
 export interface QQKeyboardPayload {

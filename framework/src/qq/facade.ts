@@ -6,6 +6,7 @@ import type {
   GroupMemberMuteChange,
   GroupMuteState,
   HttpMethod,
+  InteractionAckCode,
   MessageInput,
   MessageTarget,
   MuteExpiration,
@@ -91,7 +92,7 @@ class FacadeQQApi extends QQApi {
     );
   override readonly acknowledgeInteraction = (
     interactionId: string,
-    code = 0,
+    code: InteractionAckCode = 0,
     options?: RequestOptions,
   ): Promise<void> =>
     this.#run(

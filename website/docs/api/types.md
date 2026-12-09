@@ -378,13 +378,7 @@ export interface BotUser {
 ```ts
 export declare const button: {
   link: (label: string, url: string, options?: ButtonOptions) => KeyboardButton;
-  command: (
-    label: string,
-    command: string,
-    options?: ButtonOptions & {
-      enter?: boolean;
-    },
-  ) => KeyboardButton;
+  command: (label: string, command: string, options?: CommandButtonOptions) => KeyboardButton;
   callback: (
     id: string,
     label: string,
@@ -417,7 +411,8 @@ export interface ButtonContextBase extends QQEventContext {
   readonly userId: string;
   readonly buttonId: string;
   readonly data: string;
-  ack(code?: number): Promise<void>;
+  readonly timestamp?: number;
+  ack(code?: InteractionAckCode): Promise<void>;
   reply(message: MessageInput): Promise<SendResult>;
   send(message: MessageInput): Promise<SendResult>;
 }
@@ -430,8 +425,10 @@ export interface ButtonOptions {
   readonly id?: string;
   /** Label after clicking; defaults to the original label. An explicit '' is preserved. */
   readonly visitedLabel?: string;
-  readonly style?: 'secondary' | 'primary';
+  readonly style?: ButtonStyle;
   readonly permission?: ButtonPermission;
+  /** Toast message shown when the client version does not support this button action. */
+  readonly unsupportTips?: string;
 }
 ```
 
@@ -452,11 +449,19 @@ export type ButtonPermission =
     };
 ```
 
+### ButtonStyle {#root-ButtonStyle}
+
+```ts
+export type ButtonStyle = 'secondary' | 'primary' | 'danger' | 'filled' | 0 | 1 | 2 | 3 | 4;
+```
+
 ### CallbackButtonOptions {#root-CallbackButtonOptions}
 
 ```ts
 export type CallbackButtonOptions = Omit<ButtonOptions, 'id'> & {
   readonly id?: never;
+  /** Mutual-exclusion group ID for callback buttons within this keyboard. */
+  readonly groupId?: string;
 };
 ```
 
@@ -484,6 +489,35 @@ export declare function Command(
   name: string | readonly string[],
   options?: CommandOptions,
 ): MethodDecorator;
+```
+
+### CommandButtonAnchor {#root-CommandButtonAnchor}
+
+```ts
+export type CommandButtonAnchor = 1 | 'image-picker';
+```
+
+### CommandButtonModal {#root-CommandButtonModal}
+
+```ts
+export interface CommandButtonModal {
+  readonly content: string;
+  /** Confirmation button label (up to 4 characters on mobile QQ). */
+  readonly confirmText?: string;
+  /** Cancel button label (up to 4 characters on mobile QQ). */
+  readonly cancelText?: string;
+}
+```
+
+### CommandButtonOptions {#root-CommandButtonOptions}
+
+```ts
+export interface CommandButtonOptions extends ButtonOptions {
+  readonly enter?: boolean;
+  readonly reply?: boolean;
+  readonly modal?: CommandButtonModal;
+  readonly anchor?: CommandButtonAnchor;
+}
 ```
 
 ### CommandOptions {#root-CommandOptions}
@@ -904,6 +938,7 @@ export declare const Group: () => ParameterDecorator;
 ```ts
 export interface GroupButtonContext extends ButtonContextBase {
   readonly scene: 'group';
+  readonly groupId: string;
   readonly target: Extract<
     BotTarget,
     {
@@ -1237,14 +1272,25 @@ export declare function Injectable(): ClassDecorator;
 export type InjectionToken<T = unknown> = Type<T> | AbstractType<T> | string | symbol;
 ```
 
+### InteractionAckCode {#root-InteractionAckCode}
+
+```ts
+export type InteractionAckCode = 0 | 1 | 2 | 3 | 4 | 5;
+```
+
 ### keyboard {#root-keyboard}
 
 ```ts
 export declare function keyboard(
   buttons: readonly KeyboardButton[],
   perRow?: number | readonly number[],
+  options?: KeyboardOptions,
 ): Keyboard;
-export declare function keyboard(rows: Keyboard['rows']): Keyboard;
+export declare function keyboard(
+  buttons: readonly KeyboardButton[],
+  options?: KeyboardOptions,
+): Keyboard;
+export declare function keyboard(rows: Keyboard['rows'], options?: KeyboardOptions): Keyboard;
 ```
 
 ### Keyboard {#root-Keyboard}
@@ -1253,6 +1299,7 @@ export declare function keyboard(rows: Keyboard['rows']): Keyboard;
 export interface Keyboard {
   readonly kind: 'inline';
   readonly rows: readonly (readonly KeyboardButton[])[];
+  readonly style?: KeyboardStyle;
   readonly id?: never;
 }
 ```
@@ -1270,6 +1317,9 @@ export type KeyboardButton =
       readonly type: 'command';
       readonly command: string;
       readonly enter: boolean;
+      readonly reply?: boolean;
+      readonly modal?: CommandButtonModal;
+      readonly anchor?: 1;
       readonly options?: ButtonOptions;
     })
   | (ButtonBase & {
@@ -1278,6 +1328,28 @@ export type KeyboardButton =
       readonly data: string;
       readonly options?: CallbackButtonOptions;
     });
+```
+
+### KeyboardFontSize {#root-KeyboardFontSize}
+
+```ts
+export type KeyboardFontSize = 'small';
+```
+
+### KeyboardOptions {#root-KeyboardOptions}
+
+```ts
+export interface KeyboardOptions {
+  readonly style?: KeyboardStyle;
+}
+```
+
+### KeyboardStyle {#root-KeyboardStyle}
+
+```ts
+export interface KeyboardStyle {
+  readonly fontSize?: KeyboardFontSize;
+}
 ```
 
 ### Logger {#root-Logger}
@@ -1727,7 +1799,7 @@ export declare abstract class QQApi {
   ): Promise<void>;
   abstract acknowledgeInteraction(
     interactionId: string,
-    code?: number,
+    code?: InteractionAckCode,
     options?: RequestOptions,
   ): Promise<void>;
   abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<QQGroupMuteState>;
@@ -1885,6 +1957,7 @@ export interface QQInlineKeyboardPayload {
   rows: readonly {
     buttons: readonly {
       id?: string;
+      group_id?: string;
       render_data: {
         label: string;
         visited_label?: string;
@@ -1893,7 +1966,15 @@ export interface QQInlineKeyboardPayload {
       action: {
         type: number;
         data: string;
+        reply?: boolean;
         enter?: boolean;
+        anchor?: number;
+        unsupport_tips?: string;
+        modal?: {
+          content: string;
+          confirm_text?: string;
+          cancel_text?: string;
+        };
         permission: {
           type: number;
           specify_user_ids?: readonly string[];
@@ -1901,6 +1982,9 @@ export interface QQInlineKeyboardPayload {
       };
     }[];
   }[];
+  style?: {
+    font_size?: KeyboardFontSize;
+  };
 }
 ```
 

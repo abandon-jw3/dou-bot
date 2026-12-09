@@ -1,10 +1,14 @@
 import type {
   ButtonOptions,
   CallbackButtonOptions,
+  CommandButtonModal,
+  CommandButtonOptions,
   ImageMessage,
   ImageSource,
   Keyboard,
   KeyboardButton,
+  KeyboardOptions,
+  KeyboardStyle,
   MarkdownMessage,
   MessageInput,
   MessageTarget,
@@ -15,7 +19,7 @@ import type {
 } from '../contracts.js';
 import { keys } from '../core/config-validation.js';
 import { FrameworkError } from '../core/errors.js';
-import { isRecord } from '../core/utils.js';
+import { hasControlCharacters, isRecord } from '../core/utils.js';
 
 function bad(message: string): never {
   throw new FrameworkError('HANDLER_CONTRACT', message);
@@ -36,6 +40,60 @@ function httpUrl(value: unknown): string {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
     bad('URL must be HTTP(S) without credentials');
   return input;
+}
+const FORBIDDEN_LINK_SCHEMES = new Set(['javascript:', 'vbscript:', 'data:', 'file:', 'blob:']);
+export function linkUrl(value: unknown): string {
+  const input = string(value, 'button URL');
+  if (hasControlCharacters(input, true)) bad('Button URL cannot contain control characters');
+  let parsed: URL;
+  try {
+    parsed = new URL(input);
+  } catch {
+    return bad('Invalid button URL or scheme');
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  if (!/^[a-z][a-z0-9+.-]*:$/u.test(protocol) || FORBIDDEN_LINK_SCHEMES.has(protocol))
+    bad('Unsupported button URL scheme');
+  if ((protocol === 'http:' || protocol === 'https:') && (parsed.username || parsed.password))
+    bad('URL must be HTTP(S) without credentials');
+  return input;
+}
+function normalizeKeyboardStyle(styleInput: unknown): KeyboardStyle | undefined {
+  if (styleInput === undefined) return undefined;
+  keys(styleInput, ['fontSize'], 'keyboard style', 'HANDLER_CONTRACT');
+  if (styleInput.fontSize === undefined) return undefined;
+  if (styleInput.fontSize !== 'small') bad('Keyboard fontSize must be small');
+  return { fontSize: 'small' };
+}
+function normalizeKeyboardOptions(optionsInput: unknown): KeyboardStyle | undefined {
+  if (optionsInput === undefined) return undefined;
+  keys(optionsInput, ['style'], 'keyboard options', 'HANDLER_CONTRACT');
+  return normalizeKeyboardStyle(optionsInput.style);
+}
+function normalizeModal(modalInput: unknown): CommandButtonModal {
+  keys(modalInput, ['content', 'confirmText', 'cancelText'], 'button modal', 'HANDLER_CONTRACT');
+  const content = string(modalInput.content, 'modal content');
+  const checkShort = (value: unknown, label: string): string | undefined => {
+    if (value === undefined) return undefined;
+    const textValue = string(value, label);
+    if ([...textValue].length > 4) bad(`${label} supports at most 4 characters`);
+    return textValue;
+  };
+  const confirmText = checkShort(modalInput.confirmText, 'modal confirmText');
+  const cancelText = checkShort(modalInput.cancelText, 'modal cancelText');
+  return {
+    content,
+    ...(confirmText === undefined ? {} : { confirmText }),
+    ...(cancelText === undefined ? {} : { cancelText }),
+  };
+}
+function encodeButtonStyle(style: unknown): number {
+  if (style === undefined || style === 'secondary' || style === 0) return 0;
+  if (style === 'primary' || style === 1) return 1;
+  if (style === 2) return 2;
+  if (style === 'danger' || style === 3) return 3;
+  if (style === 'filled' || style === 4) return 4;
+  return bad('Invalid button style');
 }
 export type PreparedMessage =
   | { readonly kind: 'text'; readonly content: string; readonly bytes: number }
@@ -96,17 +154,30 @@ export const markdown = (
 export function keyboard(
   buttons: readonly KeyboardButton[],
   perRow?: number | readonly number[],
+  options?: KeyboardOptions,
 ): Keyboard;
-export function keyboard(rows: Keyboard['rows']): Keyboard;
+export function keyboard(buttons: readonly KeyboardButton[], options?: KeyboardOptions): Keyboard;
+export function keyboard(rows: Keyboard['rows'], options?: KeyboardOptions): Keyboard;
 export function keyboard(
   buttons: readonly KeyboardButton[] | Keyboard['rows'],
-  perRow?: number | readonly number[],
+  second?: number | readonly number[] | KeyboardOptions,
+  third?: KeyboardOptions,
 ): Keyboard {
   if (!Array.isArray(buttons)) bad('Keyboard requires an array of buttons or rows');
-  if (Array.isArray(buttons[0]) || (!buttons.length && perRow === undefined)) {
-    if (perRow !== undefined) bad('Specify row widths only for a flat button list');
-    return { kind: 'inline', rows: buttons as Keyboard['rows'] };
+  const secondIsOptions = isRecord(second) && !Array.isArray(second);
+  if (Array.isArray(buttons[0]) || (!buttons.length && (second === undefined || secondIsOptions))) {
+    if ((second !== undefined && !secondIsOptions) || third !== undefined)
+      bad('Specify row widths only for a flat button list');
+    const style = normalizeKeyboardOptions(second);
+    return {
+      kind: 'inline',
+      rows: buttons as Keyboard['rows'],
+      ...(style === undefined ? {} : { style }),
+    };
   }
+  if (secondIsOptions && third !== undefined) bad('Unexpected keyboard options argument');
+  const perRow = secondIsOptions ? undefined : second;
+  const style = normalizeKeyboardOptions(secondIsOptions ? second : third);
   if (perRow !== undefined && typeof perRow !== 'number' && !Array.isArray(perRow))
     bad('Keyboard row widths must be a number or an array');
   const widths: readonly number[] = typeof perRow === 'number' ? [perRow] : (perRow ?? [1]);
@@ -122,7 +193,7 @@ export function keyboard(
     rows.push(flat.slice(offset, offset + width));
     offset += width;
   }
-  return { kind: 'inline', rows };
+  return { kind: 'inline', rows, ...(style === undefined ? {} : { style }) };
 }
 export const button = {
   link: (label: string, url: string, options?: ButtonOptions): KeyboardButton => ({
@@ -131,21 +202,33 @@ export const button = {
     url,
     ...(options === undefined ? {} : { options }),
   }),
-  command: (
-    label: string,
-    command: string,
-    options?: ButtonOptions & { enter?: boolean },
-  ): KeyboardButton => {
+  command: (label: string, command: string, options?: CommandButtonOptions): KeyboardButton => {
     if (options !== undefined && !isRecord(options)) bad('Invalid button options');
     const enter = options === undefined || options.enter === undefined ? false : options.enter;
     if (typeof enter !== 'boolean') bad('Button enter must be boolean');
-    const { enter: _enter, ...rest } = options ?? {};
+    if (options?.reply !== undefined && typeof options.reply !== 'boolean')
+      bad('Button reply must be boolean');
+    const reply = options?.reply;
+    let anchor: 1 | undefined;
+    if (options?.anchor !== undefined) {
+      if (options.anchor !== 1 && options.anchor !== 'image-picker')
+        bad('Button anchor must be 1 or image-picker');
+      anchor = 1;
+    }
+    const modal = options?.modal === undefined ? undefined : normalizeModal(options.modal);
+    const { enter: _enter, reply: _reply, modal: _modal, anchor: _anchor, ...rest } = options ?? {};
     void _enter;
+    void _reply;
+    void _modal;
+    void _anchor;
     return {
       type: 'command',
       label,
       command,
       enter,
+      ...(reply === undefined ? {} : { reply }),
+      ...(modal === undefined ? {} : { modal }),
+      ...(anchor === undefined ? {} : { anchor }),
       ...(options === undefined ? {} : { options: rest }),
     };
   },
@@ -164,10 +247,16 @@ export const button = {
 };
 
 export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
-  keys(value, ['kind', 'rows', 'id'], 'keyboard', 'HANDLER_CONTRACT');
+  keys(value, ['kind', 'rows', 'style', 'id'], 'keyboard', 'HANDLER_CONTRACT');
   if (value.id !== undefined) bad('Template keyboards are not supported');
-  if (value.kind !== 'inline' || !Array.isArray(value.rows) || value.rows.length === 0)
-    bad('Keyboard requires rows');
+  if (
+    value.kind !== 'inline' ||
+    !Array.isArray(value.rows) ||
+    value.rows.length === 0 ||
+    value.rows.length > 5
+  )
+    bad('Keyboard requires 1–5 rows');
+  const keyboardStyle = normalizeKeyboardStyle(value.style);
   const seen = new Set<string>();
   return {
     content: {
@@ -184,7 +273,7 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
             else if (item.type === 'command')
               keys(
                 item,
-                ['type', 'label', 'command', 'enter', 'options'],
+                ['type', 'label', 'command', 'enter', 'reply', 'modal', 'anchor', 'options'],
                 'button',
                 'HANDLER_CONTRACT',
               );
@@ -193,7 +282,9 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
             const options = item.options ?? {};
             keys(
               options,
-              ['id', 'visitedLabel', 'style', 'permission'],
+              item.type === 'callback'
+                ? ['id', 'groupId', 'visitedLabel', 'style', 'permission', 'unsupportTips']
+                : ['id', 'visitedLabel', 'style', 'permission', 'unsupportTips'],
               'button options',
               'HANDLER_CONTRACT',
             );
@@ -209,12 +300,15 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
               if (seen.has(id)) bad(`Duplicate keyboard button id ${id}`);
               seen.add(id);
             }
-            if (
-              options.style !== undefined &&
-              options.style !== 'primary' &&
-              options.style !== 'secondary'
-            )
-              bad('Invalid button style');
+            const groupId =
+              item.type === 'callback' && options.groupId !== undefined
+                ? string(options.groupId, 'button groupId')
+                : undefined;
+            const style = encodeButtonStyle(options.style);
+            const unsupportTips =
+              options.unsupportTips === undefined
+                ? ''
+                : string(options.unsupportTips, 'unsupportTips', true);
             const permission = options.permission ?? { type: 'everyone' };
             if (
               !isRecord(permission) ||
@@ -233,15 +327,23 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
             if (permission.type === 'users') {
               if (!Array.isArray(permission.userIds) || !permission.userIds.length)
                 bad('Button permission requires user ids');
-              userIds = Array.from(permission.userIds, (id: unknown) =>
-                string(id, 'permission userId'),
+              userIds = Array.from(permission.userIds, (uid: unknown) =>
+                string(uid, 'permission userId'),
               );
             }
             let type: number;
             let data: string;
+            let commandFields:
+              | {
+                  enter: boolean;
+                  reply?: boolean;
+                  anchor?: number;
+                  modal?: { content: string; confirm_text?: string; cancel_text?: string };
+                }
+              | undefined;
             if (item.type === 'link') {
               type = 0;
-              data = httpUrl(item.url);
+              data = linkUrl(item.url);
             } else if (item.type === 'callback') {
               type = 1;
               data = string(item.data, 'callback data', true);
@@ -249,21 +351,45 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
               type = 2;
               data = string(item.command, 'button command');
               if (typeof item.enter !== 'boolean') bad('Button enter must be boolean');
+              if (item.reply !== undefined && typeof item.reply !== 'boolean')
+                bad('Button reply must be boolean');
+              if (item.anchor !== undefined && item.anchor !== 1) bad('Button anchor must be 1');
+              const modal = item.modal === undefined ? undefined : normalizeModal(item.modal);
+              commandFields = {
+                enter: item.enter,
+                ...(item.reply === undefined ? {} : { reply: item.reply }),
+                ...(item.anchor === undefined ? {} : { anchor: item.anchor }),
+                ...(modal === undefined
+                  ? {}
+                  : {
+                      modal: {
+                        content: modal.content,
+                        ...(modal.confirmText === undefined
+                          ? {}
+                          : { confirm_text: modal.confirmText }),
+                        ...(modal.cancelText === undefined
+                          ? {}
+                          : { cancel_text: modal.cancelText }),
+                      },
+                    }),
+              };
             } else return bad('Invalid button type');
             return {
               ...(id === undefined ? {} : { id }),
+              ...(groupId === undefined ? {} : { group_id: groupId }),
               render_data: {
                 label,
                 visited_label:
                   options.visitedLabel === undefined
                     ? label
                     : string(options.visitedLabel, 'visitedLabel', true),
-                style: options.style === 'primary' ? 1 : 0,
+                style,
               },
               action: {
                 type,
                 data,
-                ...(item.type === 'command' ? { enter: item.enter } : {}),
+                ...(commandFields ?? {}),
+                unsupport_tips: unsupportTips,
                 permission: {
                   type: permission.type === 'everyone' ? 2 : permission.type === 'managers' ? 1 : 0,
                   ...(userIds ? { specify_user_ids: userIds } : {}),
@@ -273,6 +399,9 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
           }),
         };
       }),
+      ...(keyboardStyle?.fontSize === undefined
+        ? {}
+        : { style: { font_size: keyboardStyle.fontSize } }),
     },
   };
 }

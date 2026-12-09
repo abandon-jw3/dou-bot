@@ -7,6 +7,7 @@ import type {
   GroupMemberMuteChange,
   GroupMuteState,
   HttpMethod,
+  InteractionAckCode,
   MessageInput,
   MessageTarget,
   MuteExpiration,
@@ -231,7 +232,7 @@ class ManagedQQApi extends QQApi {
     }, input?.signal);
   override readonly acknowledgeInteraction = (
     interactionId: string,
-    code = 0,
+    code: InteractionAckCode = 0,
     input?: RequestOptions,
   ): Promise<void> =>
     this.#observe(() => {

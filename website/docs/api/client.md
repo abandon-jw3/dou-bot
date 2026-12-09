@@ -34,19 +34,19 @@
 
 ## QQApi 具名方法
 
-| 方法                                                   | 参数                                    | 返回                            |
-| ------------------------------------------------------ | --------------------------------------- | ------------------------------- |
-| getSelf(options?)                                      | RequestOptions                          | Promise&lt;BotUser&gt;          |
-| getGateway(options?)                                   | RequestOptions                          | Promise&lt;{ url: string }&gt;  |
-| sendGroupMessage(groupId, payload, options?)           | 群 OpenID、QQMessagePayload             | Promise&lt;SendResult&gt;       |
-| sendPrivateMessage(userId, payload, options?)          | 用户 OpenID、QQMessagePayload           | Promise&lt;SendResult&gt;       |
-| uploadGroupImage(groupId, payload, options?)           | 群 OpenID、QQUploadImagePayload         | Promise&lt;QQFileResult&gt;     |
-| uploadPrivateImage(userId, payload, options?)          | 用户 OpenID、QQUploadImagePayload       | Promise&lt;QQFileResult&gt;     |
-| deleteGroupMessage(groupId, messageId, options?)       | 群 OpenID、消息 ID                      | Promise&lt;void&gt;             |
-| deletePrivateMessage(userId, messageId, options?)      | 用户 OpenID、消息 ID                    | Promise&lt;void&gt;             |
-| acknowledgeInteraction(interactionId, code?, options?) | 交互 ID、默认 code=0                    | Promise&lt;void&gt;             |
-| getGroupMuteState(groupId, options?)                   | 群 OpenID                               | Promise&lt;QQGroupMuteState&gt; |
-| setGroupMemberMutes(groupId, payload, options?)        | 群 OpenID、QQSetGroupMemberMutesPayload | Promise&lt;void&gt;             |
+| 方法                                                   | 参数                                        | 返回                            |
+| ------------------------------------------------------ | ------------------------------------------- | ------------------------------- |
+| getSelf(options?)                                      | RequestOptions                              | Promise&lt;BotUser&gt;          |
+| getGateway(options?)                                   | RequestOptions                              | Promise&lt;{ url: string }&gt;  |
+| sendGroupMessage(groupId, payload, options?)           | 群 OpenID、QQMessagePayload                 | Promise&lt;SendResult&gt;       |
+| sendPrivateMessage(userId, payload, options?)          | 用户 OpenID、QQMessagePayload               | Promise&lt;SendResult&gt;       |
+| uploadGroupImage(groupId, payload, options?)           | 群 OpenID、QQUploadImagePayload             | Promise&lt;QQFileResult&gt;     |
+| uploadPrivateImage(userId, payload, options?)          | 用户 OpenID、QQUploadImagePayload           | Promise&lt;QQFileResult&gt;     |
+| deleteGroupMessage(groupId, messageId, options?)       | 群 OpenID、消息 ID                          | Promise&lt;void&gt;             |
+| deletePrivateMessage(userId, messageId, options?)      | 用户 OpenID、消息 ID                        | Promise&lt;void&gt;             |
+| acknowledgeInteraction(interactionId, code?, options?) | 交互 ID、InteractionAckCode（0～5，默认 0） | Promise&lt;void&gt;             |
+| getGroupMuteState(groupId, options?)                   | 群 OpenID                                   | Promise&lt;QQGroupMuteState&gt; |
+| setGroupMemberMutes(groupId, payload, options?)        | 群 OpenID、QQSetGroupMemberMutesPayload     | Promise&lt;void&gt;             |
 
 - 未另行说明的 options 均为 RequestOptions。
 - 原始 QQ payload 与高层 MessageInput 不同；优先使用消息助手和 QQClient，确有协议需求时再使用具名底层端点。

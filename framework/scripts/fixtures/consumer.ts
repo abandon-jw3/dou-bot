@@ -180,14 +180,23 @@ try {
     'same',
   );
 
-  const buttons = Array.from({ length: 5 }, (_, i) => button.callback(String(i), String(i)));
+  const buttons = Array.from({ length: 5 }, (_, i) =>
+    button.callback(String(i), String(i), '', {
+      groupId: 'menu-group',
+      style: i === 0 ? 'danger' : 'filled',
+    }),
+  );
   await h.app.bots
     .get('b')
-    .client.sendMessage(target, markdown('菜单', { keyboard: keyboard(buttons, 3) }));
+    .client.sendMessage(
+      target,
+      markdown('菜单', { keyboard: keyboard(buttons, 3, { style: { fontSize: 'small' } }) }),
+    );
   assert.deepEqual(
     h.messages.at(-1)!.payload.keyboard!.content.rows.map((row) => row.buttons.length),
     [3, 2],
   );
+  assert.equal(h.messages.at(-1)!.payload.keyboard!.content.style?.font_size, 'small');
 
   await h.dispatch('a', {
     op: 0,

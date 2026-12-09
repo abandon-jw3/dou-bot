@@ -5,13 +5,13 @@
 
 ## 消息助手
 
-| API                         | 参数与默认                                              | 返回            |
-| --------------------------- | ------------------------------------------------------- | --------------- |
-| text(content)               | 文本字符串                                              | TextMessage     |
-| image(source, options?)     | ImageSource；options.caption 可选                       | ImageMessage    |
-| markdown(content, options?) | 原始 Markdown；options.keyboard 可选                    | MarkdownMessage |
-| keyboard(rows)              | 非空二维按钮数组；每行 1～5 个按钮                      | Keyboard        |
-| keyboard(btns, perRow?)     | 非空一维按钮数组；行宽默认 1（1～5 整数），也可按行指定 | Keyboard        |
+| API                               | 参数与默认                                                            | 返回            |
+| --------------------------------- | --------------------------------------------------------------------- | --------------- |
+| text(content)                     | 文本字符串                                                            | TextMessage     |
+| image(source, options?)           | ImageSource；options.caption 可选                                     | ImageMessage    |
+| markdown(content, options?)       | 原始 Markdown；options.keyboard 可选                                  | MarkdownMessage |
+| keyboard(rows, options?)          | 1～5 行二维按钮数组；每行 1～5 个按钮；可选 `style.fontSize: 'small'` | Keyboard        |
+| keyboard(btns, perRow?, options?) | 非空一维按钮数组（排布后 1～5 行）；行宽默认 1（1～5 整数）           | Keyboard        |
 
 - MessageInput 是 string 或上述三类消息对象。
 - ImageSource 是 HTTP(S) URL、Uint8Array 或 UploadedImage；字符串不表示文件路径。
@@ -21,16 +21,17 @@
 
 ## 按钮构建器
 
-| API                                         | 参数与默认                         | 返回           |
-| ------------------------------------------- | ---------------------------------- | -------------- |
-| button.link(label, url, options?)           | HTTP(S) URL，不带内嵌凭证          | KeyboardButton |
-| button.command(label, command, options?)    | 命令文本；options.enter 默认 false | KeyboardButton |
-| button.callback(id, label, data?, options?) | 回调 ID；data 默认空字符串         | KeyboardButton |
+| API                                         | 参数与默认                                          | 返回           |
+| ------------------------------------------- | --------------------------------------------------- | -------------- |
+| button.link(label, url, options?)           | HTTP(S) URL（禁内嵌凭证）或客户端/小程序 scheme     | KeyboardButton |
+| button.command(label, command, options?)    | 命令文本；支持 `enter`、`reply`、`modal`、`anchor`  | KeyboardButton |
+| button.callback(id, label, data?, options?) | 回调 ID；data 默认空字符串；支持 `groupId` 互斥分组 | KeyboardButton |
 
-- ButtonOptions 可指定 id（同一键盘内唯一）、visitedLabel、style、permission。
-- callback 的 ID 已经由首参提供，其 CallbackButtonOptions 不允许再指定 id。
-- visitedLabel 默认为原 label；显式空字符串会保留。
-- style 为 secondary（默认）或 primary。
+- ButtonOptions 可指定 id（同一键盘内唯一）、visitedLabel、style、permission、unsupportTips。
+- callback 的 ID 已经由首参提供，其 CallbackButtonOptions 不允许再指定 id，可额外设置 `groupId` 将多个回调按钮归为互斥组。
+- CommandButtonOptions 额外支持 `enter`（默认 false）、`reply`（引用本消息）、`modal`（`{ content, confirmText?, cancelText? }`，按钮文字最多 4 个字符）与 `anchor`（`1 | 'image-picker'`，手机端单聊唤起选图器）。
+- visitedLabel 默认为原 label；显式空字符串会保留；unsupportTips 默认为空字符串 `''`。
+- style 支持 `secondary`/`0`（默认灰线框）、`primary`/`1`（蓝线框）、`2`（PC 紫色图标）、`danger`/`3`（白底红字）、`filled`/`4`（蓝底白字）。
 - permission 默认为 everyone，也可为 users + userIds 或 managers。
 - managers 仅允许群主和管理员点击，只支持群聊发送；配置方式见 [访问限制](../guide/access.md)。
 

@@ -4,6 +4,7 @@ import type {
   ApiResponse,
   BotUser,
   HttpMethod,
+  InteractionAckCode,
   QQFileResult,
   QQGroupMuteState,
   QQMessagePayload,
@@ -14,7 +15,7 @@ import type {
 } from '../contracts.js';
 import type { ResolvedOptions } from '../core/config.js';
 import { FrameworkError, QQApiError } from '../core/errors.js';
-import { everyDense } from '../core/config-validation.js';
+import { everyDense, keys } from '../core/config-validation.js';
 import { bounded, hasControlCharacters, isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
@@ -22,7 +23,7 @@ import type { TokenManager } from './token.js';
 import type { HttpRuntime } from './http.js';
 import { lifetimeSeconds } from './lifetime.js';
 import { parseQQGroupMuteState, validateSetGroupMemberMutesPayload } from './mute.js';
-import { assertKeyboardScene } from '../message/index.js';
+import { assertKeyboardScene, linkUrl } from '../message/index.js';
 
 function segment(value: string): string {
   if (
@@ -43,47 +44,113 @@ function safeNumber(value: unknown): boolean {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 function validateKeyboard(payload: unknown): void {
-  const bad = () => {
+  const bad = (): never => {
     throw new FrameworkError('HANDLER_CONTRACT', 'Invalid QQ keyboard payload');
   };
-  if (!isRecord(payload)) return bad();
-  if (payload.id !== undefined) {
-    return bad();
-  }
+  if (!isRecord(payload) || payload.id !== undefined) return bad();
+  keys(payload, ['content', 'id'], 'keyboard', 'HANDLER_CONTRACT');
+  if (!isRecord(payload.content)) return bad();
+  keys(payload.content, ['rows', 'style'], 'keyboard content', 'HANDLER_CONTRACT');
   if (
-    !isRecord(payload.content) ||
     !Array.isArray(payload.content.rows) ||
-    !payload.content.rows.length
+    !payload.content.rows.length ||
+    payload.content.rows.length > 5
   )
     return bad();
-  const ids = new Set<string>();
-  for (const row of payload.content.rows as unknown[]) {
+  if (payload.content.style !== undefined) {
+    if (!isRecord(payload.content.style)) return bad();
+    keys(payload.content.style, ['font_size'], 'keyboard style', 'HANDLER_CONTRACT');
     if (
-      !isRecord(row) ||
-      !Array.isArray(row.buttons) ||
-      !row.buttons.length ||
-      row.buttons.length > 5
+      payload.content.style.font_size !== undefined &&
+      payload.content.style.font_size !== 'small'
     )
       return bad();
+  }
+  const ids = new Set<string>();
+  for (const row of payload.content.rows as unknown[]) {
+    if (!isRecord(row)) return bad();
+    keys(row, ['buttons'], 'keyboard row', 'HANDLER_CONTRACT');
+    if (!Array.isArray(row.buttons) || !row.buttons.length || row.buttons.length > 5) return bad();
     for (const button of row.buttons as unknown[]) {
       if (!isRecord(button) || !isRecord(button.render_data) || !isRecord(button.action))
         return bad();
+      keys(
+        button,
+        ['id', 'group_id', 'render_data', 'action'],
+        'keyboard button',
+        'HANDLER_CONTRACT',
+      );
       if (button.id !== undefined) {
         if (!hasText(button.id) || ids.has(button.id)) return bad();
         ids.add(button.id);
       }
       const render = button.render_data;
       const action = button.action;
+      keys(render, ['label', 'visited_label', 'style'], 'button render_data', 'HANDLER_CONTRACT');
+      keys(
+        action,
+        ['type', 'data', 'reply', 'enter', 'anchor', 'unsupport_tips', 'modal', 'permission'],
+        'button action',
+        'HANDLER_CONTRACT',
+      );
       if (
         !hasText(render.label) ||
         (render.visited_label !== undefined && typeof render.visited_label !== 'string') ||
-        (render.style !== undefined && !safeNumber(render.style)) ||
-        !safeNumber(action.type) ||
+        (render.style !== undefined &&
+          (!safeNumber(render.style) || (render.style as number) > 4)) ||
+        (action.type !== 0 && action.type !== 1 && action.type !== 2) ||
         typeof action.data !== 'string' ||
         (action.type === 1 && !hasText(button.id)) ||
-        (action.enter !== undefined && typeof action.enter !== 'boolean') ||
-        !isRecord(action.permission) ||
-        !safeNumber(action.permission.type)
+        (button.group_id !== undefined && (action.type !== 1 || !hasText(button.group_id))) ||
+        (action.unsupport_tips !== undefined && typeof action.unsupport_tips !== 'string') ||
+        !isRecord(action.permission)
+      )
+        return bad();
+      if (action.type === 0) linkUrl(action.data);
+      if (action.type === 2 && !hasText(action.data)) return bad();
+      if (action.type !== 2) {
+        if (
+          action.enter !== undefined ||
+          action.reply !== undefined ||
+          action.anchor !== undefined ||
+          action.modal !== undefined
+        )
+          return bad();
+      } else {
+        if (
+          (action.enter !== undefined && typeof action.enter !== 'boolean') ||
+          (action.reply !== undefined && typeof action.reply !== 'boolean') ||
+          (action.anchor !== undefined && (!safeNumber(action.anchor) || action.anchor === 0))
+        )
+          return bad();
+        if (action.modal !== undefined) {
+          if (!isRecord(action.modal)) return bad();
+          keys(
+            action.modal,
+            ['content', 'confirm_text', 'cancel_text'],
+            'button modal',
+            'HANDLER_CONTRACT',
+          );
+          if (
+            !hasText(action.modal.content) ||
+            (action.modal.confirm_text !== undefined &&
+              (!hasText(action.modal.confirm_text) || [...action.modal.confirm_text].length > 4)) ||
+            (action.modal.cancel_text !== undefined &&
+              (!hasText(action.modal.cancel_text) || [...action.modal.cancel_text].length > 4))
+          )
+            return bad();
+        }
+      }
+      keys(
+        action.permission,
+        ['type', 'specify_user_ids'],
+        'button permission',
+        'HANDLER_CONTRACT',
+      );
+      if (
+        action.permission.type !== 0 &&
+        action.permission.type !== 1 &&
+        action.permission.type !== 2
       )
         return bad();
       const users: unknown = action.permission.specify_user_ids;
@@ -457,10 +524,10 @@ export class HttpQQApi extends QQApi {
   }
   override async acknowledgeInteraction(
     id: string,
-    code = 0,
+    code: InteractionAckCode = 0,
     options?: RequestOptions,
   ): Promise<void> {
-    if (!Number.isSafeInteger(code) || code < 0)
+    if (!Number.isSafeInteger(code) || code < 0 || code > 5)
       throw new FrameworkError('HANDLER_CONTRACT', 'Invalid interaction code');
     await this.perform('PUT', `/interactions/${segment(id)}`, { ...options, body: { code } }, true);
   }

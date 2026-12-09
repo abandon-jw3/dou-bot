@@ -58,10 +58,10 @@ content 是用于路由的正文；原始正文仍在 raw.d。只会移除明确
 
 ## ButtonContext
 
-- 提供 interactionId、userId、buttonId、data、scene、target，以及 `ack(code?)`、`reply(message)` 和 `send(message)`。
-- ack 默认 code=0，返回 Promise&lt;void&gt;；`reply(message)` 使用按钮事件的 `event_id` 发送被动回复（若事件缺少 `event_id` 报 `INVALID_STATE`）；`send(message)` 主动发送。
+- 提供 interactionId、userId、buttonId、data、可选 timestamp、scene、target，以及 `ack(code?)`、`reply(message)` 和 `send(message)`。
+- ack 默认 `code = 0`（`InteractionAckCode`：`0` 成功、`1` 操作失败、`2` 操作频繁、`3` 重复操作、`4` 没有权限、`5` 仅管理员操作），返回 Promise&lt;void&gt;；`reply(message)` 使用按钮事件的 `event_id` 发送被动回复（若事件缺少 `event_id` 报 `INVALID_STATE`）；`send(message)` 主动发送。
 - `@OnButton` 处理器也可直接返回字符串或消息对象，由框架自动通过 `event_id` 被动回复。
-- 群按钮的群标识读取 target.groupId。
+- 群按钮上下文（`GroupButtonContext`）直接提供顶层 `groupId`（与 `target.groupId` 一致）。
 - ButtonContext 没有 prompt，也没有保证可用的群成员角色字段。
 - data 是未解释的字符串，需要业务校验。
 

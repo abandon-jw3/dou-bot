@@ -116,23 +116,24 @@ export class ConfirmationController {
 - 注册到模块的 controllers。真实订单或管理操作还需检查操作者、当前业务状态和授权。
 - `@OnButton` 支持单个 ID、ID 数组或 `RegExp`（先匹配精确 ID；正则跨控制器按模块导入与控制器注册顺序、同一控制器内按方法名字典序匹配，避免重叠正则），可用 `@Route()` 读取实际 `buttonId`；`ctx.data` 是业务字符串，不自动解析 JSON，也不是权限凭证。
 - 按钮处理器直接返回消息、调用 `ctx.reply()`、`onHandlerError` 返回 `reply`，以及按钮上的 Guard 拒绝 `message` 与 `@Cooldown` 提示，在事件携带 `event_id` 时均通过 `event_id` 发送被动回复（直接返回或调用 `ctx.reply()` 时缺少 `event_id` 报 `INVALID_STATE`）；需要主动发送时使用 `ctx.send()` 并返回 `void`。
-- link 打开链接；command 发送包含应用前缀的命令，不进入 OnButton。
+- link 打开 HTTP(S) 或客户端/小程序识别的 scheme（拒绝 `javascript:`/`data:`/`file:` 等危险协议）；command 发送包含应用前缀的命令（支持 `enter`、`reply` 引用本消息、`modal` 手机端二次确认框、`anchor: 1 | 'image-picker'` 手机端单聊唤起选图器），不进入 OnButton。
+- callback 支持 `groupId` 互斥分组（同一键盘内同组任一按钮被点击后其余变灰不可点）；按钮 `style` 支持 `'secondary'`（0 灰线框）、`'primary'`（1 蓝线框）、`2`（PC 紫色图标）、`'danger'`（3 白底红字）、`'filled'`（4 蓝底白字），以及 `unsupportTips` 降级提示；`keyboard(..., { style: { fontSize: 'small' } })` 可设为小号按钮。
 - 群管理者按钮用 `permission: { type: 'managers' }`，仅发到群聊；不据此推断操作者的 Role。
-- 默认自动确认只表示“收到点击”。manual 模式进入处理器后调用 `await ctx.ack()`；Guard/冷却拒绝时框架会补偿确认。
-- ButtonContext 有 `reply`、`send`、`ack`，没有 `prompt`；需要追问时用 command 按钮引导进入命令。
+- 默认自动确认只表示“收到点击”（`code = 0`）。manual 模式进入处理器后调用 `await ctx.ack(code?)`（`InteractionAckCode`：`0` 成功、`1` 操作失败、`2` 操作频繁、`3` 重复操作、`4` 没有权限、`5` 仅管理员操作）；Guard/冷却拒绝时框架会补偿确认。
+- `ButtonContext` 有 `reply`、`send`、`ack` 与可选 `timestamp`（`GroupButtonContext` 另有顶层 `groupId`），没有 `prompt`；需要追问时用 command 按钮引导进入命令。
 - interactionId 用于确认点击，不能当作普通消息的 msg_id。
 
 ### 一维按钮数组自动分行
 
-`keyboard(btns, perRow?)` 按传入顺序排列按钮。假设一维数组 `btns` 有 9 个按钮。
+QQ 自定义键盘限制为 **1～5 行**、每行 **1～5 个按钮**。`keyboard(btns, perRow?, options?)` 按传入顺序排列按钮；假设一维数组 `btns` 有 5 个按钮：
 
 | 调用                     | 从上到下每行的按钮数 |
 | ------------------------ | -------------------- |
-| `keyboard(btns, 4)`      | 4、4、1              |
-| `keyboard(btns, [2, 3])` | 2、3、3、1           |
-| `keyboard(btns)`         | 每行 1 个，共 9 行   |
+| `keyboard(btns, 4)`      | 4、1                 |
+| `keyboard(btns, [2, 3])` | 2、3                 |
+| `keyboard(btns)`         | 每行 1 个，共 5 行   |
 
-每个行宽都是 1～5 的整数。传入行宽数组时，最后一个宽度用于所有剩余行。
+每个行宽都是 1～5 的整数，总行数不能超过 5 行（例如 9 个按钮需传入 `perRow` 如 `4` 或 `[2, 3]` 控制在 5 行以内）。传入行宽数组时，最后一个宽度用于所有剩余行。
 
 ## 事件观察与错误
 

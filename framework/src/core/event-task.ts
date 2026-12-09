@@ -7,6 +7,7 @@ import type {
   ContextReader,
   ErrorContext,
   ErrorPhase,
+  InteractionAckCode,
   MessageContext,
   MessageInput,
   PromptOptions,
@@ -325,7 +326,8 @@ export class EventTask {
       buttonId: event.buttonId,
       data: event.data,
       userId: event.userId,
-      ack: (code?: number) => this.ack(code, location),
+      ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }),
+      ack: (code?: InteractionAckCode) => this.ack(code, location),
       reply: (message: MessageInput) => this.recordManualReply(this.send(message, true, location)),
       send: (message: MessageInput) => this.send(message, false, location),
     };
@@ -333,6 +335,7 @@ export class EventTask {
       ? this.withClient({
           ...shared,
           scene: 'group' as const,
+          groupId: event.target.groupId,
           target: this.target(event) as Extract<BotTarget, { scene: 'group' }>,
         })
       : this.withClient({
@@ -342,12 +345,12 @@ export class EventTask {
         });
   }
 
-  ack(code = 0, location?: HandlerLocation): Promise<void> {
+  ack(code: InteractionAckCode = 0, location?: HandlerLocation): Promise<void> {
     if (this.ledger.open && this.acknowledgment?.code === code) return this.acknowledgment.promise;
     const promise = this.ledger.run(
       'interaction-ack',
       () => {
-        if (this.event.kind !== 'button' || !Number.isSafeInteger(code) || code < 0)
+        if (this.event.kind !== 'button' || !Number.isSafeInteger(code) || code < 0 || code > 5)
           throw new FrameworkError('HANDLER_CONTRACT', 'Invalid interaction acknowledgment');
         if (this.acknowledgment)
           throw new FrameworkError('HANDLER_CONTRACT', 'Acknowledgment code is already fixed');

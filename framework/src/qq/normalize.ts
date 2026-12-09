@@ -30,6 +30,7 @@ export type NormalizedEvent =
       interactionId: string;
       buttonId: string;
       data: string;
+      timestamp?: number;
     }
   | { kind: 'event'; raw: QQDispatch; receivedAt: number };
 export type NormalizeResult =
@@ -199,6 +200,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       return invalid('Interaction identity is missing');
     const target: MessageTarget =
       scene === 'group' ? { scene, groupId: groupId ?? '' } : { scene, userId };
+    const time = timestamp(data.timestamp);
     return {
       status: 'ok',
       event: {
@@ -211,6 +213,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
         buttonId,
         target,
         data: typeof resolved.button_data === 'string' ? resolved.button_data : '',
+        ...(time === undefined ? {} : { timestamp: time }),
       },
     };
   }
