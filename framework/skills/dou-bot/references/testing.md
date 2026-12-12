@@ -75,7 +75,7 @@ await test('查询命令解析参数', async (t) => {
 ## 处理 QQ 接口错误
 
 - HTTP 成功仍可能有 QQ 业务错误。捕获 `QQApiError` 时区分框架分类 `error.code === 'QQ_API'`、平台码 `error.qqCode`、HTTP 状态 `error.httpStatus` 和链路标识 `error.traceId`。后三者可能缺失，平台码可以是数字或字符串。
-- [QQ 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 使用 `err_code` 和 `trace_id`，[凭证接口](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/access-token.html) 也可能返回 `code`。已发布的 2.2.0 普通 API 只解析 `code` 与响应头 `X-Tps-Trace-Id`。含兼容修复的构建优先采用非零 `err_code`，否则检查 `code`。追踪 ID 优先取响应头，缺失时读正文。核对应用实际安装包，尤其是返回 void 的写操作。
+- [QQ 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 使用 `err_code` 和 `trace_id`，[凭证接口](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/access-token.html) 也可能返回 `code`。从 2.2.1 起，SDK 优先采用非零 `err_code`，否则检查 `code`。追踪 ID 优先取响应头 `X-Tps-Trace-Id`，缺失时读正文。核对应用实际安装包，尤其是返回 void 的写操作。
 - 测试只用 `err_code` 的 HTTP 200 时，断言写操作拒绝并保留平台码。广播同时检查 `onItemResult` 与 `failures`。不能根据错误文案或缺失的错误码自动重试写入、永久退订。
 
 ## 按症状排查
