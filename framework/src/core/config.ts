@@ -25,9 +25,6 @@ export type ResolvedWsTransport = {
 };
 export type ResolvedWebhookTransport = {
   type: 'webhook';
-  listen: boolean;
-  host: string;
-  port: number;
   path: string;
   maxBodyBytes: number;
   readTimeoutMs: number;
@@ -241,9 +238,6 @@ export function resolveBotOptions(
       transport,
       [
         'type',
-        'listen',
-        'host',
-        'port',
         'path',
         'maxBodyBytes',
         'readTimeoutMs',
@@ -254,18 +248,13 @@ export function resolveBotOptions(
       'webhook',
     );
     const webhook: WebhookTransportOptions = transport;
-    const host = webhook.host ?? '127.0.0.1';
-    const path = webhook.path ?? '/qq';
-    nonempty(host, 'host');
+    const path = webhook.path ?? `/qq/${encodeURIComponent(raw.appId)}`;
     nonempty(path, 'path');
     if (!path.startsWith('/') || path.includes('?') || path.includes('#'))
       throw new FrameworkError('CONFIG', 'Invalid Webhook path');
     resolvedTransport = {
       type: 'webhook',
-      listen: boolean(webhook.listen, true, 'listen'),
-      host,
       path,
-      port: integer(webhook.port, 3000, 'port', 0, 65535),
       maxBodyBytes: integer(webhook.maxBodyBytes, 1048576, 'maxBodyBytes'),
       readTimeoutMs: integer(webhook.readTimeoutMs, 10000, 'readTimeoutMs'),
       verifyTimeoutMs: integer(webhook.verifyTimeoutMs, 10000, 'verifyTimeoutMs'),

@@ -134,7 +134,7 @@ export class Application implements ApplicationContract {
     const sender = new Sender(
       this.routes,
       this.outgoing,
-      (appId) => this.runtime(appId),
+      (appId) => this.runtime(appId).client,
       (managed) =>
         this.state === 'running' ||
         this.state === 'degraded' ||
@@ -185,7 +185,6 @@ export class Application implements ApplicationContract {
       clock: this.clock,
       cooldownMaxEntries: shared.execution.cooldownMaxEntries,
       errorHandlerTimeoutMs: shared.execution.errorHandlerTimeoutMs,
-      acknowledge: (appId) => this.handles.get(appId)?.runtime.config.acknowledge ?? 'auto',
       ignoreBots: shared.ignoreBots,
       middlewares: shared.middlewares,
       ...(shared.onHandlerError === undefined ? {} : { onHandlerError: shared.onHandlerError }),
@@ -347,7 +346,7 @@ export class Application implements ApplicationContract {
     return (request, response) => {
       const appId = routes.get(request.url?.split('?')[0] ?? '');
       const handler =
-        appId === undefined ? undefined : this.handles.get(appId)?.runtime.webhookHandler();
+        appId === undefined ? undefined : this.handles.get(appId)?.runtime.transport.handler;
       if (!handler) {
         response.writeHead(404, { connection: 'close' });
         response.end();

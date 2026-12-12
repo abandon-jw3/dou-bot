@@ -13,7 +13,7 @@ import { integer, keys } from './config-validation.js';
 import { errorOf, FrameworkError, QQApiError } from './errors.js';
 import { isPassiveReplyRejection } from './passive-window.js';
 import type { PassiveClaim } from './passive-window.js';
-import { bounded } from './utils.js';
+import { waitUntilIdle } from './utils.js';
 
 export interface ActiveOutboundSettings {
   readonly maxPerMinute: number;
@@ -48,14 +48,7 @@ const PRIORITY_RANK: Readonly<Record<OutboundPriority, number>> = {
 };
 const MINUTE_MS = 60_000;
 const MAX_BACKOFF_MS = 60_000;
-const RATE_LIMIT_CODES = new Set<number | string>([
-  40054,
-  '40054',
-  22009,
-  '22009',
-  40034100,
-  '40034100',
-]);
+const RATE_LIMIT_CODES = new Set(['40054', '22009', '40034100']);
 
 export function activeOutboundSettings(input: ActiveOutboundOptions = {}): ActiveOutboundSettings {
   keys(
@@ -101,9 +94,7 @@ export function activeOutboundSettings(input: ActiveOutboundOptions = {}): Activ
 
 export function isRateLimitError(error: unknown): boolean {
   if (!(error instanceof QQApiError)) return false;
-  return (
-    error.httpStatus === 429 || (error.qqCode !== undefined && RATE_LIMIT_CODES.has(error.qqCode))
-  );
+  return error.httpStatus === 429 || RATE_LIMIT_CODES.has(String(error.qqCode));
 }
 
 interface PriorityQueue {
@@ -220,12 +211,7 @@ export class ActiveOutboundScheduler {
     job: ActiveJob;
     promise: Promise<ActiveDispatchResult>;
   } {
-    let resolve!: (value: ActiveDispatchResult) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<ActiveDispatchResult>((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
+    const { promise, resolve, reject } = Promise.withResolvers<ActiveDispatchResult>();
     const controller = new AbortController();
     const expiresAt = spec.ttlMs === undefined ? Infinity : this.clock.monotonic() + spec.ttlMs;
     const job: ActiveJob = {
@@ -276,7 +262,7 @@ export class ActiveOutboundScheduler {
     if (job.passiveMode !== 'never' && job.groupId !== undefined) {
       const claim = this.claimPassive(job.appId, job.groupId);
       if (claim) {
-        this.runPassive(this.lane(job.appId), job, claim);
+        this.runJob(this.lane(job.appId), job, claim);
         return promise;
       }
     }
@@ -320,7 +306,7 @@ export class ActiveOutboundScheduler {
 
     // 3. When active pacing is disabled (maxPerMinute === 0), run immediately via Fast Plane.
     if (!this.enabled) {
-      this.runUnpacedActive(this.lane(job.appId), job);
+      this.runJob(this.lane(job.appId), job);
       return promise;
     }
 
@@ -350,7 +336,7 @@ export class ActiveOutboundScheduler {
       if (!claim) break;
       this.unlinkQueuedJob(lane, job);
       this.counters.passivePromotions++;
-      this.runPassive(lane, job, claim);
+      this.runJob(lane, job, claim);
     }
     this.refreshLaneTimers(lane);
   }
@@ -531,154 +517,97 @@ export class ActiveOutboundScheduler {
         const claim = this.claimPassive(lane.appId, job.groupId);
         if (claim) {
           this.counters.passivePromotions++;
-          this.runPassive(lane, job, claim);
+          this.runJob(lane, job, claim);
           continue;
         }
       }
-      this.runPacedActive(lane, job);
+      this.runJob(lane, job);
       return;
     }
   }
 
-  private runPassive(lane: BotLane, job: ActiveJob, claim: PassiveClaim): void {
+  private runJob(lane: BotLane, job: ActiveJob, claim?: PassiveClaim): void {
+    // Only paced active sends occupy the bot's rate-limited slot.
+    const paced = !claim && this.enabled;
+    if (paced) {
+      lane.lastStartAt = this.clock.monotonic();
+      lane.sentStarts.push(lane.lastStartAt);
+      lane.activeRunning = true;
+    }
     job.inFlight = true;
     lane.inFlightJobs.add(job);
+    const { signal } = job.controller;
     let pending: Promise<SendResult>;
     try {
-      job.controller.signal.throwIfAborted();
-      pending = Promise.resolve(job.sendPassive(claim, job.controller.signal));
+      signal.throwIfAborted();
+      pending = claim ? job.sendPassive(claim, signal) : job.sendActive(signal);
     } catch (error) {
       pending = Promise.reject(errorOf(error));
     }
+
+    const release = () => {
+      lane.inFlightJobs.delete(job);
+      job.inFlight = false;
+      if (paced) lane.activeRunning = false;
+    };
+    const resume = () => {
+      if (paced && !job.queued) {
+        this.scheduleLane(lane);
+        this.refreshLaneTimers(lane);
+      }
+      this.notifyIdle();
+    };
     pending.then(
       (result) => {
-        lane.inFlightJobs.delete(job);
-        job.inFlight = false;
-        this.counters.sentPassiveReused++;
-        this.settleJob(job, true, { result, delivery: 'passive' });
-        this.notifyIdle();
+        release();
+        if (paced) lane.consecutiveRateLimits = 0;
+        if (claim) this.counters.sentPassiveReused++;
+        else this.counters.sentActive++;
+        this.settleJob(job, true, { result, delivery: claim ? 'passive' : 'active' });
+        resume();
       },
       (error: unknown) => {
-        lane.inFlightJobs.delete(job);
-        job.inFlight = false;
-        if (isPassiveReplyRejection(error)) {
-          claim.invalidate();
-          this.counters.passiveFallbacks++;
-          job.passiveFallbacks++;
-          if (
-            job.passiveMode === 'prefer' &&
-            this.fallbackToActive &&
-            job.passiveFallbacks === 1 &&
-            !this.draining &&
-            !lane.stopping &&
-            !this.closed &&
-            !job.signal?.aborted &&
-            this.clock.monotonic() < job.expiresAt
-          ) {
-            if (!this.enabled) {
-              this.runUnpacedActive(lane, job);
-            } else {
-              this.enqueueActive(lane, job, false);
-            }
-            this.notifyIdle();
-            return;
-          }
-        }
-        this.settleJob(job, false, error);
-        this.notifyIdle();
+        release();
+        if (!this.retry(lane, job, error, claim)) this.settleJob(job, false, error);
+        resume();
       },
     );
   }
 
-  private runUnpacedActive(lane: BotLane, job: ActiveJob): void {
-    job.inFlight = true;
-    lane.inFlightJobs.add(job);
-    let pending: Promise<SendResult>;
-    try {
-      job.controller.signal.throwIfAborted();
-      pending = Promise.resolve(job.sendActive(job.controller.signal));
-    } catch (error) {
-      pending = Promise.reject(errorOf(error));
+  private retry(lane: BotLane, job: ActiveJob, error: unknown, claim?: PassiveClaim): boolean {
+    if (claim) {
+      if (!isPassiveReplyRejection(error)) return false;
+      claim.invalidate();
+      this.counters.passiveFallbacks++;
+      job.passiveFallbacks++;
+      if (job.passiveMode !== 'prefer' || !this.fallbackToActive || job.passiveFallbacks !== 1)
+        return false;
+    } else {
+      if (!this.enabled || !isRateLimitError(error)) return false;
+      this.counters.rateLimited++;
+      lane.consecutiveRateLimits++;
+      const backoff = Math.min(
+        MAX_BACKOFF_MS,
+        this.settings.rateLimitBackoffMs * 2 ** Math.min(lane.consecutiveRateLimits - 1, 4),
+      );
+      lane.pausedUntil = Math.max(lane.pausedUntil, this.clock.monotonic() + backoff);
+      if (job.rateLimitRetries >= this.settings.maxRateLimitRetries) return false;
     }
-    pending.then(
-      (result) => {
-        lane.inFlightJobs.delete(job);
-        job.inFlight = false;
-        this.counters.sentActive++;
-        this.settleJob(job, true, { result, delivery: 'active' });
-        this.notifyIdle();
-      },
-      (error: unknown) => {
-        lane.inFlightJobs.delete(job);
-        job.inFlight = false;
-        this.settleJob(job, false, error);
-        this.notifyIdle();
-      },
-    );
-  }
 
-  private runPacedActive(lane: BotLane, job: ActiveJob): void {
-    const started = this.clock.monotonic();
-    lane.lastStartAt = started;
-    lane.sentStarts.push(started);
-    lane.activeRunning = true;
-    job.inFlight = true;
-    lane.inFlightJobs.add(job);
-    let pending: Promise<SendResult>;
-    try {
-      job.controller.signal.throwIfAborted();
-      pending = Promise.resolve(job.sendActive(job.controller.signal));
-    } catch (error) {
-      pending = Promise.reject(errorOf(error));
-    }
-    pending.then(
-      (result) => {
-        lane.inFlightJobs.delete(job);
-        job.inFlight = false;
-        lane.activeRunning = false;
-        lane.consecutiveRateLimits = 0;
-        this.counters.sentActive++;
-        this.settleJob(job, true, { result, delivery: 'active' });
-        this.scheduleLane(lane);
-        this.refreshLaneTimers(lane);
-        this.notifyIdle();
-      },
-      (error: unknown) => {
-        lane.inFlightJobs.delete(job);
-        job.inFlight = false;
-        lane.activeRunning = false;
-        if (isRateLimitError(error)) {
-          this.counters.rateLimited++;
-          lane.consecutiveRateLimits++;
-          const backoff = Math.min(
-            MAX_BACKOFF_MS,
-            this.settings.rateLimitBackoffMs * 2 ** Math.min(lane.consecutiveRateLimits - 1, 4),
-          );
-          lane.pausedUntil = Math.max(lane.pausedUntil, this.clock.monotonic() + backoff);
-          if (
-            job.rateLimitRetries < this.settings.maxRateLimitRetries &&
-            !this.draining &&
-            !lane.stopping &&
-            !this.closed &&
-            !job.signal?.aborted &&
-            this.clock.monotonic() < job.expiresAt
-          ) {
-            job.rateLimitRetries++;
-            this.enqueueActive(lane, job, true);
-            if (!job.queued) {
-              this.scheduleLane(lane);
-              this.refreshLaneTimers(lane);
-            }
-            this.notifyIdle();
-            return;
-          }
-        }
-        this.settleJob(job, false, error);
-        this.scheduleLane(lane);
-        this.refreshLaneTimers(lane);
-        this.notifyIdle();
-      },
-    );
+    if (
+      this.draining ||
+      lane.stopping ||
+      this.closed ||
+      job.signal?.aborted ||
+      this.clock.monotonic() >= job.expiresAt
+    )
+      return false;
+
+    // Retry a rate-limited send at the front. A passive fallback joins the regular queue.
+    if (!claim) job.rateLimitRetries++;
+    if (this.enabled) this.enqueueActive(lane, job, !claim);
+    else this.runJob(lane, job);
+    return true;
   }
 
   private cancelQueuedJob(job: ActiveJob, reason: Error): void {
@@ -829,21 +758,8 @@ export class ActiveOutboundScheduler {
     for (const check of [...this.idleWaiters]) check();
   }
 
-  async idle(deadline = Infinity, appId?: string): Promise<void> {
-    if (!this.hasActiveWork(appId)) return;
-    let check!: () => void;
-    const wait = new Promise<void>((resolve) => {
-      check = () => {
-        if (!this.hasActiveWork(appId)) resolve();
-      };
-      this.idleWaiters.add(check);
-      check();
-    });
-    try {
-      await bounded(wait, deadline, undefined, this.clock);
-    } finally {
-      this.idleWaiters.delete(check);
-    }
+  idle(deadline = Infinity, appId?: string): Promise<void> {
+    return waitUntilIdle(this.idleWaiters, () => !this.hasActiveWork(appId), deadline, this.clock);
   }
 
   close(): void {

@@ -21,7 +21,7 @@ import { bounded, hasControlCharacters, isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 import type { TokenManager } from './token.js';
-import type { HttpRuntime } from './http.js';
+import { decodeQQResponse, type HttpRuntime } from './http.js';
 import { lifetimeSeconds } from './lifetime.js';
 import { parseQQGroupBotState } from './bot-state.js';
 import { parseQQGroupMuteState, validateSetGroupMemberMutesPayload } from './mute.js';
@@ -297,18 +297,11 @@ export class HttpQQApi extends QQApi {
       false,
       deadline,
     );
-    const traceId = response.headers.get('x-tps-trace-id') ?? undefined;
-    let data: unknown;
-    try {
-      data = text ? JSON.parse(text) : undefined;
-    } catch {
-      data = text;
-    }
-    const code = isRecord(data) ? data.code : undefined;
-    if (!response.ok || (code !== undefined && code !== 0 && code !== '0')) {
+    const { data, code, traceId, failed } = decodeQQResponse(response, text);
+    if (failed) {
       if (response.status === 401 || code === 11244 || code === '11244')
         this.tokens.invalidate(token);
-      let message =
+      const message =
         isRecord(data) && typeof data.message === 'string'
           ? data.message
           : `QQ HTTP ${response.status}`;
@@ -318,9 +311,7 @@ export class HttpQQApi extends QQApi {
           if (sensitive) value = value.split(sensitive).join('[redacted]');
         return value;
       };
-      for (const sensitive of sensitiveValues)
-        if (sensitive) message = message.split(sensitive).join('[redacted]');
-      throw new QQApiError(message, {
+      throw new QQApiError(redact(message), {
         method,
         path,
         httpStatus: response.status,

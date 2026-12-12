@@ -16,7 +16,7 @@ import {
 } from '../../examples/multi-bot-probe.js';
 import type { ProbeRecord } from '../../examples/multi-bot-probe.js';
 import { probeFeed } from '../../examples/multi-bot-probe-feed.js';
-import { deferred, until } from '../helpers.js';
+import { until } from '../helpers.js';
 
 const config = {
   QQ_APP_ID_A: 'a',
@@ -127,7 +127,7 @@ await test('multi-bot probe pins only nonce-matched conversations and pushes ind
 });
 
 await test('local probe feed crosses a real WS connection, serializes controls and closes pending work', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const seen: number[] = [];
   const feed = await probeFeed(async (sequence) => {
     seen.push(sequence);

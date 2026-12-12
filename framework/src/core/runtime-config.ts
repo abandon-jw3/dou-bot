@@ -1,6 +1,5 @@
 import type { AppOptions, BotOptions, ExecutionOptions } from '../contracts.js';
 import { resolveBotOptions, resolveSharedOptions } from './config.js';
-import type { AccountOptions } from './single-options.js';
 import { integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 import { hasControlCharacters } from './utils.js';
@@ -45,8 +44,7 @@ export function resolveApplication(options: AppOptions) {
   const paths = new Set<string>();
   const rawBots: readonly BotOptions[] = options.bots;
   const bots: ReturnType<typeof resolveBotOptions>[] = [];
-  for (let index = 0; index < rawBots.length; index++) {
-    const bot = rawBots[index] as BotOptions;
+  for (const bot of rawBots) {
     keys(bot, ['appId', 'secret', 'transport', 'api', 'interactions'], 'bot');
     if (
       typeof bot.appId !== 'string' ||
@@ -55,24 +53,14 @@ export function resolveApplication(options: AppOptions) {
       hasControlCharacters(bot.appId, true)
     )
       throw new FrameworkError('CONFIG', 'Invalid bot appId');
-    let account: AccountOptions = bot;
-    if (bot.transport?.type === 'webhook') {
-      if (
-        bot.transport.listen !== undefined ||
+    if (
+      bot.transport?.type === 'webhook' &&
+      (bot.transport.listen !== undefined ||
         bot.transport.host !== undefined ||
-        bot.transport.port !== undefined
-      )
-        throw new FrameworkError('CONFIG', 'Configure the shared listener in application.webhook');
-      account = {
-        ...bot,
-        transport: {
-          ...bot.transport,
-          listen: false,
-          path: bot.transport.path ?? `/qq/${encodeURIComponent(bot.appId)}`,
-        },
-      };
-    }
-    const config = resolveBotOptions(account, shared);
+        bot.transport.port !== undefined)
+    )
+      throw new FrameworkError('CONFIG', 'Configure the shared listener in application.webhook');
+    const config = resolveBotOptions(bot, shared);
     if (appIds.has(config.appId)) throw new FrameworkError('CONFIG', 'Duplicate bot appId');
     appIds.add(config.appId);
     if (config.transport.type === 'webhook') {

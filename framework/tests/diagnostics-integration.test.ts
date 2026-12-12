@@ -29,14 +29,14 @@ import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { HttpRuntime } from '../src/qq/http.js';
 import { Diagnostics, diagnosticsSettings } from '../src/diagnostics/observer.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, resolveOptions, until } from './helpers.js';
+import { resolveOptions, until } from './helpers.js';
 
 const privateKey = createContextKey<number>('PRIVATE-KEY-NAME');
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 await test('input-error replies remain inside handler total time', async () => {
   const clock = new FakeClock();
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   let sending = false;
   @Controller()
   class Commands {
@@ -355,7 +355,7 @@ await test('diagnostics correlates middleware, guards, binding, lazy state and s
 
 await test('reply serialization is visible before the outbound queue and overlapping times are not treated as CPU time', async () => {
   const clock = new FakeClock();
-  const gate = deferred<Response>();
+  const gate = Promise.withResolvers<Response>();
   let sends = 0;
   @Controller()
   class Replies {

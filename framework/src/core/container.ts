@@ -14,7 +14,7 @@ import {
   readModuleMiddlewares,
 } from './metadata.js';
 import type { GuardDeclaration } from './access.js';
-import { bounded, callable, isObject, isType, own, throwIfAborted, tokenName } from './utils.js';
+import { bounded, callable, isObject, isType, throwIfAborted, tokenName } from './utils.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
 
@@ -55,12 +55,14 @@ function recipeOf(provider: Provider): { token: InjectionToken; recipe: Recipe }
   if (isType(provider)) return { token: provider, recipe: { kind: 'class', type: provider } };
   if (!isObject(provider) || !('provide' in provider))
     throw new FrameworkError('DEPENDENCY', 'Invalid provider');
-  const count = ['useValue', 'useClass', 'useFactory'].filter((key) => own(provider, key)).length;
+  const count = ['useValue', 'useClass', 'useFactory'].filter((key) =>
+    Object.hasOwn(provider, key),
+  ).length;
   if (count !== 1)
     throw new FrameworkError('DEPENDENCY', 'A provider needs exactly one implementation');
-  const implementation = own(provider, 'useValue')
+  const implementation = Object.hasOwn(provider, 'useValue')
     ? 'useValue'
-    : own(provider, 'useClass')
+    : Object.hasOwn(provider, 'useClass')
       ? 'useClass'
       : 'useFactory';
   const allowed =

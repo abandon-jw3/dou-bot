@@ -1,15 +1,15 @@
 ---
 name: dou-bot
-description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应用项目中添加命令、附件处理、多轮对话、权限与群禁言、多账号通知和业务数据查询，并测试、排查这些功能。'
+description: '使用 dou-bot 开发、测试和排查 QQ 官方群聊与私聊机器人业务，涵盖命令、提及与引用、附件、多轮对话、按钮授权、群禁言、多账号通知和数据查询。'
 ---
 
 # 用 dou-bot 开发 QQ 机器人
 
-使用 dou-bot 最新 API 编写机器人业务，沿用应用已有的模块、权限和命令习惯。
+按应用实际安装的 dou-bot 版本编写业务，沿用已有的模块、权限和命令习惯。
 
 ## 开始工作
 
-1. 查看应用的 `package.json`、启动入口和模块注册位置。
+1. 查看应用的 `package.json`、锁文件、启动入口和模块注册位置。版本有疑问时运行 `npm ls dou-bot`，对照已安装包的公开声明。
 2. 按用户的输入方式、期望回复和目标账号选择功能；在应用目录修改业务代码。
 3. 业务从 `dou-bot` 导入，测试从 `dou-bot/testing` 导入。技能可单独复制使用，无需框架源码仓库。
 4. 运行应用已有的构建与相关测试；真实 QQ、数据库和外部服务联调按本次任务范围执行。
@@ -22,7 +22,7 @@ description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应�
 | 添加命令、处理参数和别名             | [命令与参数](references/commands.md)             |
 | 限制权限、群禁言、回复图片、添加按钮 | [权限与交互](references/runtime.md)              |
 | 等待下一条回答或附件                 | [多轮对话](references/prompts.md)                |
-| 接收图片或文档、读取用户和群信息     | [附件与身份](references/attachments-identity.md) |
+| 接收附件、识别提及和引用、读取身份   | [附件与身份](references/attachments-identity.md) |
 | 预先查询或懒加载本次请求的数据       | [上下文中间件](references/context.md)            |
 | 选择发送账号、接入后台通知           | [多机器人](references/multi-bot.md)              |
 | 使用数据库或 ORM、部署和排查延迟     | [数据与运行](references/operations.md)           |
@@ -34,13 +34,14 @@ description: '使用 dou-bot 开发 QQ 官方群聊和私聊机器人。在应�
 
 - 用传统装饰器和构造元数据；注入类保留值导入。新项目的编译配置见项目指南。
 - Provider 在多个账号和请求之间共享；当前账号、用户、群和 Context 通过方法参数传递。
-- 命令、附件和按钮回复优先直接返回消息或调用 `ctx.reply()`（按钮使用 `event_id` 被动回复）；后台通知保存完整 `ctx.target`，通过 `MessageSender` 发送。
+- 命令与附件处理器可返回消息或调用 `ctx.reply()`。按钮被动回复需要 `ctx.eventId`，确认点击用 `ctx.ack()`。后台通知保存完整 `ctx.target`，通过 `MessageSender` 发送。需要主动发送时显式设置 `passive: 'never'`。
+- 群管理要分清操作者和操作目标。从结构化提及或已核实的同群消息记录取得目标 OpenID。目标不明时先请用户明确 @ 一位成员。
 - 全局基础设施模块使用 `@Module({ global: true })`，应用级配置、全局中间件和统一异常回复使用 `AppOptions.providers` / `middlewares` / `onHandlerError`，避免静态配置单例和逐方法 `try/catch`。
 - 同一真实群在不同机器人下的 OpenID 不能互换；业务记录按账号、场景和 OpenID 区分。
-- 数据库支持 **SQLite**（Node 24 内置 `node:sqlite`，单机零运维，注入 `SqliteDatabase`）与 **PostgreSQL**（多实例共享，首次/升级显式 `migrateDatabase`，注入 `Database`）；框架默认持久化近 30 天群活跃成员（注入只读 `GroupMembers` 查询 `list` / `get` / `count`；开通群成员事件权限且 WS 显式包含 `1 << 24` intents 或使用 Webhook 时，收到 `GROUP_MEMBER_REMOVE` 自动删除），业务表和任务持久化由应用管理。
+- 按数据库后端注入 `SqliteDatabase` 或 `Database`。只读的 `GroupMembers` 提供近期群活跃记录。业务表、订阅和任务持久化由应用管理。
 - `Slot.match/normalize` 只做同步转换；异步查询放 Service 或 `prepare/provide`。
 - 异步工作明确等待并传递取消信号；外部 WS/定时器在应用就绪后启动、停止时清理。
-- Context 只用于本次处理；后台任务保存业务数据，不保存旧 Context。
+- Context 只用于本次处理。日志与测试使用脱敏样本，排除凭证、`message_scene.ext` 中的 `auth_token`、真实身份和附件链接。
 
 ## 完成后说明
 

@@ -23,7 +23,6 @@ import { MemoryPersistence } from '../src/testing/memory-persistence.js';
 import { createMultiTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 const code = (name: string) => (error: unknown) =>
@@ -422,7 +421,7 @@ await test('GROUP_MEMBER_REMOVE removes cached member in framework layer, invali
 
 await test('concurrent message write followed by GROUP_MEMBER_REMOVE does not resurrect removed member', async () => {
   const storage = new MemoryPersistence();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   let gated = false;
   const origUpsert = storage.upsertGroupMember.bind(storage);
   storage.upsertGroupMember = async (...args) => {

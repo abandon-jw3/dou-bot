@@ -8,7 +8,6 @@ import type { DiagnosticsOptions, DiagnosticsSpan } from '../src/index.js';
 import { Module } from '../src/index.js';
 import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
 
 const execute = promisify(execFile);
 
@@ -325,7 +324,7 @@ await test('export is deferred, batched and idle without records', async () => {
 });
 
 await test('a timed-out exporter cannot retain an unbounded series of batches or affect metrics', async () => {
-  const pending = deferred<void>();
+  const pending = Promise.withResolvers<void>();
   let calls = 0;
   let signal: AbortSignal | undefined;
   const { clock, recorder: r } = recorder({
@@ -386,7 +385,7 @@ for (const invalid of ['throw', 'return'] as const) {
 }
 
 await test('close cancels a running export and preserves the charge for its late result', async () => {
-  const pending = deferred<void>();
+  const pending = Promise.withResolvers<void>();
   let signal: AbortSignal | undefined;
   const { clock, recorder: r } = recorder({
     traceSampleRate: 1,

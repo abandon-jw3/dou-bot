@@ -477,10 +477,7 @@ await test('unawaited prompt is cleared before the next handler; old context can
 });
 
 await test('unawaited framework sends drain before next handler and retain initiating error location', async (t) => {
-  let release!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
   const calls: string[] = [];
   @Controller()
   class Routes {

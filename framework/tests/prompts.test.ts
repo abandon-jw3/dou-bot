@@ -24,7 +24,7 @@ import type {
 } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { Admission } from '../src/core/execution.js';
-import { deferred, resolveOptions } from './helpers.js';
+import { resolveOptions } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
 let next = 0;
@@ -225,7 +225,7 @@ await test('waiters isolate applications, users, private/group scenes and separa
 });
 
 await test('more waiters than concurrency do not block normal commands; continuations reacquire bounded slots', async (t) => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   let running = 0,
     maximum = 0;
   @Controller()
@@ -261,7 +261,7 @@ await test('more waiters than concurrency do not block normal commands; continua
 });
 
 await test('matching input is admitted when ordinary work fills the queue, and resumes through the same FIFO', async (t) => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const order: string[] = [];
   @Controller()
   class Commands {
@@ -306,7 +306,7 @@ await test('timeout is monotonic, starts after sending, and late messages take n
       return 'late command';
     }
   }
-  const sent = deferred<Response | undefined>();
+  const sent = Promise.withResolvers<Response | undefined>();
   const f = await fixture(t, Commands, { prompts: { timeoutMs: 20 } }, (r) =>
     r.payload.content === 'Q' ? sent.promise : undefined,
   );
@@ -381,7 +381,7 @@ await test('fast input is held until the question succeeds and does not execute 
       observed++;
     }
   }
-  const sent = deferred<Response | undefined>();
+  const sent = Promise.withResolvers<Response | undefined>();
   const f = await fixture(t, Commands, { execution: { concurrency: 1 } }, (r) =>
     r.payload.content === 'Q' ? sent.promise : undefined,
   );
@@ -415,7 +415,7 @@ await test('failed question unregisters the waiter and returns captured input to
       return 'pong';
     }
   }
-  const sent = deferred<Response | undefined>();
+  const sent = Promise.withResolvers<Response | undefined>();
   const f = await fixture(t, Commands, { execution: { concurrency: 1 } }, (r) =>
     r.payload.content === 'Q' ? sent.promise : undefined,
   );
@@ -591,7 +591,7 @@ await test('closing an application aborts and cleans waiting prompts without wai
 });
 
 await test('shutdown during question sending releases a fast captured input and ignores late HTTP completion', async (t) => {
-  const sent = deferred<Response | undefined>();
+  const sent = Promise.withResolvers<Response | undefined>();
   let continued = false;
   @Controller()
   class Commands {
@@ -614,7 +614,7 @@ await test('shutdown during question sending releases a fast captured input and 
 });
 
 await test('shutdown deadline cancels a ready continuation queued behind an uncooperative handler', async (t) => {
-  const blocked = deferred<void>();
+  const blocked = Promise.withResolvers<void>();
   let continued = false;
   @Controller()
   class Commands {

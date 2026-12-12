@@ -160,6 +160,8 @@ const skillExamples = [
   'attachments-module.test.ts',
   'context-module.ts',
   'context-module.test.ts',
+  'moderation-module.ts',
+  'moderation-module.test.ts',
   'notifications-module.ts',
   'notifications-module.test.ts',
 ];

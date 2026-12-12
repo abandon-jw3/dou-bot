@@ -21,7 +21,6 @@ import { Application } from '../src/core/application.js';
 import { MemoryPersistence } from '../src/testing/memory-persistence.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 const memoryTransport = () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() });
@@ -108,8 +107,8 @@ async function createVirtualApp(
 }
 
 await test('passive window caches ignored GROUP_MESSAGE_CREATE, shares msg_seq with ctx.reply(), and respects TTL/5-reply cap', async () => {
-  const handlerEntered = deferred<void>();
-  const handlerRelease = deferred<void>();
+  const handlerEntered = Promise.withResolvers<void>();
+  const handlerRelease = Promise.withResolvers<void>();
 
   @Controller()
   class Cmd {
@@ -464,11 +463,11 @@ await test('passive rejection falls back once to active while 11293 fails immedi
       const body = req.body as { msg_id?: string };
       attempts.push({ groupId, ...(body.msg_id === undefined ? {} : { msgId: body.msg_id }) });
       if (groupId === 'g-expired' && body.msg_id) {
-        return Response.json({ code: 40034005, message: 'msg_id expired' }, { status: 400 });
+        return Response.json({ err_code: 40034005, message: 'expired' }, { status: 400 });
       }
       if (groupId === 'g-kicked') {
         return Response.json(
-          { code: 11293, message: '消息发送失败，机器人非群成员' },
+          { err_code: 11293, trace_id: 'kicked-trace', message: '消息发送失败，机器人非群成员' },
           { status: 400 },
         );
       }
@@ -514,6 +513,8 @@ await test('passive rejection falls back once to active while 11293 fails immedi
     assert.equal(kickedFailure?.status, 'failed');
     if (kickedFailure?.status === 'failed') {
       assert.ok(kickedFailure.error instanceof QQApiError && kickedFailure.error.qqCode === 11293);
+      assert.equal(kickedFailure.error.traceId, 'kicked-trace');
+      assert.equal(result.failures[0]?.error, kickedFailure.error);
     }
   } finally {
     await app.close();
@@ -671,7 +672,7 @@ await test('app.close() immediately cancels queued active broadcasts and leaves 
   @Module({})
   class Root {}
 
-  const inFlightGate = deferred<Response>();
+  const inFlightGate = Promise.withResolvers<Response>();
   const { app, clock } = await createVirtualApp(Root, {
     bots: [{ appId: 'b1', secret: 's' }],
     outbound: { active: { maxPerMinute: 55 } },
@@ -870,7 +871,7 @@ await test('passive fallback occurs at most once per job and V2 permission/rate-
   class Root {}
 
   const attempts: { groupId: string; msgId?: string }[] = [];
-  const g0Gate = deferred<Response>();
+  const g0Gate = Promise.withResolvers<Response>();
   const { app, clock } = await createVirtualApp(Root, {
     bots: [{ appId: 'b1', secret: 's' }],
     outbound: { active: { maxPerMinute: 55 } },
@@ -952,7 +953,7 @@ await test('40034100 triggers rate-limit backoff and failed 429 re-enqueue does 
   class Root {}
 
   let g1Attempts = 0;
-  const g1Gate = deferred<Response>();
+  const g1Gate = Promise.withResolvers<Response>();
   const sentGroups: string[] = [];
   const { app, clock } = await createVirtualApp(Root, {
     bots: [{ appId: 'b1', secret: 's' }],
@@ -1032,7 +1033,7 @@ await test('single-bot stop() prevents 429 retry backoff and restarts cleanly vi
   @Module({})
   class Root {}
 
-  const aGate = deferred<Response>();
+  const aGate = Promise.withResolvers<Response>();
   let aRestartAttempts = 0;
   const sent: string[] = [];
   const { app, clock } = await createVirtualApp(Root, {
@@ -1229,88 +1230,49 @@ await test('getGroupBotState exposes typed QQClient & QQApi methods with offline
   }
 });
 
-await test('2026-11 passive error codes: 40034128/40034024/40054005/304103 fall back once while 40034006/40034011/50056/40054002 keep passive window intact', async () => {
+await test('passive reply errors fall back once while content and permission errors keep the window', async () => {
   @Module({})
   class Root {}
 
-  const attempts: { groupId: string; msgId?: string }[] = [];
+  const fallback = [40034128, 40034024, 40054005, 304103];
+  const terminal = [40034006, 40034011, 50056, 40054002];
+  const groups = [...fallback, ...terminal].map(String);
+  const attempts: string[] = [];
   const { app, clock } = await createVirtualApp(Root, {
     bots: [{ appId: 'b1', secret: 's' }],
     outbound: { active: { maxPerMinute: 0 } },
     respond: (req) => {
       if (!req.url.pathname.endsWith('/messages')) return undefined;
-      const groupId = /\/v2\/groups\/([^/]+)\/messages$/.exec(req.url.pathname)?.[1] ?? '';
-      const body = req.body as { msg_id?: string };
-      attempts.push({ groupId, ...(body.msg_id === undefined ? {} : { msgId: body.msg_id }) });
-      if (body.msg_id) {
-        if (groupId === 'g-40034128')
-          return Response.json({ code: 40034128, message: 'exceeded' }, { status: 400 });
-        if (groupId === 'g-40034024')
-          return Response.json({ code: 40034024, message: 'invalid' }, { status: 400 });
-        if (groupId === 'g-40054005')
-          return Response.json({ code: 40054005, message: 'dedup' }, { status: 400 });
-        if (groupId === 'g-304103')
-          return Response.json({ code: 304103, message: 'expired' }, { status: 400 });
-      }
-      if (groupId === 'g-40034006')
-        return Response.json({ code: 40034006, message: 'content violation' }, { status: 400 });
-      if (groupId === 'g-40034011')
-        return Response.json({ code: 40034011, message: 'invalid markdown' }, { status: 400 });
-      if (groupId === 'g-50056')
-        return Response.json({ code: 50056, message: 'markdown not allowed' }, { status: 400 });
-      if (groupId === 'g-40054002')
-        return Response.json({ code: 40054002, message: 'bot muted' }, { status: 400 });
-      return undefined;
+      const groupId = req.url.pathname.split('/').at(-2)!;
+      const code = Number(groupId);
+      const { msg_id } = req.body as { msg_id?: string };
+      attempts.push(groupId);
+      if (!msg_id && fallback.includes(code)) return undefined;
+      return Response.json({ code, message: 'fixture failure' }, { status: 400 });
     },
   });
 
   try {
-    const groups = [
-      'g-40034128',
-      'g-40034024',
-      'g-40054005',
-      'g-304103',
-      'g-40034006',
-      'g-40034011',
-      'g-50056',
-      'g-40054002',
-    ];
-    for (const g of groups) {
-      await dispatch(app, 'b1', groupPlainMessage(g, `m-${g}`, 'hi'));
-    }
+    for (const group of groups)
+      await dispatch(app, 'b1', groupPlainMessage(group, `m-${group}`, 'hi'));
 
-    const sender = app.get(MessageSender);
-    const res = await sender.broadcast(
+    const result = await app.get(MessageSender).broadcast(
       groups.map((groupId) => ({ scene: 'group' as const, appId: 'b1', groupId })),
       'check',
       { passive: 'prefer' },
     );
-    assert.equal(res.sent, 4);
-    assert.equal(res.sentActive, 4);
-    assert.equal(res.failed, 4);
-    assert.equal(app.snapshot().activeOutbound.passiveFallbacks, 4);
-    // Content/markdown/muted errors must NOT fall back to active and must keep their 4 passive windows alive!
-    assert.equal(app.snapshot().activeOutbound.bots[0]?.passiveWindows, 4);
-    assert.equal(
-      attempts.filter((a) => a.groupId === 'g-40034006').length,
-      1,
-      '40034006 must not retry active',
-    );
-    assert.equal(
-      attempts.filter((a) => a.groupId === 'g-40034011').length,
-      1,
-      '40034011 must not retry active',
-    );
-    assert.equal(
-      attempts.filter((a) => a.groupId === 'g-50056').length,
-      1,
-      '50056 must not retry active',
-    );
-    assert.equal(
-      attempts.filter((a) => a.groupId === 'g-40054002').length,
-      1,
-      '40054002 must not retry active',
-    );
+    assert.equal(result.sent, fallback.length);
+    assert.equal(result.sentActive, fallback.length);
+    assert.equal(result.failed, terminal.length);
+    const snapshot = app.snapshot().activeOutbound;
+    assert.equal(snapshot.passiveFallbacks, fallback.length);
+    assert.equal(snapshot.bots[0]?.passiveWindows, terminal.length);
+    for (const code of [...fallback, ...terminal])
+      assert.equal(
+        attempts.filter((id) => id === String(code)).length,
+        fallback.includes(code) ? 2 : 1,
+        `attempts for ${code}`,
+      );
   } finally {
     await app.close();
     assert.equal(clock.pending, 0);

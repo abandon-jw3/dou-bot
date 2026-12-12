@@ -42,7 +42,7 @@ import type {
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
 import type { TestOptions } from '../src/testing/index.js';
-import { deferred, until } from './helpers.js';
+import { until } from './helpers.js';
 
 let next = 0;
 function message(content: string, user = 'user', group?: string, image = false): QQDispatch {
@@ -598,7 +598,7 @@ await test('prompt continuations share the original context scope and a later co
 
 await test('an unawaited loader is drained before completion and late reads are rejected', async (t) => {
   const key = createContextKey<string>('pending');
-  const pending = deferred<string>();
+  const pending = Promise.withResolvers<string>();
   let reader!: ContextReader;
   let entered = false;
   @Controller()

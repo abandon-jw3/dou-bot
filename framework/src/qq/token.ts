@@ -2,7 +2,7 @@ import type { ResolvedOptions } from '../core/config.js';
 import type { ErrorReporter } from '../core/logging.js';
 import { FrameworkError, QQApiError } from '../core/errors.js';
 import { isRecord } from '../core/utils.js';
-import type { HttpRuntime } from './http.js';
+import { decodeQQResponse, type HttpRuntime } from './http.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock, Timer } from '../core/clock.js';
 import { lifetimeSeconds } from './lifetime.js';
@@ -77,28 +77,20 @@ export class TokenManager {
         { signal },
         true,
       );
-      let body: unknown;
-      try {
-        body = text ? JSON.parse(text) : undefined;
-      } catch {
-        body = undefined;
-      }
-      if (
-        !response.ok ||
-        (isRecord(body) && body.code !== undefined && body.code !== 0 && body.code !== '0')
-      ) {
+      const { data: body, code, traceId, failed } = decodeQQResponse(response, text);
+      if (failed) {
         const message =
           isRecord(body) && typeof body.message === 'string'
             ? this.reporter.redact(body.message)
             : `QQ token request failed (HTTP ${response.status})`;
-        const rawCode = isRecord(body) ? body.code : undefined;
         throw new QQApiError(message, {
           method: 'POST',
           path: new URL(this.config.api.tokenEndpoint).pathname,
           httpStatus: response.status,
-          ...(typeof rawCode === 'number' || typeof rawCode === 'string'
-            ? { qqCode: typeof rawCode === 'string' ? this.reporter.redact(rawCode) : rawCode }
+          ...(typeof code === 'number' || typeof code === 'string'
+            ? { qqCode: typeof code === 'string' ? this.reporter.redact(code) : code }
             : {}),
+          ...(traceId === undefined ? {} : { traceId: this.reporter.redact(traceId) }),
         });
       }
       if (!isRecord(body)) throw new FrameworkError('PROTOCOL', 'Invalid QQ token response');

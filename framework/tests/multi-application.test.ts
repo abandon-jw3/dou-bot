@@ -33,7 +33,7 @@ import { MemoryPersistence } from '../src/testing/memory-persistence.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { OutboundQueue, outboundSettings } from '../src/core/outbound.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, until, qqServer, serve } from './helpers.js';
+import { until, qqServer, serve } from './helpers.js';
 import { createPrivateKey, sign } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 
@@ -240,7 +240,7 @@ await test('group routing uses account-scoped OpenIDs, explicit preferences and 
 });
 
 await test('shared inbound permits are fair and prompts release/reacquire them without cross-account capture', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const order: string[] = [];
   @Controller()
   class Commands {
@@ -295,8 +295,8 @@ await test('shared inbound permits are fair and prompts release/reacquire them w
 });
 
 await test('outbound queue is bounded, fair, snapshots input and cancels queued work', async () => {
-  const gate = deferred<Response>();
-  const entered = deferred<void>();
+  const gate = Promise.withResolvers<Response>();
+  const entered = Promise.withResolvers<void>();
   @Module({})
   class Root {}
   const h = await createMultiTestApplication(Root, {
@@ -345,7 +345,7 @@ await test('queued route lookup counts against outbound capacity before database
   @Module({})
   class Root {}
   const storage = new MemoryPersistence();
-  const gate = deferred<string | undefined>();
+  const gate = Promise.withResolvers<string | undefined>();
   storage.lookup = async () => ({ candidates: [], explicit: (await gate.promise)! });
   const fixture = createFixtures({});
   const app = await Application.create(
@@ -374,7 +374,7 @@ await test('slow route storage and 429/503 responses stay bounded and preserve e
   @Module({})
   class Root {}
   const storage = new MemoryPersistence();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const lookup = storage.lookup.bind(storage);
   let reading = 0;
   let maximumReading = 0;
@@ -733,7 +733,7 @@ await test('unawaited background client failures are tracked and reported with t
 
 await test('closing during an async factory disposes its late resource and never opens a bot', async () => {
   const clock = new FakeClock();
-  const gate = deferred<object>();
+  const gate = Promise.withResolvers<object>();
   let destroyed = 0;
   let started = 0;
   @Module({ providers: [{ provide: 'late', useFactory: () => gate.promise }] })
@@ -776,7 +776,7 @@ await test('shutdown drains accepted explicit and routed sends while rejecting n
   @Module({})
   class Root {}
   const storage = new MemoryPersistence();
-  const lookup = deferred<string | undefined>();
+  const lookup = Promise.withResolvers<string | undefined>();
   storage.lookup = async () => ({ candidates: [], explicit: (await lookup.promise)! });
   const fixture = createFixtures({});
   const app = await Application.create(Root, config(), {
@@ -935,8 +935,8 @@ await test('shared Webhook bind failure isolates those accounts and can recover 
 });
 
 await test('MessageSender allows in-flight managed handler sends during shutdown drain while rejecting background sends', async () => {
-  const entered = deferred<void>();
-  const release = deferred<void>();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   @Controller()
   class Commands {
     constructor(private readonly sender: MessageSender) {}

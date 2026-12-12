@@ -1,12 +1,10 @@
-import type { BotSnapshot, BotStatus, MessageTarget, SendOptions } from '../contracts.js';
-import type { PreparedMessage } from '../message/index.js';
-import type { RequestListener } from 'node:http';
+import type { BotSnapshot, BotStatus } from '../contracts.js';
 import type { ResolvedOptions, ResolvedWebhookTransport, ResolvedWsTransport } from './config.js';
 import type { Dispatcher } from './dispatcher.js';
 import { Execution } from './execution.js';
 import type { ExecutionPool } from './execution-pool.js';
 import type { OutboundQueue } from './outbound.js';
-import type { ActiveDispatchResult, ActiveOutboundScheduler } from './active-scheduler.js';
+import type { ActiveOutboundScheduler } from './active-scheduler.js';
 import { PassiveWindowStore } from './passive-window.js';
 import type { PassiveReuseSettings } from './passive-window.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
@@ -46,7 +44,6 @@ export class BotRuntime {
   readonly reporter: ErrorReporter;
   private readonly startup = new AbortController();
   private readonly sendingSignals = new Set<AbortSignal>();
-  private readonly stopPassiveListener: () => void;
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   constructor(
@@ -63,7 +60,7 @@ export class BotRuntime {
     ports: AccountPorts,
     sensitive: () => readonly string[],
     applicationAccepting: () => boolean,
-    private readonly drainOutbound?: (deadline: number, appId?: string) => Promise<void>,
+    private readonly drainOutbound: (deadline: number, appId?: string) => Promise<void>,
     observer?: Diagnostics,
   ) {
     this.reporter = new ErrorReporter(
@@ -73,10 +70,9 @@ export class BotRuntime {
       config.logger,
       clock,
     );
-    this.passiveWindow = new PassiveWindowStore(passiveReuse);
-    this.activeOutbound.activateAccount(config.appId);
-    this.stopPassiveListener = this.passiveWindow.onWindowOpened((groupId) =>
-      this.activeOutbound.promoteGroup(config.appId, groupId),
+    activeOutbound.activateAccount(config.appId);
+    this.passiveWindow = new PassiveWindowStore(passiveReuse, (groupId) =>
+      activeOutbound.promoteGroup(config.appId, groupId),
     );
     this.http = new HttpRuntime(config, ports.fetch, clock, observer);
     this.tokens = new TokenManager(config, this.http, this.reporter, clock, observer);
@@ -229,8 +225,8 @@ export class BotRuntime {
       },
       clock,
       incoming,
-      observer,
       this.passiveWindow,
+      observer,
     );
     this.http.managed = (signal) =>
       signal !== undefined &&
@@ -260,17 +256,6 @@ export class BotRuntime {
             clock,
             ports.socketFactory,
           ));
-  }
-  sendManaged(
-    target: MessageTarget,
-    message: PreparedMessage,
-    options: SendOptions,
-    admitted = false,
-  ): Promise<ActiveDispatchResult> {
-    return this.client.sendManaged(target, message, options, admitted);
-  }
-  webhookHandler(): RequestListener | undefined {
-    return this.transport.handler;
   }
   snapshot(): BotSnapshot {
     return {
@@ -335,11 +320,7 @@ export class BotRuntime {
   stop(deadline: number, drainApplication = false): Promise<void> {
     if (this.closing) return this.closing;
     const failed = this.status === 'failed';
-    if (!failed) this.status = 'stopping';
-    this.execution.stopAccepting();
-    this.activeOutbound.drainAccount(this.config.appId);
-    this.http.beginDrain();
-    this.tokens.suspend();
+    this.stopAccepting();
     this.closing = Promise.resolve().then(() => this.cleanup(deadline, failed, drainApplication));
     this.startup.abort(new FrameworkError('INVALID_STATE', 'Bot is stopping'));
     this.changed();
@@ -361,19 +342,13 @@ export class BotRuntime {
     const transport = settle(() => this.transport.stop(deadline));
     await settle(() => this.execution.idle(deadline));
     const scopeAccount = drainApplication ? undefined : this.config.appId;
-    if (this.drainOutbound) {
-      await settle(() => this.drainOutbound!(deadline, scopeAccount));
-    } else {
-      await settle(() => this.activeOutbound.idle(deadline, scopeAccount));
-      await settle(() => this.outgoing.idle(deadline, scopeAccount));
-    }
+    await settle(() => this.drainOutbound(deadline, scopeAccount));
     await settle(() => this.client.idleControls(deadline));
     await settle(() => this.http.drain(deadline));
     await transport;
     this.execution.abort();
     this.activeOutbound.abortAccount(this.config.appId);
     this.outgoing.abortAccount(this.config.appId);
-    this.stopPassiveListener();
     this.passiveWindow.clear();
     this.client.closeControls();
     this.tokens.close();

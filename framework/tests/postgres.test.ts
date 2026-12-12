@@ -20,7 +20,7 @@ import { Application } from '../src/core/application.js';
 import { PostgresDatabase, databaseSettings, poolConfig } from '../src/database/postgres.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, until } from './helpers.js';
+import { until } from './helpers.js';
 
 const present = ['HOST', 'USER', 'NAME'].every((key) =>
   Boolean(process.env[`TEST_DATABASE_${key}`]),
@@ -248,7 +248,7 @@ await test(
     try {
       await store.open();
       const client = await store.pool.connect();
-      const release = deferred<void>();
+      const release = Promise.withResolvers<void>();
       let closed = false;
       const closing = store.close(performance.now() + 3000).then(() => {
         closed = true;

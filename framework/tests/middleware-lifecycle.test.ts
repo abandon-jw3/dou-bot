@@ -23,7 +23,6 @@ import type {
 } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
 
 let next = 0;
 async function fixture(t: TestContext, root: Type, options: Partial<BotOptions> = {}) {
@@ -88,7 +87,7 @@ async function fixture(t: TestContext, root: Type, options: Partial<BotOptions> 
 await test('middleware and injection timeouts are classified, do not consume cooldown, and ignore late results', async (t) => {
   for (const phase of ['middleware', 'context'] as const) {
     const key = createContextKey<string>('value');
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     let stalled = true;
     let calls = 0;
     let operationSignal!: AbortSignal;
@@ -152,7 +151,7 @@ await test('middleware and injection timeouts are classified, do not consume coo
 await test('shutdown cancels stuck preparation and unawaited loads without extending its deadline', async (t) => {
   for (const mode of ['prepare', 'load'] as const) {
     const key = createContextKey<string>('pending');
-    const gate = deferred<string>();
+    const gate = Promise.withResolvers<string>();
     let entered = false;
     let called = false;
     let signal!: AbortSignal;
@@ -202,7 +201,7 @@ await test('shutdown cancels stuck preparation and unawaited loads without exten
 await test('preparation and loader signals authorize managed QQ requests while the application drains', async (t) => {
   for (const mode of ['prepare', 'load'] as const) {
     const key = createContextKey<string>('profile');
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     let waiting = false;
     let invoked = false;
     @Injectable()

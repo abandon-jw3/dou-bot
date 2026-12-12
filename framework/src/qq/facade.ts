@@ -188,7 +188,3 @@ class FacadeQQClient extends QQClient {
 export function createClientFacade(resolve: () => QQClient, run?: FacadeRunner): QQClient {
   return new FacadeQQClient(resolve, run);
 }
-
-export function accountClient(resolve: () => QQClient): QQClient {
-  return new FacadeQQClient(resolve);
-}

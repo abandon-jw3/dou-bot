@@ -51,6 +51,7 @@ await app.start();
 - 命令中返回消息或使用 `ctx.reply()`，自动由来源机器人回复。
 - `ctx.client` 绑定来源机器人和当前执行；执行结束后不能复用。
 - 外部 WS、定时任务使用注入的 `MessageSender` 或 `BotManager`。
+- 群通知默认优先复用被动回复窗口。下面的示例通过 `passive: 'never'` 明确要求主动发送。两种方式都受出站队列容量限制。
 - 在事件中跨账号发送时传入 `{ signal: ctx.signal }` 并等待完成；错误记录可同时提供来源 `sourceAppId` 和发送方 `appId`。
 
 ```ts
@@ -62,7 +63,7 @@ export class Notifications {
   constructor(private readonly sender: MessageSender) {}
 
   async notify(target: BotTarget): Promise<void> {
-    await this.sender.sendMessage(target, '有新的消息');
+    await this.sender.sendMessage(target, '有新的消息', { passive: 'never' });
   }
 }
 ```
@@ -70,6 +71,12 @@ export class Notifications {
 业务可保存完整的 `ctx.target`。它包含 `appId`、场景和该机器人收到的 OpenID。
 
 **同一真实群，在不同机器人下的 groupId 可能不同。** 地址必须按 `(appId, groupId)` 保存；框架不合并真实群，也不跨机器人替换 OpenID。
+
+## 处理 QQ 接口失败
+
+HTTP 失败或正文包含非零业务码时，普通 API 和令牌请求都会抛出 `QQApiError`。框架错误分类是 `error.code === 'QQ_API'`，QQ 平台码从 `error.qqCode` 读取，可能是数字或字符串。当前源码优先采用非零 `err_code`，否则检查 `code`。数值 0 和字符串 `'0'` 都表示该字段未报错。追踪标识 `error.traceId` 优先取 `X-Tps-Trace-Id` 响应头，再取正文 `trace_id`。这些字段均可能缺失。
+
+广播要逐项检查 `onItemResult` 或结果中的 `failures`。收到 `40034105` 时先暂停对应账号和群的发送，核实权限。不要因为一次失败永久删除订阅，也不要自动重放结果不明的写请求。
 
 ## 群归属选择
 

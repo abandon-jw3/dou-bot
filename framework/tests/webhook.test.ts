@@ -6,7 +6,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { Agent, request as httpRequest } from 'node:http';
 import { Command, Controller, Module } from '../src/index.js';
 import type { WebhookTransportOptions } from '../src/index.js';
-import { deferred, qqServer, serve, until } from './helpers.js';
+import { qqServer, serve, until } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 
@@ -30,7 +30,7 @@ function signedHeaders(body: string, timestamp = String(Math.floor(Date.now() / 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 await test('authenticated overload reuses HTTP connections and recovers without admitting extra work', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   let executed = 0;
   @Controller()
   class Commands {
@@ -149,7 +149,7 @@ async function post(
 }
 
 await test('Webhook preserves signed raw bytes and acknowledges before a slow command completes', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   @Controller()
   class Commands {
     @Command('slow') async slow(): Promise<string> {
@@ -291,14 +291,14 @@ await test('a slow incomplete body consumes one slot and times out without crash
     api: { baseUrl: backend.url, tokenEndpoint: backend.url + '/app/getAppAccessToken' },
     transport: { type: 'webhook', listen: false, readTimeoutMs: 100, maxConcurrentRequests: 1 },
   });
-  const entered = deferred<void>();
+  const entered = Promise.withResolvers<void>();
   const handler = app.webhookHandler();
   const host = await serve((request, response) => {
     handler(request, response);
     if (request.url === '/qq?slow') entered.resolve();
   });
   await app.start();
-  const timedOut = deferred<number | undefined>();
+  const timedOut = Promise.withResolvers<number | undefined>();
   const slow = httpRequest(
     host.url + '/qq?slow',
     { method: 'POST', headers: { 'x-bot-appid': 'fixture-app', 'content-length': '500' } },

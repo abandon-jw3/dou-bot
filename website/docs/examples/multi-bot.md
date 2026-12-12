@@ -1,7 +1,7 @@
 # 多机器人与后台通知
 
 - `/account` 回复来源机器人的 AppID 与场景。
-- `/notify-here` 演示用完整地址主动发送到当前会话。
+- `/notify-here` 用完整地址和 `passive: 'never'` 主动发送到当前会话。省略该选项时，群通知默认优先复用被动回复窗口。
 - 外部 WS 或定时任务调用同一个 Notifications.send；传入保存的 BotTarget。
 
 ## 业务模块

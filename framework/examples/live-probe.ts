@@ -20,10 +20,7 @@ const nonce = randomBytes(4).toString('hex');
 const scenes = new Set<string>();
 const requestedScenes = process.argv.includes('--group-only') ? ['group'] : ['private', 'group'];
 let heartbeats = 0;
-let complete!: () => void;
-const completed = new Promise<void>((resolve) => {
-  complete = resolve;
-});
+const { promise: completed, resolve: complete } = Promise.withResolvers<void>();
 const maybeComplete = () => {
   if (requestedScenes.every((scene) => scenes.has(scene)) && heartbeats >= 2) complete();
 };

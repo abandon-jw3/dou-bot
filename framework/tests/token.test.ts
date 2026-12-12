@@ -5,7 +5,7 @@ import { FrameworkError, QQApiError } from '../src/core/errors.js';
 import { HttpRuntime } from '../src/qq/http.js';
 import { TokenManager } from '../src/qq/token.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, resolveOptions } from './helpers.js';
+import { resolveOptions } from './helpers.js';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 function fixture(respond: (request: number) => Response | Promise<Response>) {
@@ -142,7 +142,7 @@ await test('invalid lifetimes cannot become credentials through numeric coercion
 });
 
 await test('a token already expired by response time cannot replace a still valid credential', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   const f = fixture((request) => (request === 1 ? token('old-token', 100) : response.promise));
   try {
     await f.tokens.getToken();
@@ -158,7 +158,7 @@ await test('a token already expired by response time cannot replace a still vali
 });
 
 await test('invalidation aborts a pending refresh and ignores its late response', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   const f = fixture((request) => (request === 1 ? response.promise : token('new-token')));
   try {
     const aborted = assert.rejects(f.tokens.getToken(), /invalidated/);
@@ -177,7 +177,7 @@ await test('invalidation aborts a pending refresh and ignores its late response'
 });
 
 await test('closing during refresh prevents late credentials and all future refresh timers', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   const f = fixture(() => response.promise);
   const aborted = assert.rejects(f.tokens.getToken(), /invalidated|closed/);
   f.close();
@@ -187,6 +187,27 @@ await test('closing during refresh prevents late credentials and all future refr
   await assert.rejects(f.tokens.getToken(), /closed/);
   assert.equal(f.requests, 1);
   assert.equal(f.clock.pending, 0);
+});
+
+await test('token errors surface err_code and a redacted body trace before accepting credentials', async (t) => {
+  const f = fixture(() =>
+    Response.json({
+      access_token: 'must-not-cache',
+      expires_in: 7200,
+      err_code: 100016,
+      message: 'bad fixture-secret',
+      trace_id: 'trace-fixture-secret',
+    }),
+  );
+  t.after(() => f.close());
+  await assert.rejects(f.tokens.getToken(), {
+    name: 'QQApiError',
+    httpStatus: 200,
+    qqCode: 100016,
+    message: 'bad [redacted]',
+    traceId: 'trace-[redacted]',
+  });
+  assert.ok(!f.tokens.sensitive().includes('must-not-cache'));
 });
 
 await test('non-JSON 502 from tokenEndpoint preserves QQApiError httpStatus', async () => {

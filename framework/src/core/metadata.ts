@@ -89,11 +89,11 @@ export function Module(data: ModuleMetadata): ClassDecorator {
     if (input[key] !== undefined && !Array.isArray(input[key]))
       throw new FrameworkError('CONFIG', `Module ${key} must be an array`);
   const guards: unknown = data.guards === undefined ? [] : data.guards;
-  if (!Array.isArray(guards) || !everyDense(guards, isGuardToken))
+  if (!Array.isArray(guards) || !everyDense(guards, isProviderToken))
     throw new FrameworkError('CONFIG', 'Module guards must be an array of provider tokens');
   const guardSnapshot = Object.freeze([...(guards as InjectionToken<CanActivate>[])]);
   const middlewares: unknown = data.middlewares === undefined ? [] : data.middlewares;
-  if (!Array.isArray(middlewares) || !everyDense(middlewares, isGuardToken))
+  if (!Array.isArray(middlewares) || !everyDense(middlewares, isProviderToken))
     throw new FrameworkError('CONFIG', 'Module middlewares must be an array of provider tokens');
   const middlewareSnapshot = Object.freeze([
     ...(middlewares as InjectionToken<ContextMiddleware>[]),
@@ -223,7 +223,7 @@ export function OnButton(matcher: string | RegExp | readonly string[]): MethodDe
   return handler('button', matcher as string);
 }
 
-function isGuardToken(token: unknown): token is InjectionToken<CanActivate> {
+function isProviderToken(token: unknown): boolean {
   return (
     typeof token === 'symbol' || (typeof token === 'string' && token.length > 0) || isType(token)
   );
@@ -232,37 +232,23 @@ function isGuardToken(token: unknown): token is InjectionToken<CanActivate> {
 export function UseGuards(
   ...guards: readonly InjectionToken<CanActivate>[]
 ): ClassDecorator & MethodDecorator {
-  if (!guards.length || !guards.every(isGuardToken))
+  if (!guards.length || !guards.every(isProviderToken))
     throw new FrameworkError('CONFIG', '@UseGuards requires provider tokens');
-  return guardDecorator([...guards]);
-}
-
-function guardDecorator(guards: readonly GuardDeclaration[]): ClassDecorator & MethodDecorator {
-  return (target: object, key?: string | symbol, descriptor?: PropertyDescriptor) => {
-    const classLevel = key === undefined && typeof target === 'function';
-    if (
-      !classLevel &&
-      (typeof target === 'function' ||
-        typeof key !== 'string' ||
-        typeof descriptor?.value !== 'function')
-    )
-      throw new FrameworkError(
-        'CONFIG',
-        'Guard decorators require a class or named instance method',
-      );
-    const previous = metadata<readonly GuardDeclaration[]>(GUARDS, target, key) ?? [];
-    const value = Object.freeze([...guards, ...previous]);
-    if (classLevel) Reflect.defineMetadata(GUARDS, value, target);
-    else Reflect.defineMetadata(GUARDS, value, target, key!);
-  };
+  return controlDecorator(GUARDS, guards);
 }
 
 export function UseMiddleware(
   ...middlewares: readonly InjectionToken<ContextMiddleware>[]
 ): ClassDecorator & MethodDecorator {
-  if (!middlewares.length || !middlewares.every(isGuardToken))
+  if (!middlewares.length || !middlewares.every(isProviderToken))
     throw new FrameworkError('CONFIG', '@UseMiddleware requires provider tokens');
-  const declarations = [...middlewares];
+  return controlDecorator(MIDDLEWARES, middlewares);
+}
+
+function controlDecorator(
+  kind: typeof GUARDS | typeof MIDDLEWARES,
+  declarations: readonly (GuardDeclaration | InjectionToken<ContextMiddleware>)[],
+): ClassDecorator & MethodDecorator {
   return (target: object, key?: string | symbol, descriptor?: PropertyDescriptor) => {
     const classLevel = key === undefined && typeof target === 'function';
     if (
@@ -270,54 +256,56 @@ export function UseMiddleware(
       (typeof target === 'function' ||
         typeof key !== 'string' ||
         typeof descriptor?.value !== 'function')
-    )
+    ) {
+      const label = kind === GUARDS ? 'Guard' : 'Middleware';
       throw new FrameworkError(
         'CONFIG',
-        'Middleware decorators require a class or named instance method',
+        `${label} decorators require a class or named instance method`,
       );
-    const previous =
-      metadata<readonly InjectionToken<ContextMiddleware>[]>(MIDDLEWARES, target, key) ?? [];
+    }
+    const previous = metadata<readonly unknown[]>(kind, target, key) ?? [];
     const value = Object.freeze([...declarations, ...previous]);
-    if (classLevel) Reflect.defineMetadata(MIDDLEWARES, value, target);
-    else Reflect.defineMetadata(MIDDLEWARES, value, target, key!);
+    if (classLevel) Reflect.defineMetadata(kind, value, target);
+    else Reflect.defineMetadata(kind, value, target, key!);
   };
 }
 
-function classMiddlewares(type: Type): readonly InjectionToken<ContextMiddleware>[] {
-  const result: InjectionToken<ContextMiddleware>[] = [];
+function inheritedControls<T>(type: Type, kind: symbol): readonly T[] {
+  const result: T[] = [];
   let current: unknown = type;
   while (isType(current)) {
-    result.unshift(
-      ...(metadata<readonly InjectionToken<ContextMiddleware>[]>(MIDDLEWARES, current) ?? []),
-    );
+    result.unshift(...(metadata<readonly T[]>(kind, current) ?? []));
     current = Object.getPrototypeOf(current);
   }
   return result;
 }
 
 export function readModuleMiddlewares(type: Type): readonly InjectionToken<ContextMiddleware>[] {
-  return Object.freeze([...(readModule(type).middlewares ?? []), ...classMiddlewares(type)]);
+  return Object.freeze([
+    ...(readModule(type).middlewares ?? []),
+    ...inheritedControls<InjectionToken<ContextMiddleware>>(type, MIDDLEWARES),
+  ]);
 }
 
 export function GroupOnly(options: AccessOptions = {}): ClassDecorator & MethodDecorator {
-  return guardDecorator([sceneGuard('group', options)]);
+  return controlDecorator(GUARDS, [sceneGuard('group', options)]);
 }
 export function PrivateOnly(options: AccessOptions = {}): ClassDecorator & MethodDecorator {
-  return guardDecorator([sceneGuard('private', options)]);
+  return controlDecorator(GUARDS, [sceneGuard('private', options)]);
 }
 export function UsersOnly(
   userIds: readonly string[],
   options: UsersOnlyOptions = {},
 ): ClassDecorator & MethodDecorator {
-  return guardDecorator([usersGuard(userIds, options)]);
+  return controlDecorator(GUARDS, [usersGuard(userIds, options)]);
 }
 export function GroupRoles(...roles: readonly GroupRole[]): ClassDecorator & MethodDecorator {
-  return guardDecorator([rolesGuard(roles)]);
+  return controlDecorator(GUARDS, [rolesGuard(roles)]);
 }
 export function GroupManagersOnly(options: AccessOptions = {}): ClassDecorator & MethodDecorator {
   // Validate before adding the default, so malformed input is never silently ignored.
   const rule = rolesGuard(['owner', 'admin'], options);
-  return guardDecorator([
+  return controlDecorator(GUARDS, [
     Object.freeze({ ...rule, message: options.message ?? '此操作仅限群主或管理员。' }),
   ]);
 }
@@ -336,19 +324,12 @@ export function Cooldown(options: CooldownOptions): MethodDecorator {
   };
 }
 
-function classGuards(type: Type): readonly GuardDeclaration[] {
-  const result: GuardDeclaration[] = [];
-  let current: unknown = type;
-  while (isType(current)) {
-    result.unshift(...(metadata<readonly GuardDeclaration[]>(GUARDS, current) ?? []));
-    current = Object.getPrototypeOf(current);
-  }
-  return result;
-}
-
 /** Module configuration precedes decorators on the module class; neither propagates through imports. */
 export function readModuleGuards(type: Type): readonly GuardDeclaration[] {
-  const guards = Object.freeze([...(readModule(type).guards ?? []), ...classGuards(type)]);
+  const guards = Object.freeze([
+    ...(readModule(type).guards ?? []),
+    ...inheritedControls<GuardDeclaration>(type, GUARDS),
+  ]);
   validateAccessRules(guards);
   return guards;
 }
@@ -469,8 +450,11 @@ export function readHandlers(
 ): HandlerMetadata[] {
   const result: HandlerMetadata[] = [];
   const seen = new Set<string>();
-  const controllerGuards = [...moduleGuards, ...classGuards(type)];
-  const controllerMiddlewares = [...moduleMiddlewares, ...classMiddlewares(type)];
+  const controllerGuards = [...moduleGuards, ...inheritedControls<GuardDeclaration>(type, GUARDS)];
+  const controllerMiddlewares = [
+    ...moduleMiddlewares,
+    ...inheritedControls<InjectionToken<ContextMiddleware>>(type, MIDDLEWARES),
+  ];
   validateAccessRules(controllerGuards);
   let prototype: object | null = type.prototype as object;
   while (prototype && prototype !== Object.prototype) {

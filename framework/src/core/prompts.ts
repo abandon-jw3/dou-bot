@@ -2,19 +2,12 @@ import type { PromptConfig, PromptMessage, PromptOptions, PromptResult } from '.
 import { FrameworkError, errorOf } from './errors.js';
 import type { FrameworkErrorCode } from '../contracts.js';
 import type { Clock, Timer } from './clock.js';
-import { everyDense, integer, keys as assertKeys } from './config-validation.js';
+import { everyDense, integer, keys } from './config-validation.js';
 
 export type PromptSettings = Readonly<Required<PromptConfig>>;
 type Outcome =
   { status: 'received' | 'cancelled' | 'timeout' } | { status: 'failed'; error: Error };
 
-function keys(
-  value: unknown,
-  allowed: readonly string[],
-  code: FrameworkErrorCode,
-): asserts value is Record<string, unknown> {
-  assertKeys(value, allowed, 'prompt options', code);
-}
 function words(
   value: unknown,
   fallback: readonly string[],
@@ -29,42 +22,33 @@ function words(
   return Object.freeze([...new Set((value as string[]).map((word) => word.trim()))]);
 }
 export function resolvePrompts(raw: PromptConfig = {}): PromptSettings {
-  keys(raw, ['timeoutMs', 'cancelWords', 'maxPending', 'maxTimeoutMs'], 'CONFIG');
-  const maxTimeoutMs = integer(
-    raw.maxTimeoutMs,
-    300000,
-    'prompts.maxTimeoutMs',
-    1,
-    2147483647,
-    'CONFIG',
-  );
+  keys(raw, ['timeoutMs', 'cancelWords', 'maxPending', 'maxTimeoutMs'], 'prompt options');
+  const maxTimeoutMs = integer(raw.maxTimeoutMs, 300000, 'prompts.maxTimeoutMs');
   const timeoutMs = integer(
     raw.timeoutMs,
     Math.min(60000, maxTimeoutMs),
     'prompts.timeoutMs',
     1,
     maxTimeoutMs,
-    'CONFIG',
   );
   return Object.freeze({
     timeoutMs,
     maxTimeoutMs,
-    maxPending: integer(raw.maxPending, 1000, 'prompts.maxPending', 1, 2147483647, 'CONFIG'),
+    maxPending: integer(raw.maxPending, 1000, 'prompts.maxPending'),
     cancelWords: words(raw.cancelWords, Object.freeze(['取消']), 'CONFIG'),
   });
 }
 
-export interface PromptTicket<Owner, Input> {
+interface PromptTicket<Task> {
   readonly key: string;
-  readonly owner: Owner;
+  readonly owner: Task;
   readonly signal: AbortSignal;
-  readonly receive: (input: Input) => PromptMessage;
-  readonly timeoutMs: number;
+  readonly receive: (input: Task) => PromptMessage;
   readonly cancelWords: readonly string[];
   readonly resolve: (result: PromptResult) => void;
   readonly reject: (error: Error) => void;
   readonly abort: () => void;
-  input: Input | undefined;
+  input: Task | undefined;
   outcome: Outcome | undefined;
   timer: Timer | undefined;
   deadline: number;
@@ -74,38 +58,38 @@ export interface PromptTicket<Owner, Input> {
   done: boolean;
 }
 
-interface Hooks<Owner, Input> {
-  suspend(owner: Owner): void;
-  resume(owner: Owner, continuation: () => void, outcome: Outcome['status'] | undefined): void;
-  abort(owner: Owner, reason: Error): void;
-  fallback(input: Input): void;
+interface Hooks<Task> {
+  suspend(owner: Task): void;
+  resume(owner: Task, continuation: () => void, outcome: Outcome['status'] | undefined): void;
+  abort(owner: Task, reason: Error): void;
+  fallback(input: Task): void;
 }
 
 /** Per-application waiters. No network or routing: ownership stays with Execution. */
-export class PromptManager<Owner, Input> {
-  private readonly entries = new Map<string, PromptTicket<Owner, Input>>();
-  private readonly owners = new Map<Owner, PromptTicket<Owner, Input>>();
+export class PromptManager<Task> {
+  private readonly entries = new Map<string, PromptTicket<Task>>();
+  private readonly owners = new Map<Task, PromptTicket<Task>>();
   private closed = false;
   constructor(
     private readonly settings: PromptSettings,
     private readonly clock: Clock,
-    private readonly hooks: Hooks<Owner, Input>,
+    private readonly hooks: Hooks<Task>,
   ) {}
   get size(): number {
     return this.entries.size;
   }
 
   request(
-    owner: Owner,
+    owner: Task,
     key: string,
     signal: AbortSignal,
     send: () => Promise<unknown>,
-    receive: (input: Input) => PromptMessage,
+    receive: (input: Task) => PromptMessage,
     options: PromptOptions = {},
   ): Promise<PromptResult> {
     if (this.closed || signal.aborted)
       throw new FrameworkError('INVALID_STATE', 'Prompt context is stopping');
-    keys(options, ['timeoutMs', 'cancelWords'], 'HANDLER_CONTRACT');
+    keys(options, ['timeoutMs', 'cancelWords'], 'prompt options', 'HANDLER_CONTRACT');
     const timeoutMs = integer(
       options.timeoutMs,
       this.settings.timeoutMs,
@@ -122,18 +106,12 @@ export class PromptManager<Owner, Input> {
       );
     if (this.size >= this.settings.maxPending)
       throw new FrameworkError('RESOURCE_LIMIT', 'Too many pending prompts');
-    let resolve!: (result: PromptResult) => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<PromptResult>((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
-    const ticket: PromptTicket<Owner, Input> = {
+    const { promise, resolve, reject } = Promise.withResolvers<PromptResult>();
+    const ticket: PromptTicket<Task> = {
       key,
       owner,
       signal,
       receive,
-      timeoutMs,
       cancelWords,
       resolve,
       reject,
@@ -176,7 +154,7 @@ export class PromptManager<Owner, Input> {
     return promise;
   }
 
-  find(key: string): PromptTicket<Owner, Input> | undefined {
+  find(key: string): PromptTicket<Task> | undefined {
     const ticket = this.entries.get(key);
     if (!ticket || ticket.done || ticket.outcome) return undefined;
     if (this.clock.monotonic() >= ticket.deadline) {
@@ -185,7 +163,7 @@ export class PromptManager<Owner, Input> {
     }
     return ticket;
   }
-  claim(ticket: PromptTicket<Owner, Input>, input: Input, content: string): boolean {
+  claim(ticket: PromptTicket<Task>, input: Task, content: string): boolean {
     if (this.find(ticket.key) !== ticket) return false;
     ticket.input = input;
     ticket.outcome = {
@@ -196,12 +174,12 @@ export class PromptManager<Owner, Input> {
     if (ticket.sent) this.complete(ticket);
     return true;
   }
-  private timeout(ticket: PromptTicket<Owner, Input>): void {
+  private timeout(ticket: PromptTicket<Task>): void {
     if (ticket.done || ticket.outcome) return;
     ticket.outcome = { status: 'timeout' };
     this.complete(ticket);
   }
-  private complete(ticket: PromptTicket<Owner, Input>): void {
+  private complete(ticket: PromptTicket<Task>): void {
     if (ticket.done) return;
     ticket.timer?.cancel();
     ticket.timer = undefined;
@@ -213,7 +191,7 @@ export class PromptManager<Owner, Input> {
     ticket.scheduled = true;
     this.hooks.resume(ticket.owner, () => this.publish(ticket), ticket.outcome?.status);
   }
-  private publish(ticket: PromptTicket<Owner, Input>): void {
+  private publish(ticket: PromptTicket<Task>): void {
     if (ticket.done || !ticket.outcome) return;
     ticket.done = true;
     ticket.timer?.cancel();
@@ -240,18 +218,18 @@ export class PromptManager<Owner, Input> {
       ticket.reject(errorOf(error));
     }
   }
-  private cancel(ticket: PromptTicket<Owner, Input>, reason: Error, force: boolean): void {
+  private cancel(ticket: PromptTicket<Task>, reason: Error, force: boolean): void {
     if (ticket.done) return;
     ticket.outcome = { status: 'failed', error: reason };
     if (force) this.publish(ticket);
     else this.complete(ticket);
   }
   // Normal handler completion has no pending prompt; avoid capturing an unused error stack.
-  cancelSignal(owner: Owner, signal: AbortSignal, reason: () => Error): void {
+  cancelSignal(owner: Task, signal: AbortSignal, reason: () => Error): void {
     const ticket = this.owners.get(owner);
     if (ticket?.signal === signal) this.cancel(ticket, reason(), false);
   }
-  cancelOwner(owner: Owner, reason: () => Error): void {
+  cancelOwner(owner: Task, reason: () => Error): void {
     const ticket = this.owners.get(owner);
     if (ticket) this.cancel(ticket, reason(), true);
   }

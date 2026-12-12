@@ -23,18 +23,13 @@ import { errorOf, FrameworkError } from './errors.js';
 import { prepareMessage } from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import { systemClock } from './clock.js';
+import type { ReplyScope } from './passive-window.js';
 import type { Clock } from './clock.js';
 import { ContextState } from './context-state.js';
 import type { Diagnostics, ObservationContext } from '../diagnostics/observer.js';
 
 export type HandlerLocation = Pick<ErrorContext, 'controller' | 'method'>;
 
-export interface ReplyScope {
-  sequence: number;
-  tail: Promise<void>;
-  references: number;
-  expiresAt: number;
-}
 export interface MessageBinding {
   event: Extract<NormalizedEvent, { kind: 'message' }>;
   scope: ReplyScope;
@@ -115,9 +110,9 @@ export class EventTask {
     private readonly options: ResolvedOptions,
     private readonly client: ManagedQQClient,
     private readonly reporter: ErrorReporter,
-    private readonly scope?: ReplyScope,
-    private readonly ask?: Ask,
-    private readonly lifecycle?: TaskLifecycle,
+    private readonly scope: ReplyScope | undefined,
+    private readonly ask: Ask,
+    private readonly lifecycle: TaskLifecycle,
     private readonly parent?: EventTask,
     private readonly clock: Clock = systemClock,
     readonly observer?: Diagnostics,
@@ -147,10 +142,10 @@ export class EventTask {
       this.observer,
       this.diagnosticContext,
     );
-    this.lifecycle?.managedSignals.add(child.controller.signal);
+    this.lifecycle.managedSignals.add(child.controller.signal);
     const abort = () => {
       child.controller.abort(this.controller.signal.reason);
-      this.lifecycle?.managedSignals.delete(child.controller.signal);
+      this.lifecycle.managedSignals.delete(child.controller.signal);
       this.observer?.unbind(child.controller.signal);
       child.ledger.sealAndDrain().catch(() => {});
     };
@@ -165,7 +160,7 @@ export class EventTask {
       this.data = new ContextState(this.options.context, {
         signal: this.controller.signal,
         clock: this.clock,
-        ...(this.lifecycle ? { managedSignals: this.lifecycle.managedSignals } : {}),
+        managedSignals: this.lifecycle.managedSignals,
         track: (operation) => this.ledger.run('context', operation, location),
         report: (error) => this.report(error, 'context', location),
         ...(this.observer ? { observer: this.observer, context: this.diagnosticContext } : {}),
@@ -186,11 +181,11 @@ export class EventTask {
   }
   async endInvocation(): Promise<void> {
     try {
-      this.lifecycle?.cancelPrompt(this.controller.signal);
+      this.lifecycle.cancelPrompt(this.controller.signal);
       await this.ledger.sealAndDrain();
     } finally {
       this.controller.abort(new FrameworkError('INVALID_STATE', 'Attachment handler has finished'));
-      this.lifecycle?.managedSignals.delete(this.controller.signal);
+      this.lifecycle.managedSignals.delete(this.controller.signal);
       this.observer?.unbind(this.controller.signal);
       this.detach?.();
     }
@@ -238,6 +233,9 @@ export class EventTask {
     });
   }
 
+  get manualAcknowledgment(): boolean {
+    return this.options.acknowledge === 'manual';
+  }
   get appId(): string {
     return this.options.appId;
   }
@@ -265,7 +263,7 @@ export class EventTask {
           this.client,
           this.controller.signal,
           (operation) => this.ledger.run('send', operation),
-          this.lifecycle?.managedSignals,
+          this.lifecycle.managedSignals,
           this.observer,
         )),
     });
@@ -300,8 +298,7 @@ export class EventTask {
           'prompt',
           () => {
             const scope = source?.scope ?? this.scope;
-            if (!this.ask || !scope)
-              throw new FrameworkError('INVALID_STATE', 'Prompt context is unavailable');
+            if (!scope) throw new FrameworkError('INVALID_STATE', 'Prompt context is unavailable');
             return this.ask(this, { event, scope }, question, options, location);
           },
           location,

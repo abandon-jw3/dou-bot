@@ -214,6 +214,21 @@ try {
   }
   if (virtual) await virtual.advance(5000);
   await app.execution.idle();
+  // After an hour, both TTLs have elapsed. The final five-second drain leaves a
+  // due prefix in each cache. Pruning it must not inspect the newest records.
+  if (virtual && durationMs >= 3_600_000) {
+    for (const name of ['dedup', 'scopes']) {
+      const entries: unknown = Reflect.get(app.execution, name);
+      assert.ok(entries instanceof Map && entries.size > 2000);
+      const newest: unknown = [...entries.values()].at(-1);
+      assert.ok(newest && typeof newest === 'object' && 'expiresAt' in newest);
+      Object.defineProperty(newest, 'expiresAt', {
+        get() {
+          assert.fail(`Expiry scanned the newest entry in ${name}`);
+        },
+      });
+    }
+  }
   snapshot = app.snapshot();
   assert.equal(snapshot.events.accepted, attempted);
   assert.equal(snapshot.events.duplicates, duplicates);

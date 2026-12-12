@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { ErrorReporter } from '../src/core/logging.js';
 import { QQApiError } from '../src/core/errors.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
 
 await test('errors and nested logger fields are redacted before reaching user hooks', async () => {
   const clock = new FakeClock();
@@ -208,7 +207,7 @@ await test('logger records framework and QQ error codes with the platform trace 
 
 await test('an overflowing error queue keeps 32 waiting callbacks and coalesces dropped reports', async () => {
   const clock = new FakeClock();
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   let calls = 0;
   let loggedErrors = 0;
   const drops: unknown[] = [];

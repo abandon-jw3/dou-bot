@@ -17,10 +17,27 @@ import {
   keyboard,
   button,
 } from '../src/index.js';
-import type { ButtonContext, MessageContext, QQDispatch } from '../src/index.js';
+import type { ButtonContext, MessageContext, QQDispatch, Type } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
+import type { RuntimePorts } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
+
+function lifecycleApp(root: Type, ports: RuntimePorts) {
+  return Application.create(
+    root,
+    {
+      appId: 'fixture-app',
+      secret: 'fixture-secret',
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+    },
+    {
+      fetch: () =>
+        Promise.resolve(Response.json({ access_token: 'fixture-token', expires_in: 7200 })),
+      ...ports,
+    },
+  );
+}
 
 await test('a synchronous transport stop failure cannot skip the remaining cleanup stages', async () => {
   const clock = new FakeClock();
@@ -33,25 +50,15 @@ await test('a synchronous transport stop failure cannot skip the remaining clean
   }
   @Module({ providers: [Resource] })
   class Root {}
-  const app = await Application.create(
-    Root,
-    {
-      appId: 'fixture',
-      secret: 'fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
-    },
-    {
-      clock,
-      transport: () => ({
-        start: () => Promise.resolve(),
-        stop: () => {
-          throw new Error('fixture stop failed');
-        },
-      }),
-      fetch: () =>
-        Promise.resolve(Response.json({ access_token: 'fixture-token', expires_in: 7200 })),
-    },
-  );
+  const app = await lifecycleApp(Root, {
+    clock,
+    transport: () => ({
+      start: () => Promise.resolve(),
+      stop: () => {
+        throw new Error('fixture stop failed');
+      },
+    }),
+  });
   await app.start();
   const result: unknown = await app.close().catch((error: unknown) => error);
   assert.equal(destroyed, true);
@@ -71,13 +78,6 @@ function privateMessage(id: string, content: string, user = 'u', index?: string)
       ...(index === undefined ? {} : { message_scene: { ext: [`msg_idx=${index}`] } }),
     },
   };
-}
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
 }
 
 await test('one application runs decorated private and group commands through real DI and message encoding', async () => {
@@ -292,7 +292,7 @@ await test('group commands route through self mentions without intercepting ment
 });
 
 await test('simultaneous duplicate deliveries execute once and share a completion', async () => {
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   let calls = 0;
   @Controller()
   class Commands {
@@ -362,7 +362,7 @@ await test('different message indices share parent reply sequence while contexts
 });
 
 await test('unawaited framework sends are tracked until completion and late context reuse fails', async () => {
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   let saved!: MessageContext;
   let sent = false;
   @Controller()
@@ -520,7 +520,7 @@ await test('image uploads and Markdown keyboards use QQ wire payloads', async ()
 });
 
 await test('queue overload rolls back admission and the same event can be retried', async () => {
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   @Controller()
   class Commands {
     @Command('wait') async wait(): Promise<string> {
@@ -582,7 +582,7 @@ await test('close during initialization cancels startup without opening a transp
 });
 
 await test('shutdown deadline aborts a stuck handler and releases SDK queue reservations', async () => {
-  const began = deferred<void>();
+  const began = Promise.withResolvers<void>();
   let context!: MessageContext;
   @Controller()
   class Commands {
@@ -718,7 +718,7 @@ await test('a failed automatic interaction acknowledgment still executes the but
 await test('automatic confirmation capacity rejects and later readmits an event without leaving reservations', async () => {
   @Module({})
   class Root {}
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   let confirmations = 0;
   const bot = await createTestApplication(Root, {
     execution: { concurrency: 1, queueCapacity: 1 },
@@ -799,25 +799,15 @@ await test('start remains single-flight when an init hook calls start again sync
   }
   @Module({ providers: [Resource] })
   class Root {}
-  const app: Application = await Application.create(
-    Root,
-    {
-      appId: 'fixture-app',
-      secret: 'fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
-    },
-    {
-      fetch: () =>
-        Promise.resolve(Response.json({ access_token: 'fixture-token', expires_in: 7200 })),
-      transport: () => ({
-        start: () => {
-          starts++;
-          return Promise.resolve();
-        },
-        stop: () => Promise.resolve(),
-      }),
-    },
-  );
+  const app: Application = await lifecycleApp(Root, {
+    transport: () => ({
+      start: () => {
+        starts++;
+        return Promise.resolve();
+      },
+      stop: () => Promise.resolve(),
+    }),
+  });
   try {
     const first = app.start();
     await first;
@@ -852,25 +842,15 @@ await test('close remains single-flight when an abort listener calls close again
   }
   @Module({ providers: [Resource] })
   class Root {}
-  const app: Application = await Application.create(
-    Root,
-    {
-      appId: 'fixture-app',
-      secret: 'fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
-    },
-    {
-      fetch: () =>
-        Promise.resolve(Response.json({ access_token: 'fixture-token', expires_in: 7200 })),
-      transport: () => ({
-        start: () => Promise.resolve(),
-        stop: () => {
-          stops++;
-          return Promise.resolve();
-        },
-      }),
-    },
-  );
+  const app: Application = await lifecycleApp(Root, {
+    transport: () => ({
+      start: () => Promise.resolve(),
+      stop: () => {
+        stops++;
+        return Promise.resolve();
+      },
+    }),
+  });
   await app.start();
   const first = app.close();
   await first;
@@ -883,7 +863,7 @@ await test('close remains single-flight when an abort listener calls close again
 await test('an init hook that initiates close is tracked until its own work has settled', async () => {
   let closing: Promise<void> | undefined;
   let destroyed = false;
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   @Injectable()
   class Resource {
     onModuleInit(): Promise<void> {
@@ -897,23 +877,15 @@ await test('an init hook that initiates close is tracked until its own work has 
   }
   @Module({ providers: [Resource] })
   class Root {}
-  const app: Application = await Application.create(
-    Root,
-    {
-      appId: 'fixture-app',
-      secret: 'fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+  const app: Application = await lifecycleApp(Root, {
+    fetch: () => {
+      throw new Error('Startup must not make a request after close');
     },
-    {
-      fetch: () => {
-        throw new Error('Startup must not make a request after close');
-      },
-      transport: () => ({
-        start: () => Promise.reject(new Error('Must not start')),
-        stop: () => Promise.resolve(),
-      }),
-    },
-  );
+    transport: () => ({
+      start: () => Promise.reject(new Error('Must not start')),
+      stop: () => Promise.resolve(),
+    }),
+  });
   const starting = assert.rejects(app.start(), /stopped during startup/);
   await tick();
   assert.ok(closing);
@@ -956,7 +928,7 @@ await test('event admission is already stopped when user abort listeners run', a
 });
 
 await test('the shared byte budget rejects admission without reserving the rejected message identity', async () => {
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   @Controller()
   class Commands {
     @Command('wait') async wait(): Promise<string> {
@@ -1054,7 +1026,7 @@ await test('illegal return values cannot turn observers or buttons into implicit
 });
 
 await test('manual button mode issues no acknowledgment until the business explicitly requests it', async () => {
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   @Controller()
   class Buttons {
     @OnButton('press') async press(@Ctx() context: ButtonContext): Promise<void> {
@@ -1091,7 +1063,7 @@ await test('manual button mode issues no acknowledgment until the business expli
 });
 
 await test('an unawaited context send keeps the identity of the handler that initiated it', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   @Controller()
   class EmitCommands {
     @Command('emit') emit(@Ctx() context: MessageContext): void {

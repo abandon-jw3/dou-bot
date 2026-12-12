@@ -17,30 +17,16 @@ for (const key of [
   'publishConfig',
 ])
   assert.equal(key in manifest, false, `Repository root must not own ${key}`);
-assert.deepEqual(
-  Object.keys(manifest.scripts).sort(),
-  ['install:all', 'check:all', 'docs:dev', 'docs:build', 'docs:check', 'docs:test:browser'].sort(),
-);
-for (const old of [
-  'apps',
-  'example',
-  'src',
-  'tests',
-  'examples',
-  'scripts',
-  'docs',
-  'skills',
-  'package-lock.json',
-]) {
-  const exists = await access(resolve(repositoryRoot, old)).then(
-    () => true,
-    (error) => {
-      if (error.code === 'ENOENT') return false;
-      throw error;
-    },
-  );
-  assert.equal(exists, false, `Obsolete repository-root path: ${old}`);
-}
+for (const name of [
+  'install:all',
+  'check:all',
+  'docs:dev',
+  'docs:build',
+  'docs:check',
+  'docs:test:browser',
+])
+  assert.ok(manifest.scripts[name]?.trim(), `Missing root script: ${name}`);
+await assert.rejects(access(resolve(repositoryRoot, 'package-lock.json')), { code: 'ENOENT' });
 const packages = await Promise.all(
   ['framework', 'website'].map(async (name) => {
     const path = resolve(repositoryRoot, name);

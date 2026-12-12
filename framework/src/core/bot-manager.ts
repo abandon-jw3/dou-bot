@@ -1,6 +1,6 @@
 import { BotManager } from '../contracts.js';
 import type { BotHandle, BotStatus, QQClient } from '../contracts.js';
-import { accountClient } from '../qq/facade.js';
+import { createClientFacade } from '../qq/facade.js';
 import { addressId } from './group-routes.js';
 import { FrameworkError } from './errors.js';
 import type { BotRuntime } from './bot-runtime.js';
@@ -32,7 +32,7 @@ export class Handle implements BotHandle {
     private readonly lifetime: AbortSignal,
   ) {
     this.runtime = build();
-    this.client = accountClient(() => this.runtime.client);
+    this.client = createClientFacade(() => this.runtime.client);
   }
   get status(): BotStatus {
     return this.runtime.status;

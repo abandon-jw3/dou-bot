@@ -8,13 +8,15 @@
 
 ```sh
 npm ci --ignore-scripts
-npm run check
+npm run check:build
 npm run coverage
+npm run test:package
 mkdir -p work/release/1.0.0
 npm pack --pack-destination work/release/1.0.0
 ```
 
-- `npm run check` 会验证类型、公开 API 契约、ESLint、格式、文档链接、编译产物、自动测试以及独立 tarball 消费者（包含白名单文件校验、包内相对链接校验与本地密钥排除校验）。
+- 以上三项检查覆盖 `npm run check` 的全部步骤，测试只运行一次并生成覆盖率。独立 tarball 消费者检查包括文件白名单、包内相对链接和本地密钥排除。
+- 若公开 API 有意变更，发布前单独评审 [主入口](public-api.d.ts) 和 [测试入口](testing-api.d.ts) 的契约差异。日常检查始终与已提交的独立契约比较。
 - 打包产物只包含 `dist/`、`README.md`、`LICENSE`、`NOTICE` 与白名单使用指南，不包含测试、脚本、本地凭证或维护记录。
 
 ## 预览与上传

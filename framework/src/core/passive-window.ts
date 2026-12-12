@@ -1,7 +1,7 @@
 import type { PassiveReuseOptions } from '../contracts.js';
 import { integer, keys } from './config-validation.js';
 import { FrameworkError, QQApiError } from './errors.js';
-import type { ReplyScope } from './event-task.js';
+import type { NormalizedEvent } from '../qq/normalize.js';
 
 export interface PassiveReuseSettings {
   readonly enabled: boolean;
@@ -12,72 +12,40 @@ export interface PassiveReuseSettings {
 }
 
 const MAX_CLOCK_SKEW_MS = 60_000;
-const PASSIVE_REJECTION_CODES = new Set<number | string>([
-  22009,
+const PASSIVE_REJECTION_CODES = new Set([
   '22009',
-  304103,
   '304103',
-  40034005,
   '40034005',
-  40034007,
   '40034007',
-  40034012,
   '40034012',
-  40034024,
   '40034024',
-  40034025,
   '40034025',
-  40034026,
   '40034026',
-  40034027,
   '40034027',
-  40034128,
   '40034128',
-  40054005,
   '40054005',
 ]);
-const NON_PASSIVE_ERROR_CODES = new Set<number | string>([
-  11244,
+const NON_PASSIVE_ERROR_CODES = new Set([
   '11244',
-  11253,
   '11253',
-  11254,
   '11254',
-  11265,
   '11265',
-  11293,
   '11293',
-  40054,
   '40054',
-  50056,
   '50056',
-  50057,
   '50057',
-  1100104,
   '1100104',
-  1100301,
   '1100301',
-  40011028,
   '40011028',
-  40034006,
   '40034006',
-  40034011,
   '40034011',
-  40034100,
   '40034100',
-  40034101,
   '40034101',
-  40034102,
   '40034102',
-  40034105,
   '40034105',
-  40054002,
   '40054002',
-  40054003,
   '40054003',
-  40054013,
   '40054013',
-  40054016,
   '40054016',
 ]);
 
@@ -117,9 +85,20 @@ export function isPassiveReplyRejection(error: unknown): boolean {
   if (!(error instanceof QQApiError)) return false;
   if (error.httpStatus === 401 || error.httpStatus === 403 || error.httpStatus === 429)
     return false;
-  if (error.qqCode !== undefined && NON_PASSIVE_ERROR_CODES.has(error.qqCode)) return false;
-  if (error.qqCode !== undefined && PASSIVE_REJECTION_CODES.has(error.qqCode)) return true;
+  const code = String(error.qqCode);
+  if (NON_PASSIVE_ERROR_CODES.has(code)) return false;
+  if (PASSIVE_REJECTION_CODES.has(code)) return true;
   return /msg_id|msg_seq|被动|回复次数|reply.*(?:limit|expired|invalid)/iu.test(error.message);
+}
+
+export interface ReplyScope {
+  sequence: number;
+  tail: Promise<void>;
+  references: number;
+  expiresAt: number;
+}
+export function createReplyScope(): ReplyScope {
+  return { sequence: 0, tail: Promise.resolve(), references: 0, expiresAt: Infinity };
 }
 
 export interface PassiveClaim {
@@ -142,47 +121,32 @@ interface Entry {
  */
 export class PassiveWindowStore {
   private readonly groups = new Map<string, Entry>();
-  private readonly listeners = new Set<(groupId: string) => void>();
 
-  constructor(readonly settings: PassiveReuseSettings) {}
-
-  get enabled(): boolean {
-    return this.settings.enabled;
-  }
+  constructor(
+    private readonly settings: PassiveReuseSettings,
+    private readonly onWindowOpened: (groupId: string) => void,
+  ) {}
 
   get size(): number {
     return this.groups.size;
   }
 
-  onWindowOpened(listener: (groupId: string) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  remember(
-    groupId: string,
-    messageId: string,
-    receivedMono: number,
-    receivedWall: number,
-    eventTimestamp?: number,
-    existingScope?: ReplyScope,
-  ): ReplyScope {
+  remember(event: NormalizedEvent, receivedMono: number, existingScope?: ReplyScope): void {
+    if (
+      !this.settings.enabled ||
+      event.kind !== 'message' ||
+      event.target.scene !== 'group' ||
+      event.identity.user.bot === true
+    )
+      return;
+    const { messageId, receivedAt: receivedWall, timestamp: eventTimestamp } = event;
+    const { groupId } = event.target;
     const existing = this.groups.get(groupId);
     if (existing?.messageId === messageId) {
       this.groups.delete(groupId);
       this.groups.set(groupId, existing);
-      return existing.scope;
+      return;
     }
-
-    const scope: ReplyScope = existingScope ?? {
-      sequence: 0,
-      tail: Promise.resolve(),
-      references: 0,
-      expiresAt: Infinity,
-    };
-    if (!this.settings.enabled) return scope;
 
     const lag =
       eventTimestamp !== undefined &&
@@ -191,7 +155,7 @@ export class PassiveWindowStore {
         ? Math.max(0, receivedWall - eventTimestamp)
         : 0;
     const remaining = this.settings.ttlMs - lag;
-    if (remaining <= 0) return scope;
+    if (remaining <= 0) return;
 
     const eventTimeMs =
       eventTimestamp !== undefined && Number.isFinite(eventTimestamp)
@@ -199,7 +163,7 @@ export class PassiveWindowStore {
         : receivedWall;
     // Ignore out-of-order older messages when a newer live window already exists.
     if (existing && existing.expiresMono > receivedMono && existing.eventTimeMs > eventTimeMs) {
-      return scope;
+      return;
     }
 
     if (existing) this.groups.delete(groupId);
@@ -213,10 +177,9 @@ export class PassiveWindowStore {
       messageId,
       expiresMono: receivedMono + remaining,
       eventTimeMs,
-      scope,
+      scope: existingScope ?? createReplyScope(),
     });
-    for (const listener of [...this.listeners]) listener(groupId);
-    return scope;
+    this.onWindowOpened(groupId);
   }
 
   getScope(groupId: string, messageId: string): ReplyScope | undefined {

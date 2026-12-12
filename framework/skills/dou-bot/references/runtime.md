@@ -12,7 +12,7 @@
 | 数据库权限、订阅等动态规则 | 注册 Guard，再用 `@UseGuards(GuardClass)`      |
 
 - 场景与名单规则可用于命令、按钮、附件处理器。
-- 群角色规则只用于命令或附件处理器；角色缺失时拒绝。按钮没有足够的角色信息，不能直接使用这两个角色装饰器。
+- 群角色规则只用于命令或附件，角色缺失时拒绝。控制器含 `@OnButton` 时，把 `@GroupManagersOnly()` 或 `@GroupRoles(...)` 放在对应命令或附件方法上。类级或模块级角色规则覆盖到按钮会使应用创建时报 `CONFIG`。
 - UsersOnly 使用事件 OpenID，可限定 scene/groupId。多个账号有不同名单时，用自定义 Guard 同时检查 `ctx.appId`。
 - 方法规则保护单个入口，控制器规则保护该类入口；模块规则只覆盖自己的 controllers，不传播到导入模块。
 - 规则逐层累加，不因方法声明而覆盖类规则；重复声明也会重复执行。不要在原始 On 中代替入口授权。
@@ -48,7 +48,7 @@
 
 ## 发送回复和图片
 
-- 命令、附件和按钮处理器返回字符串或 MessageInput，自动发送被动回复（命令/附件使用 `msg_id`，按钮使用 `event_id`）。
+- 命令和附件处理器返回消息或调用 `ctx.reply()` 时，框架使用 `msg_id` 被动回复。同一消息的回复按序发送，仍受出站并发、队列容量和字节预算约束。按钮需要事件 ID，见下文。
 - 多步回复使用 `await ctx.reply(...)` 并返回 void；`ctx.send(...)` 为普通主动发送，受 QQ 权限和频控限制。
 - 常用构建器：text、image、markdown、keyboard、button，均从 `dou-bot` 导入。
 - 图片可用 HTTP(S) URL、有效二进制或 UploadedImage。业务渲染服务返回图片后，用 `image(...)` 构造消息。
@@ -56,40 +56,18 @@
 
 ## 群禁言查询与成员禁言
 
-```ts
-import { Arg, Command, Controller, Ctx, GroupManagersOnly, GroupOnly } from 'dou-bot';
-import type { GroupMessageContext } from 'dou-bot';
+使用 [群管理模块](../assets/moderation-module.ts) 和 [离线测试](../assets/moderation-module.test.ts)。导入 `ModerationModule`，用 QQ 的提及功能发送 `/禁言 @成员 10m` 或 `/解禁 @成员`。示例默认禁言 10 分钟，用 `choices` 限定可选时长，用 `@Rest()` 拒绝多余正文。按业务调整选项，启用 `commands.invalidInput: 'reply'` 可自动提示缺参和无效时长。
 
-@Controller()
-@GroupOnly()
-@GroupManagersOnly()
-export class ModerationController {
-  @Command('禁言')
-  async mute(
-    @Ctx() ctx: GroupMessageContext,
-    @Arg(0) userId: string,
-    @Arg(1) duration = '10m',
-  ): Promise<string> {
-    await ctx.client.muteGroupMember(ctx.groupId, userId, duration);
-    const state = await ctx.client.getGroupMuteState(ctx.groupId);
-    return `已禁言，当前禁言人数：${state.members.length}`;
-  }
+1. 操作者由方法上的 `@GroupManagersOnly()` 校验。机器人自身还需具备目标群管理员身份。
+2. 示例用 `@Arg(0, { required: true })` 接收提及标记，核对 `ctx.mentions` 后只把一名普通成员的 OpenID 传给接口。示例要求目标明确标为非机器人且角色为 member。资料不足时先核验，禁止用 QQ 号或引用索引推测目标。见 [提及与引用](attachments-identity.md#提及与引用)。
+3. 等待写操作成功后直接反馈。若另需统计人数，单独查询，读失败时保留写入结果。写入超时且结果不明时先查状态，避免盲目重试。
 
-  @Command('解禁')
-  async unmute(@Ctx() ctx: GroupMessageContext, @Arg(0) userId: string): Promise<string> {
-    await ctx.client.unmuteGroupMember(ctx.groupId, userId);
-    return '已解除禁言。';
-  }
-}
-```
+在当前处理器用 `ctx.client`，后台用 `bots.get(appId).client`。
 
-- 机器人需具备目标群**管理员**身份；通过 `ctx.client` 或 `bots.get(appId).client` 调用：
-  - `await client.getGroupBotState(groupId, options?)`：查询机器人在群内的状态（`allowProactiveMsg` 是否允许主动消息、`recvMsgSetting` 收消息设置、`memberRole` 群内身份、`memberOpenId` 与 `joinedAt`/`joinedTimestamp`；官方限频 30 QPM/机器人）。
-  - `await client.getGroupMuteState(groupId, options?)`：查询全员禁言规则（`globalRule`）与当前禁言中的成员列表（`members`）。
-  - `await client.muteGroupMember(groupId, userId, until, { op?: 'add' | 'update', ... })`：禁言普通群成员（`until` 支持毫秒数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳，最长 30 天；默认 `op: 'add'`，修改已生效禁言的到期时间传 `op: 'update'`）。
-  - `await client.unmuteGroupMember(groupId, userId, options?)`：立即解除成员禁言。
-  - `await client.setGroupMemberMutes(groupId, changes, options?)`：单次批量处理 1～20 名成员的 `add` / `update` / `del`。
-- 官方 POST 接口仅支持操作普通群成员（不能禁言群主、管理员或机器人，也不支持修改全员禁言 `globalRule`）。
+- `getGroupMuteState(groupId)` 返回全员规则 `globalRule` 与禁言成员列表 `members`。该接口用于[查询群禁言状态](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.get.html)。
+- `muteGroupMember(groupId, userId, until)` 默认新增禁言。修改已有到期时间传第四参 `{ op: 'update' }`。`until` 支持毫秒数、`'30s'`、`'10m'`、`'2h'`、`'7d'`、Date 或 RFC3339 时间戳，最长 30 天。
+- `unmuteGroupMember(groupId, userId)` 解除禁言。`setGroupMemberMutes(groupId, changes)` 每批处理 1～20 人，支持 add、update、del。[成员禁言接口](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.post.html) 只对普通成员新增或更新禁言，不能修改全员规则。
+- 机器人自身的消息接收设置通过 `getGroupBotState` 单独查询，权限与限额见 [多机器人](multi-bot.md#订阅状态与发送失败)。
 
 ## 添加确认按钮
 
@@ -108,21 +86,22 @@ export class ConfirmationController {
 
   @OnButton(/^confirm-/)
   confirm(@Route() buttonId: string, @Ctx() ctx: ButtonContext): string | undefined {
-    if (ctx.data !== 'continue') return;
+    if (ctx.data !== 'continue' || !ctx.eventId) return;
     return `已确认（${buttonId}）。`;
   }
 }
 ```
 
-- 注册到模块的 controllers。真实订单或管理操作还需检查操作者、当前业务状态和授权。
+- 注册到模块的 controllers。示例只回显点击。真实订单或群管理操作使用有时效的一次性令牌，在服务端绑定账号、会话、操作者、操作目标与业务状态。点击时重新核验当前权限并防止重放。
 - `@OnButton` 支持单个 ID、ID 数组或 `RegExp`（先匹配精确 ID；正则跨控制器按模块导入与控制器注册顺序、同一控制器内按方法名字典序匹配，避免重叠正则），可用 `@Route()` 读取实际 `buttonId`；`ctx.data` 是业务字符串，不自动解析 JSON，也不是权限凭证。
-- 按钮处理器直接返回消息、调用 `ctx.reply()`、`onHandlerError` 返回 `reply`，以及按钮上的 Guard 拒绝 `message` 与 `@Cooldown` 提示，在事件携带 `event_id` 时均通过 `event_id` 发送被动回复（直接返回或调用 `ctx.reply()` 时缺少 `event_id` 报 `INVALID_STATE`）；需要主动发送时使用 `ctx.send()` 并返回 `void`。
+- 入站 `d.id` 是 `ctx.interactionId`，用于 ACK。顶层 `id` 是 `ctx.eventId`，被动回复时发送为 `event_id`。缺少顶层 ID 时，返回消息、`ctx.reply()` 和错误钩子的被动回复都会报 `INVALID_STATE`。需要主动发送时显式调用 `await ctx.send(...)` 并返回 void。
+- Guard 拒绝和冷却提示有顶层 ID 时走被动回复，缺少时可能主动发送。需要静默拒绝时返回 false 或配置 `message: false`。
 - link 打开 HTTP(S) 或客户端/小程序识别的 scheme（拒绝 `javascript:`/`data:`/`file:` 等危险协议）；command 发送包含应用前缀的命令（支持 `enter`、`reply` 引用本消息、`modal` 手机端二次确认框、`anchor: 1 | 'image-picker'` 手机端单聊唤起选图器），不进入 OnButton。
 - callback 支持 `groupId` 互斥分组（同一键盘内同组任一按钮被点击后其余变灰不可点）；按钮 `style` 支持 `'secondary'`（0 灰线框）、`'primary'`（1 蓝线框）、`2`（PC 紫色图标）、`'danger'`（3 白底红字）、`'filled'`（4 蓝底白字），以及 `unsupportTips` 降级提示；`keyboard(..., { style: { fontSize: 'small' } })` 可设为小号按钮。
 - 群管理者按钮用 `permission: { type: 'managers' }`，仅发到群聊；不据此推断操作者的 Role。
 - 默认自动确认只表示“收到点击”（`code = 0`）。manual 模式进入处理器后调用 `await ctx.ack(code?)`（`InteractionAckCode`：`0` 成功、`1` 操作失败、`2` 操作频繁、`3` 重复操作、`4` 没有权限、`5` 仅管理员操作）；Guard/冷却拒绝时框架会补偿确认。
 - `ButtonContext` 有 `reply`、`send`、`ack` 与可选 `timestamp`（`GroupButtonContext` 另有顶层 `groupId`），没有 `prompt`；需要追问时用 command 按钮引导进入命令。
-- interactionId 用于确认点击，不能当作普通消息的 msg_id。
+- 点击没有携带 `button_data` 时 `ctx.data` 为空字符串。自动 ACK 成功与后续业务结果分开判断。
 
 ### 一维按钮数组自动分行
 
@@ -140,8 +119,9 @@ QQ 自定义键盘限制为 **1～5 行**、每行 **1～5 个按钮**。`keyboa
 
 - `@On('事件名')` 适合观察 QQ 原始事件，参数使用 `@Ctx() ctx: QQEventContext`，返回 void。
 - 原始 On 不执行入口 Guard、中间件或冷却，也没有消息 reply；自动处理文件用 OnAttachment。
-- 默认 `commands.ignoreBots: true` 阻止 `author.bot === true` 的消息触发 `@Command` / `@OnAttachment` 及写入 `GroupMembers`（原始 `@On` 仍正常接收）；需显式放行时配置 `commands: { ignoreBots: false }`。
-- `MessageContext`（及消息类 `GuardContext`）提供结构化 `mentions`、`mentionedBot`（区分单点 `@机器人` 与 `@全体成员` `scope: 'all'`）、`rawContent`、`faces`（已从 `content` 剥离 `<attachmentType=...>` 与 `<faceType=...>` 避免阻断命令匹配）、`messageType` 及引用回复 `reference`（含被引用消息的 `msgIdx`、`content`、`summary`、`attachments`）；`Attachment` 自动跳过空 URL 并暴露非空 `content` 描述；`UserInfo` / `GroupInfo` 按需暴露非空 `avatar` 与 `unionOpenId`。
+- `commands.ignoreBots` 默认开启，阻止其他机器人的消息触发命令与附件处理器。显式设为 false 只放开这些入口。机器人消息仍不写入 `GroupMembers`，也不开启被动回复窗口。原始 `@On` 始终可以观察事件。
+- `MessageContext` 可读取 `rawContent`、`mentions`、`mentionedBot`、`faces` 和可选的 `messageType`、`reference`。指令匹配使用移除内联附件、表情标签和已确认的前导自身提及后的 `content`。需要精确原文时用 `rawContent`。
+- `GuardContext` 与 `MiddlewareContext` 先按 `kind` 收窄到 command 或 attachment，`rawContent`、`mentions`、`mentionedBot`、`faces`、`reference` 均为可选字段，例如 `ctx.mentions ?? []`。这两个上下文没有顶层 `messageType`。
 - 外部请求传入 `ctx.signal` 并等待完成；执行结束后不再使用旧 Context。
 - 异常处理推荐在应用入口配置 `AppOptions.onHandlerError(error, context)`：返回消息或 `{ reply?, report? }` 统一映射业务提示（`report: false`）与通用兜底文案（同时覆盖 `middleware`/`guard`/`context`/`cooldown` 阶段故障，参数解析错误由 `invalidInput` 独立控制）；未知异常仍交给 `onError` 或日志，不将凭证、完整响应或堆栈发到聊天中。
-- 若处理器内已手动 `ctx.reply()`，框架不会再发送 `onHandlerError` 的 `reply` 避免重复回复。
+- 手工回复或发出追问后，处理器通常返回 void。框架在手工回复已成功或仍在发送时抑制重复的错误提示。若发送已失败且没有其他手工回复，`onHandlerError` 仍可提供兜底回复。

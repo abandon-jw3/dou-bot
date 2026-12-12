@@ -17,7 +17,9 @@ npm run example:attachments
 npm run example:identity
 ```
 
-`check` 执行类型检查、两个公开入口的导出及双向类型契约校验、ESLint、格式检查、文档链接检查、构建、自动测试及当前源码 tarball 的独立消费者检查。`coverage` 生成映射回 TypeScript 的覆盖率。GitHub Actions 在 Windows 与 Linux 的 Node 24.0.0 最低版本及 `.nvmrc` 开发版本上运行这两项检查；源码支持范围为 Node 24.x，TypeScript 固定为 5.9.3。
+`check` 执行两个公开入口的导出及双向类型契约校验、ESLint、格式检查、文档链接检查、构建、自动测试及当前源码 tarball 的独立消费者检查。测试编译同时检查源码、测试和示例的类型。`coverage` 在运行测试时生成映射回 TypeScript 的覆盖率。
+
+GitHub Actions 在 Windows 与 Linux 的 Node 24.0.0 最低版本及 `.nvmrc` 开发版本上依次运行 `check:build`、`coverage` 和 `test:package`。容量和持续负载回归复用当次测试编译产物。源码支持范围为 Node 24.x，TypeScript 固定为 5.9.3。
 
 离线示例不读取凭证或连接 QQ。`query` 展示无序 Slot、Rest、Option 与帮助；`business` 组合自定义 City 装饰器、可注入权限服务、Guard、冷却、Markdown 和按钮；`attachments` 演示同条附件装饰器、`prompt` 后调用 `selectAttachments` 的分条输入以及 `OnAttachment` 的直接文件上传；`identity` 演示命令和按钮的五种身份参数装饰器。源码示例允许相对导入 `src`；复制到独立应用时改用 `dou-bot` 和 `dou-bot/testing`。
 

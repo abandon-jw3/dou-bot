@@ -3,10 +3,13 @@ import type {
   OutboundPriority,
   PassiveReuseMode,
   QueueSnapshot,
+  ReplyReference,
+  RequestOptions,
   SendOptions,
 } from '../contracts.js';
+import { copyReply } from '../message/index.js';
 import { errorOf, FrameworkError } from './errors.js';
-import { bounded, isRecord } from './utils.js';
+import { bounded, waitUntilIdle, isRecord } from './utils.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
 import type { Diagnostics, Observation } from '../diagnostics/observer.js';
@@ -26,17 +29,17 @@ export interface ResolvedOutboundSettings {
   readonly passiveReuse: PassiveReuseSettings;
 }
 
-export interface ParsedSendControls {
+export interface PreparedSendOptions {
   readonly priority: OutboundPriority;
-  readonly hasExplicitPriority: boolean;
+  readonly lane: OutboundLanePriority;
+  readonly reply: ReplyReference | undefined;
+  readonly request: RequestOptions;
   readonly passive: PassiveReuseMode;
   readonly ttlMs?: number;
 }
 
-export function parseSendControls(
-  options: Pick<SendOptions, 'priority' | 'passive' | 'ttlMs'>,
-): ParsedSendControls {
-  const { priority, passive, ttlMs } = options;
+export function prepareSendOptions(options: SendOptions): PreparedSendOptions {
+  const { priority, passive, ttlMs, signal, timeoutMs } = options;
   if (priority !== undefined && priority !== 'high' && priority !== 'normal' && priority !== 'low')
     throw new FrameworkError('HANDLER_CONTRACT', 'Send priority must be high, normal, or low');
   if (passive !== undefined && passive !== 'prefer' && passive !== 'never' && passive !== 'only')
@@ -49,9 +52,15 @@ export function parseSendControls(
     (typeof ttlMs !== 'number' || !Number.isSafeInteger(ttlMs) || ttlMs < 1)
   )
     throw new FrameworkError('HANDLER_CONTRACT', 'Send ttlMs must be a positive integer');
+  const reply = copyReply(options.reply);
   return {
     priority: priority ?? 'normal',
-    hasExplicitPriority: priority !== undefined,
+    lane: priority ?? (reply ? 'interactive' : 'normal'),
+    reply,
+    request: {
+      ...(signal === undefined ? {} : { signal }),
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    },
     passive: passive ?? 'prefer',
     ...(ttlMs === undefined ? {} : { ttlMs }),
   };
@@ -83,9 +92,7 @@ export function outboundSettings(input: OutboundOptions = {}): ResolvedOutboundS
 interface Job {
   account: string | symbol;
   lane: number;
-  bytes: number;
   enqueuedAt: number;
-  controller: AbortController;
   start(): void;
   cancel(): void;
   running: boolean;
@@ -183,12 +190,8 @@ export class OutboundQueue {
       this.observer?.bind(controller.signal, waiting?.context ?? context);
       const cancel = () => controller.abort(signal?.reason);
       signal?.addEventListener('abort', cancel, { once: true });
-      let resolve!: (value: T) => void;
-      let reject!: (error: unknown) => void;
-      result = new Promise<T>((yes, no) => {
-        resolve = yes;
-        reject = no;
-      });
+      const { promise, resolve, reject } = Promise.withResolvers<T>();
+      result = promise;
       const finish = (ok: boolean, value: unknown) => {
         if (job.finished) return;
         job.finished = true;
@@ -228,8 +231,6 @@ export class OutboundQueue {
       const job: Job = {
         account,
         lane: laneIndex,
-        bytes,
-        controller,
         running: false,
         finished: false,
         previous: undefined,
@@ -343,21 +344,8 @@ export class OutboundQueue {
     return account === undefined ? this.jobs.size > 0 : this.accountJobs.has(account);
   }
 
-  async idle(deadline = Infinity, account?: string): Promise<void> {
-    if (!this.hasPending(account)) return;
-    let check!: () => void;
-    const wait = new Promise<void>((resolve) => {
-      check = () => {
-        if (!this.hasPending(account)) resolve();
-      };
-      this.changed.add(check);
-      check();
-    });
-    try {
-      await bounded(wait, deadline, undefined, this.clock);
-    } finally {
-      this.changed.delete(check);
-    }
+  idle(deadline = Infinity, account?: string): Promise<void> {
+    return waitUntilIdle(this.changed, () => !this.hasPending(account), deadline, this.clock);
   }
 
   close(): void {

@@ -8,6 +8,7 @@ import {
   GroupOnly,
   Injectable,
   Module,
+  Rest,
 } from 'dou-bot';
 import type { GroupMessageContext, MessageContext } from 'dou-bot';
 
@@ -35,12 +36,27 @@ class ProfileController {
   @GroupManagersOnly()
   async mute(
     @Ctx() ctx: GroupMessageContext,
-    @Arg(0) userId: string,
-    @Arg(1) duration = '10m',
+    @Arg(0, { name: '@成员', required: true }) token: string,
+    @Arg(1, { name: '时长', choices: ['30s', '10m', '15m', '2h', '7d'], default: '10m' })
+    duration: string,
+    @Rest() extra: string[],
   ): Promise<string> {
-    await ctx.client.muteGroupMember(ctx.groupId, userId, duration);
-    const state = await ctx.client.getGroupMuteState(ctx.groupId);
-    return `禁言生效人数：${state.members.length}`;
+    if (extra.length || ctx.mentions.some((m) => m.scope === 'all'))
+      return '用法：/mute @成员 [时长]';
+    const targets = ctx.mentions.filter((m) => !m.isYou);
+    const member = targets[0];
+    if (
+      targets.length !== 1 ||
+      member?.scope !== 'single' ||
+      !member.id ||
+      member.id === ctx.userId ||
+      member.bot !== false ||
+      member.memberRole !== 'member' ||
+      (token !== `<@${member.id}>` && token !== `<@!${member.id}>`)
+    )
+      return '请仅 @ 一名可确认身份的普通群成员。';
+    await ctx.client.muteGroupMember(ctx.groupId, member.id, duration);
+    return '已禁言。';
   }
 }
 @Module({ providers: [ProfileService], controllers: [ProfileController] })

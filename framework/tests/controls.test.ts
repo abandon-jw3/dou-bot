@@ -28,7 +28,7 @@ import type {
 import { createTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { CooldownStore } from '../src/core/cooldown.js';
-import { deferred, resolveOptions, until } from './helpers.js';
+import { resolveOptions, until } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
 let next = 0;
@@ -351,7 +351,7 @@ await test('class guards compose base before derived; overrides replace method p
 await test('denied and malformed inputs do not consume cooldown; simultaneous aliases allow one invocation', async (t) => {
   let allowed = false;
   let calls = 0;
-  const release = deferred<void>();
+  const release = Promise.withResolvers<void>();
   @Injectable()
   class Gate implements CanActivate {
     canActivate(): Promise<boolean> {
@@ -522,7 +522,7 @@ await test('button gates confirm receipt in auto and manual modes, and hints use
 });
 
 await test('blocked manual buttons ACK before a slow hint, and send/guard failures remain tracked', async (t) => {
-  const sent = deferred<Response>();
+  const sent = Promise.withResolvers<Response>();
   let hintStarted = false;
   let throws = false;
   @Injectable()
@@ -609,7 +609,7 @@ await test('cooldown expiry uses monotonic time, pruning uses one timer and shut
 });
 
 await test('shutdown cancels a stuck async guard and a late allow cannot run a handler or refill cooldown', async () => {
-  const pending = deferred<boolean>();
+  const pending = Promise.withResolvers<boolean>();
   let signal: AbortSignal | undefined;
   let called = 0;
   let destroyed = false;

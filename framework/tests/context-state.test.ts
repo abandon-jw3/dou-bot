@@ -12,7 +12,7 @@ import type {
 import { ContextState } from '../src/core/context-state.js';
 import { OperationLedger } from '../src/core/event-task.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, resolveOptions } from './helpers.js';
+import { resolveOptions } from './helpers.js';
 
 const code = (expected: string) => (error: unknown) =>
   error instanceof FrameworkError && error.code === expected;
@@ -150,7 +150,7 @@ await test('lazy concurrent readers share one Promise including undefined and ne
   const s = scope(t);
   const key = createContextKey<undefined>('lazy');
   const unused = createContextKey('unused');
-  const pending = deferred<undefined>();
+  const pending = Promise.withResolvers<undefined>();
   let calls = 0;
   let signal!: AbortSignal;
   await s.prepare((ctx) => {
@@ -224,7 +224,7 @@ await test('context registration rejects duplicates, async set values and invali
 
 await test('preparation timeout revokes writes and cancels its managed signal without running late results', async (t) => {
   const s = scope(t);
-  const pending = deferred<void>();
+  const pending = Promise.withResolvers<void>();
   let writer!: ContextWriter;
   let signal!: AbortSignal;
   let abortWrite: unknown;
@@ -274,7 +274,7 @@ await test('lazy dependency cycles time out with no recursive stack overflow and
 await test('owner cancellation ends active loads and preparation and rejects late access', async (t) => {
   const s = scope(t);
   const key = createContextKey<number>('pending');
-  const pending = deferred<number>();
+  const pending = Promise.withResolvers<number>();
   let loadSignal!: AbortSignal;
   await s.prepare((ctx) =>
     ctx.state.provide(key, (signal) => {

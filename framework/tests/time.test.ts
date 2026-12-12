@@ -10,7 +10,7 @@ import { HttpRuntime } from '../src/qq/http.js';
 import type { FetchPort } from '../src/qq/http.js';
 import { TokenManager } from '../src/qq/token.js';
 import { HttpQQApi } from '../src/qq/api.js';
-import { deferred, resolveOptions } from './helpers.js';
+import { resolveOptions } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
@@ -56,7 +56,7 @@ function enqueue(app: Application, payload: QQDispatch) {
 }
 
 await test('a cancelled API caller stops waiting without cancelling another caller sharing its token', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   let requests = 0;
   let tokenSignal: AbortSignal | null | undefined;
   const f = services(async (_input, init) => {
@@ -88,7 +88,7 @@ await test('a cancelled API caller stops waiting without cancelling another call
 });
 
 await test('one HTTP timeout budget covers both shared token acquisition and reading the response body', async () => {
-  const tokenResponse = deferred<Response>();
+  const tokenResponse = Promise.withResolvers<Response>();
   let requests = 0;
   let cancelledBody = 0;
   let apiSignal: AbortSignal | null | undefined;
@@ -184,7 +184,7 @@ await test('an elapsed absolute deadline cannot be bypassed by an already resolv
 });
 
 await test('a late API error still redacts the exact token used before multiple background refreshes', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   let tokens = 0;
   const f = services((input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -224,7 +224,7 @@ await test('a late API error still redacts the exact token used before multiple 
 
 await test('dedup TTL starts at completion, protects active work, and does not reset live reply scopes', async () => {
   const clock = new FakeClock();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const sequences: number[] = [];
   const receivedAt: number[] = [];
   @Controller()
@@ -341,7 +341,7 @@ await test('shutdown shares one absolute deadline across transport, active handl
 });
 
 await test('HTTP draining waits for existing requests, rejects new requests, and releases its waiter', async () => {
-  const response = deferred<Response>();
+  const response = Promise.withResolvers<Response>();
   const f = services((input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     return url.endsWith('/app/getAppAccessToken')

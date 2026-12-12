@@ -6,12 +6,16 @@ import { root } from './paths.mjs';
 const configuration = ts.readConfigFile(resolve(root, 'tsconfig.json'), ts.sys.readFile);
 if (configuration.error) throw new Error('Cannot read the API check compiler configuration');
 const parsed = ts.parseJsonConfigFileContent(configuration.config, ts.sys, root);
-const sourceProgram = ts.createProgram(parsed.fileNames, parsed.options);
-const checker = sourceProgram.getTypeChecker();
 const entries = [
   ['root', 'src/index.ts', 'docs/public-api.d.ts'],
   ['testing', 'src/testing/index.ts', 'docs/testing-api.d.ts'],
 ];
+const roots = entries.flatMap(([, actual, contract]) => [
+  resolve(root, actual),
+  resolve(root, contract),
+]);
+const sourceProgram = ts.createProgram(roots, parsed.options);
+const checker = sourceProgram.getTypeChecker();
 const checks = [];
 let types = 0;
 let exports = 0;
@@ -89,7 +93,7 @@ const directory = resolve(root, 'work/api-contract-check');
 await mkdir(directory, { recursive: true });
 const generated = resolve(directory, 'types.ts');
 await writeFile(generated, checks.join('\n') + '\n');
-const program = ts.createProgram([...parsed.fileNames, generated], parsed.options);
+const program = ts.createProgram([...roots, generated], parsed.options, undefined, sourceProgram);
 const diagnostics = ts.getPreEmitDiagnostics(program);
 if (diagnostics.length)
   throw new Error(

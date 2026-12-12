@@ -19,7 +19,7 @@ import {
   assertApplicationReleased,
 } from '../../examples/mixed-benchmark/resources.js';
 import { CountingClock } from '../../examples/soak-support.js';
-import { deferred, until } from '../helpers.js';
+import { until } from '../helpers.js';
 import { ErrorReporter } from '../../src/core/logging.js';
 import { auditReports } from '../../examples/mixed-benchmark/error-audit.js';
 
@@ -32,7 +32,7 @@ const options = {
 } as const;
 
 await test('benchmark error accounting survives asynchronous callbacks after event entries are released', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const entries = new Set(['one', 'two']);
   const order: string[] = [];
   const reporter = new ErrorReporter(

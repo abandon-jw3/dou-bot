@@ -32,6 +32,8 @@ await test('两个账号回复与后台主动发送使用完整目标，停止 A
   );
   const notifications = h.app.get(Notifications);
   await notifications.send({ appId: 'a', scene: 'group', groupId: 'a-group' }, '后台事件 A');
+  assert.equal(h.messages[0]?.payload.msg_id, 'same-message-id');
+  assert.equal(h.messages.at(-1)?.payload.msg_id, undefined);
   await h.app.bots.get('a').stop();
   await assert.rejects(
     notifications.send({ appId: 'a', scene: 'group', groupId: 'a-group' }, '离线'),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FrameworkError, migrateDatabase } from '../src/index.js';
-import { deferred, until } from './helpers.js';
+import { until } from './helpers.js';
 import { postgresTest, terminateOwnBackend, withPostgres } from './postgres-fixture.js';
 
 const errorCode = (code: string) => (error: unknown) =>
@@ -89,8 +89,8 @@ await test(
   () =>
     withPostgres(
       async ({ store, control }) => {
-        const entered = deferred<number>();
-        const resume = deferred<void>();
+        const entered = Promise.withResolvers<number>();
+        const resume = Promise.withResolvers<void>();
         let disconnected = false;
         let calls = 0;
         const transaction = store.transaction(async (client) => {
@@ -179,8 +179,8 @@ await test(
   postgresTest,
   () =>
     withPostgres(async ({ store, control }) => {
-      const entered = deferred<number>();
-      const resume = deferred<void>();
+      const entered = Promise.withResolvers<number>();
+      const resume = Promise.withResolvers<void>();
       let ended = false;
       const pending = store.transaction(async (client) => {
         client.once('end', () => {

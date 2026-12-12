@@ -33,7 +33,8 @@ new FrameworkError(code: FrameworkErrorCode, message: string, options?: ErrorOpt
 - QQApiError 继承 FrameworkError，code 为 QQ_API，name 为 QQApiError。
 - 构造参数为 message 和 details，其中 method、path 必填，httpStatus、qqCode、traceId、cause 可选。
 - 捕获后可以用 instanceof QQApiError 区分协议请求失败，再读取可用字段。
-- 不要假定每次错误都有 HTTP 状态或 traceId。
+- 平台码从 `error.qqCode` 读取，可为数字或字符串。HTTP 状态、平台码和 traceId 均可能缺失。广播还需检查逐项结果。
+- [QQ 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 使用 `err_code` 和 `trace_id`。已发布的 2.2.0 普通 API 解析 `code` 和 `X-Tps-Trace-Id` 响应头。使用其他构建时核对版本，尤其要验证 HTTP 200 携带业务错误时写操作是否正确拒绝。
 
 ## ErrorContext 与 onError
 

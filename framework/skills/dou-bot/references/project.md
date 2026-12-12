@@ -2,7 +2,7 @@
 
 ## 选择起点
 
-- 在应用目录用 `npm install --save-exact dou-bot@2.2.0` 安装 SDK。
+- 新项目可在应用目录运行 `npm install --save-exact dou-bot@2.2.0`。已有项目先核对锁文件和包声明，避免未经确认升级或降级。源码工作区中的修复要等应用安装包含该修复的构建后才会生效。
 - 准备配置文件（如 `config.json` 或 `.env`），填写 QQ 凭证与数据库配置：单机推荐使用内置 SQLite（`{ type: 'sqlite', path: './data/dou-bot.db' }`，零外置依赖）；多实例共享使用 PostgreSQL 并先执行 `migrateDatabase`。
 - 已有项目沿用自己的目录和脚本，只添加需要的模块。
 
@@ -61,7 +61,8 @@ await app.start();
 ```
 
 - SQLite 模式默认 `autoMigrate: true`，首次启动会自动建表；PostgreSQL 模式首次启动前需单独调用 `migrateDatabase(database)`，见 [数据库用法](operations.md#数据库与-orm)。
-- `create()` 准备配置；`start()` 连接数据库、创建服务并接入 QQ。
+- `AppFactory.create()` 解析配置、校验模块依赖与路由，可能直接拒绝。把创建和启动都纳入启动错误处理。`start()` 打开数据库、创建服务并接入 QQ。
+- 核对已安装 SDK 的接口地址与 QQ [调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 和 [凭证接口](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/access-token.html)。需要使用统一地址时，在对应机器人配置 `api.baseUrl` 为 `https://api.bot.qq.com`，`api.tokenEndpoint` 为 `https://api.bot.qq.com/app/getAppAccessToken`。保留项目已有的沙箱或可信代理配置。
 - 启动后可用 `app.get(Service)` 获取服务；`app.close()` 关闭整个应用，关闭后需创建新应用才能重启。
 
 ## 接入外部服务

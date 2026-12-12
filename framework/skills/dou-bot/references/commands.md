@@ -4,6 +4,7 @@
 - 多命令绑定到同一处理器时，用 `@Route()` 读取本次命中的主命令名（单命令别名仍注入规范主命令名），无需动态生成多个 Controller 类。
 - 默认输入为 `/查询`；应用配置 `commands.prefix: ''` 后才使用无前缀命令。
 - 每个方法参数都声明来源，包括有默认值的参数。名称和 aliases 区分大小写，不含空白。
+- `@Arg(0)` 缺参时得到 `undefined`，标注为 `string` 不会使它必填。对后续操作必需的输入用 `@Arg(0, { required: true })`。群成员提及还需核对 [结构化目标](attachments-identity.md#提及与引用)。
 - 参数按空白分词，多词内容用引号，例如 `/问候 "Ada Lovelace"`。
 
 ## 选择参数装饰器
@@ -56,8 +57,13 @@ export function City(): ParameterDecorator {
 ## 页码与开关
 
 ```ts
-@Option('page', { alias: 'p', type: 'integer', min: 1, default: 1 }) page: number
-@Option('detail', { alias: 'd', type: 'boolean', default: false }) detail: boolean
+@Command('分页')
+list(
+  @Option('page', { alias: 'p', type: 'integer', min: 1, default: 1 }) page: number,
+  @Option('detail', { alias: 'd', type: 'boolean', default: false }) detail: boolean,
+): string {
+  return `第 ${page} 页，${detail ? '详情' : '摘要'}`;
+}
 ```
 
 - 页码支持 `--page 2`、`--page=2`、`-p 2`、`-p=2`。

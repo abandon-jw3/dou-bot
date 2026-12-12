@@ -49,22 +49,21 @@ export function inspectResources(
     assert.ok(value instanceof Map || value instanceof Set, `Missing internal diagnostic: ${name}`);
     return value.size;
   };
-  const dispatcher: unknown = Reflect.get(app, 'dispatcher');
-  assert.ok(dispatcher && typeof dispatcher === 'object');
-  const cooldowns: unknown = Reflect.get(dispatcher, 'cooldowns');
+  const { queue, capacity, prompts } = app.snapshot();
+  const cooldowns: unknown = Reflect.get(app.dispatcher, 'cooldowns');
   assert.ok(cooldowns && typeof cooldowns === 'object');
   const cooldownSize: unknown = Reflect.get(cooldowns, 'size');
   assert.equal(typeof cooldownSize, 'number');
   return {
-    ...app.snapshot().queue,
-    dedup: size('dedup'),
-    replyScopes: size('scopes'),
+    ...queue,
+    dedup: capacity.dedup.size,
+    replyScopes: capacity.replyScopes.size,
     idleDedup: size('idleDedup'),
     idleScopes: size('idleScopes'),
     tasks: size('tasks'),
     signals: app.execution.managedSignals.size,
     timers: clock.active.size,
-    prompts: app.snapshot().prompts.pending,
+    prompts: prompts.pending,
     cooldowns: cooldownSize as number,
   };
 }

@@ -9,7 +9,7 @@ import type {
   QQDispatch,
 } from '../contracts.js';
 import { isGroupRole } from '../core/access.js';
-import { isRecord, own } from '../core/utils.js';
+import { isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import { identitySnapshot } from '../core/identity.js';
 import type { IdentitySnapshot } from '../core/identity.js';
@@ -64,12 +64,12 @@ const FACE_TAG_RE = /<faceType=(\d+),\s*faceId="([^"]*)",\s*ext="([^"]*)">/gu;
 export function isDispatch(value: unknown): value is QQDispatch {
   return (
     isRecord(value) &&
-    own(value, 'op') &&
+    Object.hasOwn(value, 'op') &&
     value.op === 0 &&
-    own(value, 't') &&
+    Object.hasOwn(value, 't') &&
     typeof value.t === 'string' &&
     !!value.t &&
-    own(value, 'd')
+    Object.hasOwn(value, 'd')
   );
 }
 

@@ -7,19 +7,18 @@ import type { NormalizedEvent } from '../qq/normalize.js';
 import { normalize, isDispatch } from '../qq/normalize.js';
 import { errorOf, FrameworkError } from './errors.js';
 import { targetKey } from '../message/index.js';
-import { bounded } from './utils.js';
+import { waitUntilIdle } from './utils.js';
 import type { Clock } from './clock.js';
 import { PromptManager } from './prompts.js';
 import { EventTask } from './event-task.js';
-import type { HandlerLocation, MessageBinding, ReplyScope } from './event-task.js';
+import type { HandlerLocation, MessageBinding } from './event-task.js';
 import type { Diagnostics, Observation, ObservationContext } from '../diagnostics/observer.js';
-import type { PassiveWindowStore } from './passive-window.js';
+import { createReplyScope, type PassiveWindowStore, type ReplyScope } from './passive-window.js';
 
 export type Admission =
   | { status: 'accepted' | 'duplicate'; done: Promise<void> }
   | { status: 'ignored' | 'overloaded' | 'stopping' | 'failed' };
 interface DedupEntry {
-  active: boolean;
   expiresAt: number;
   done: Promise<void>;
 }
@@ -71,7 +70,7 @@ export class Execution {
     processing: { count: 0, totalMs: 0, maxMs: 0 },
   };
   private readonly waiting: (QueueItem | undefined)[] = [];
-  private readonly prompts: PromptManager<QueuedTask, QueuedTask>;
+  private readonly prompts: PromptManager<QueuedTask>;
   private head = 0;
   private readonly tasks = new Set<QueuedTask>();
   private readonly changed = new Set<() => void>();
@@ -92,8 +91,8 @@ export class Execution {
     private readonly handles: (event: NormalizedEvent) => boolean | 'observe',
     private readonly clock: Clock,
     private readonly pool: ExecutionPool,
+    private readonly passiveWindow: PassiveWindowStore,
     readonly observer?: Diagnostics,
-    private readonly passiveWindow?: PassiveWindowStore,
   ) {
     this.unregister = pool.register({ pending: () => this.pending, step: () => this.pumpOne() });
     this.prompts = new PromptManager(options.prompts, clock, {
@@ -336,19 +335,7 @@ export class Execution {
         !handling &&
         !(event.kind === 'button' && this.options.acknowledge === 'auto')
       ) {
-        if (
-          event.kind === 'message' &&
-          event.target.scene === 'group' &&
-          event.identity.user.bot !== true
-        ) {
-          this.passiveWindow?.remember(
-            event.target.groupId,
-            event.messageId,
-            now,
-            event.receivedAt,
-            event.timestamp,
-          );
-        }
+        this.passiveWindow.remember(event, now);
         return { status: 'ignored' };
       }
       const scopeKey =
@@ -380,14 +367,10 @@ export class Execution {
         if (!this.idleDedup.size) this.idleDedupCursor = undefined;
       }
       if (scopeKey !== undefined && !scope) {
-        scope = (event.kind === 'message' && event.target.scene === 'group'
-          ? this.passiveWindow?.getScope(event.target.groupId, event.messageId)
-          : undefined) ?? {
-          sequence: 0,
-          tail: Promise.resolve(),
-          references: 0,
-          expiresAt: Infinity,
-        };
+        scope =
+          (event.kind === 'message' && event.target.scene === 'group'
+            ? this.passiveWindow.getScope(event.target.groupId, event.messageId)
+            : undefined) ?? createReplyScope();
         this.scopes.set(scopeKey, scope);
       }
       if (scope) {
@@ -395,25 +378,9 @@ export class Execution {
         scope.references++;
         scope.expiresAt = Infinity;
       }
-      if (
-        event.kind === 'message' &&
-        event.target.scene === 'group' &&
-        event.identity.user.bot !== true
-      ) {
-        this.passiveWindow?.remember(
-          event.target.groupId,
-          event.messageId,
-          now,
-          event.receivedAt,
-          event.timestamp,
-          scope,
-        );
-      }
-      let complete!: () => void;
-      const done = new Promise<void>((resolve) => {
-        complete = resolve;
-      });
-      const entry: DedupEntry = { active: true, expiresAt: Infinity, done };
+      this.passiveWindow.remember(event, now, scope);
+      const { promise: done, resolve: complete } = Promise.withResolvers<void>();
+      const entry: DedupEntry = { expiresAt: Infinity, done };
       const diagnosticTotal = this.observer?.start('event.total', context);
       const task = new EventTask(
         event,
@@ -619,7 +586,6 @@ export class Execution {
     this.retainedBytes -= queued.bytes;
     this.pool.release(queued.bytes);
     if (queued.entry && queued.key !== undefined) {
-      queued.entry.active = false;
       queued.entry.expiresAt = this.clock.monotonic() + this.options.execution.dedupTtlMs;
       this.idleDedup.set(queued.key, queued.entry);
       this.nextExpiry = Math.min(this.nextExpiry, queued.entry.expiresAt);
@@ -644,22 +610,8 @@ export class Execution {
     for (const callback of [...this.changed]) callback();
   }
 
-  async idle(deadline = Infinity): Promise<void> {
-    if (!this.tasks.size) return;
-    let check!: () => void;
-    const promise = new Promise<void>((resolve) => {
-      check = () => {
-        if (!this.tasks.size) resolve();
-      };
-      this.changed.add(check);
-      check();
-    });
-    try {
-      if (deadline === Infinity) await promise;
-      else await bounded(promise, deadline, undefined, this.clock);
-    } finally {
-      this.changed.delete(check);
-    }
+  idle(deadline = Infinity): Promise<void> {
+    return waitUntilIdle(this.changed, () => !this.tasks.size, deadline, this.clock);
   }
 
   async waitForCapacity(signal: AbortSignal): Promise<void> {

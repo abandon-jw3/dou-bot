@@ -73,9 +73,20 @@ await Promise.all([
       bot.messages[0]?.payload.content,
       '高层客户端：offline-bot；底层 API：offline-bot',
     );
-    await bot.dispatch(message('/mute member-1 15m', 'group', 'admin-1', 'admin'));
-    assert.equal(bot.messages[1]?.payload.content, '禁言生效人数：1');
+    await bot.dispatch({
+      op: 0,
+      t: 'GROUP_MESSAGE_CREATE',
+      d: {
+        id: 'mute-1',
+        group_openid: 'GROUP_OPENID',
+        author: { member_openid: 'admin-1', member_role: 'admin' },
+        content: '/mute <@member-1> 15m',
+        mentions: [{ member_openid: 'member-1', member_role: 'member', bot: false }],
+      },
+    });
+    assert.equal(bot.messages[1]?.payload.content, '已禁言。');
     assert.equal(bot.mutes.length, 1);
+    assert.equal(bot.mutes[0]?.members[0]?.member_openid, 'member-1');
     assert.equal(bot.errors.length, 0);
   }),
   test('生命周期：初始化和关闭释放示例定时器', async (t) => {

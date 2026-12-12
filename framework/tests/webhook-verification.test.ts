@@ -8,7 +8,7 @@ import type { DiagnosticsOptions, ErrorContext, WebhookTransportOptions } from '
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { WebhookVerifier } from '../src/transport/webhook.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred, resolveOptions, serve, until } from './helpers.js';
+import { resolveOptions, serve, until } from './helpers.js';
 
 const secret = '0123456789abcdef';
 const key = createPrivateKey({
@@ -91,11 +91,11 @@ async function pendingVerification(
   diagnostics?: DiagnosticsOptions,
 ) {
   const clock = new FakeClock();
-  const jobs: ReturnType<typeof deferred<boolean>>[] = [];
+  const jobs: PromiseWithResolvers<boolean>[] = [];
   const errors: { error: Error; context: ErrorContext }[] = [];
   let handled = 0;
   t.mock.method(WebhookVerifier.prototype, 'verify', () => {
-    const job = deferred<boolean>();
+    const job = Promise.withResolvers<boolean>();
     jobs.push(job);
     return job.promise;
   });
@@ -159,7 +159,7 @@ async function pendingVerification(
         },
       });
       const timestamp = String(Math.floor(clock.wallTime() / 1000));
-      const completed = deferred<number | 'closed'>();
+      const completed = Promise.withResolvers<number | 'closed'>();
       const request = httpRequest(
         host.url + '/qq',
         {

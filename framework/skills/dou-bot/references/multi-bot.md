@@ -2,17 +2,24 @@
 
 ## 选择谁来发送
 
-| 发送场景                     | 用法                                                              |
-| ---------------------------- | ----------------------------------------------------------------- |
-| 回复刚收到的命令、按钮或文件 | 返回消息或 `ctx.reply()`，自动使用来源机器人（走快平面不排队）    |
-| 外部 WS、定时任务单条通知    | 注入 `MessageSender`，传入保存的完整 `BotTarget`                  |
-| 定时/事件多群广播            | 注入 `MessageSender`，调用 `broadcast(recipients, message, opts)` |
-| 调用某个账号的 API           | 注入 `BotManager`，使用 `bots.get(appId).client`                  |
+| 发送场景                     | 用法                                                                 |
+| ---------------------------- | -------------------------------------------------------------------- |
+| 回复刚收到的命令、按钮或文件 | 返回消息或 `ctx.reply()`，使用来源账号。按钮被动回复需 `ctx.eventId` |
+| 外部 WS、定时任务单条通知    | 注入 `MessageSender`，传入保存的完整 `BotTarget`                     |
+| 定时/事件多群广播            | 注入 `MessageSender`，调用 `broadcast(recipients, message, opts)`    |
+| 调用某个账号的 API           | 注入 `BotManager`，使用 `bots.get(appId).client`                     |
 
 - `AppFactory` 的 bots 列表配置账号，可混用 WS/Webhook；业务服务在所有账号间共享。
 - `ctx.client` 只用于本次执行；后台服务不保存旧 Context，也不直接注入 QQClient/QQApi。
 - 处理器中调用后台发送服务时，传递 `ctx.signal` 并 await 结果。
-- 完整实现见 [通知模块](../assets/notifications-module.ts) 与 [双账号测试](../assets/notifications-module.test.ts)。
+- [通知模块](../assets/notifications-module.ts) 与 [双账号测试](../assets/notifications-module.test.ts) 演示单发、广播和逐项暂停。示例只修改传入的订阅对象。生产应用按账号与群持久化暂停状态，复核权限与订阅意愿后再恢复。
+
+## 选择发送方式
+
+- 被动回复使用入站消息或事件的引用，默认优先调度。出站并发耗尽时仍会等待，容量不足可报 `QUEUE_FULL` 或 `RESOURCE_LIMIT`。同一条消息上的多次回复还会串行发送。
+- `MessageSender.sendMessage` 和 `broadcast` 默认使用 `passive: 'prefer'`。群内有可用窗口时先复用，窗口默认 59 分钟，每条消息默认最多 5 次。机器人发言不会建立窗口。
+- 明确要发主动通知时用 `{ passive: 'never' }`，如上面的通知模块。处理器里的 `ctx.send()` 也走主动发送。只允许被动发送时选 `'only'`，没有窗口且未设置 TTL 时会立即过期，需要等待时明确传入 `ttlMs`。
+- 主动发送的框架默认上限为每账号每分钟 55 次。根据账号认证、单群配额和 [QQ 群消息规则](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html) 调整 `outbound.active.maxPerMinute`，必要时另做单群限流。
 
 ## 保存通知地址
 
@@ -34,6 +41,12 @@
 
 - 在 `onApplicationReady` 建立连接或启动任务，在 `onApplicationStopping` 停止新增任务并清理。
 - 业务管理断线重试、取消、去重，以及通知是否需要持久化。
-- 批量广播优先使用 `MessageSender.broadcast(recipients, message, { priority, passive, ttlMs, onItemResult })`，由框架按机器人并行限速（默认每机器人 55/分钟）并自动复用群内 59 分钟被动窗口（自动忽略群内其他机器人发言）；需要按群定制文案时将 `message` 传为 `(recipient) => MessageInput`。
+- 批量广播使用 `sender.broadcast(recipients, message, { priority, passive, ttlMs, signal, onItemResult })`。按群定制文案时将 message 传为同步的 `(recipient) => MessageInput`。
 - 单账号 stop/start 不重建共享服务；应用 degraded 时检查各账号状态。
-- QQ 主动发送受权限和配额限制，且官方已停用 `GROUP_MSG_RECEIVE`/`GROUP_MSG_REJECT` 事件：可通过 `bots.get(appId).client.getGroupBotState(groupId)`（官方限频 30 QPM/机器人，需按账号低速节流）查询群内主动消息开关与收消息设置，并结合 `onItemResult` 错误码（如 `11293`/`40034101` 非群成员、`40034105` 关闭主动消息）做订阅闭环清理。
+
+## 订阅状态与发送失败
+
+- QQ [事件订阅清单](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/payload.html) 列出 `GROUP_MSG_RECEIVE` 和 `GROUP_MSG_REJECT`。按账号能力和实际投递处理，不能从未收到事件推断用户的通知偏好。接到关闭通知时暂停发送，重新开启后仍要核对业务订阅。
+- `bots.get(appId).client.getGroupBotState(groupId)` 返回 `allowProactiveMsg`，以及可选的 `recvMsgSetting`、`memberRole`、`memberOpenId`、`joinedAt` 等。[该接口](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_bot_state.get.html) 标注 30 QPM 及白名单限制。查询失败时保留订阅，避免逐条广播前重复查询。
+- 广播 Promise 兑现仍可能有逐项失败。检查结果的 `failed`、`expired`、`cancelled` 和 `failures`。在 `onItemResult(item)` 中，`item.status === 'sent'` 可读 `item.delivery`（active 或 passive）及 `item.result.status`。遇到 `pending-audit` 要等待审核结果。
+- 失败项先区分过期、取消与发送失败。对 `item.error instanceof QQApiError`，用 `String(item.error.qqCode)` 兼容数字与字符串。按账号和群处理，`40034101` 等非群成员错误应核实入群状态，`40034105` 表示主动发送无权限，先暂停并检查权限。未知错误、限流或一次发送失败都不足以永久删除订阅。见 [错误排查](testing.md#处理-qq-接口错误)。

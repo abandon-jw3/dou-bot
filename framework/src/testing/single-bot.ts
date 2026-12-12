@@ -78,15 +78,6 @@ export class SingleTestApplication implements TestApplication {
   get dispatcher() {
     return this.application.dispatcher;
   }
-  get http() {
-    return this.runtime.http;
-  }
-  get tokens() {
-    return this.runtime.tokens;
-  }
-  get transport() {
-    return this.runtime.transport;
-  }
   get client() {
     return this.application.bots.get(this.appId).client;
   }

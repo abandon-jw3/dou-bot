@@ -10,7 +10,7 @@ import { ErrorReporter } from '../src/core/logging.js';
 import { createMultiTestApplication } from '../src/testing/index.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { MemoryPersistence } from '../src/testing/memory-persistence.js';
-import { deferred, until } from './helpers.js';
+import { until } from './helpers.js';
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -84,7 +84,7 @@ await test('message and button targets remain serializable addresses when client
 
 await test("bulk cancellation releases pending messages and preserves another account's progress", async () => {
   const queue = new OutboundQueue({ concurrency: 1, queueCapacity: 4000, queueMaxBytes: 8000 });
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const seen: number[] = [];
   const first = queue.run('a', 1, () => gate.promise);
   const signals = Array.from({ length: 3000 }, () => new AbortController());
@@ -222,7 +222,7 @@ await test('a failed start finishes its cleanup before another start can replace
   class Root {}
   let builds = 0;
   let starts = 0;
-  const cleanup = deferred<void>();
+  const cleanup = Promise.withResolvers<void>();
   const fixture = createFixtures({});
   const app = await Application.create(
     Root,
@@ -271,7 +271,7 @@ await test('a failed start finishes its cleanup before another start can replace
 });
 
 await test('ordered image replies retain the bytes captured at each call while earlier sends are pending', async () => {
-  const first = deferred<Response>();
+  const first = Promise.withResolvers<Response>();
   const uploads: string[] = [];
   let waiting = false;
   @Controller()
@@ -327,7 +327,7 @@ await test('ordered image replies retain the bytes captured at each call while e
 });
 
 await test('an overloaded account waits for shared capacity and wakes when another account frees it', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   @Controller()
   class Commands {
     @Command('hold') async hold() {
@@ -377,8 +377,8 @@ await test('background acknowledgments remain managed across token refresh and a
   @Module({})
   class Root {}
   let tokenCalls = 0;
-  const token = deferred<Response>();
-  const first = deferred<Response>();
+  const token = Promise.withResolvers<Response>();
+  const first = Promise.withResolvers<Response>();
   const seen: string[] = [];
   const fixture = createFixtures({
     respond: (r) => {

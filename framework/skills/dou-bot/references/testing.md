@@ -34,7 +34,8 @@ await test('查询命令解析参数', async (t) => {
 - 工具替代 QQ 网络和框架持久化，无需真实 QQ 凭证或外置数据库；若业务服务注入 `SqliteDatabase`，测试夹具会自动提供独立的内存 `:memory:` SQLite 实例并在 `app.close()` 时回收。
 - PostgreSQL 业务 SQL、HTTP、外部 WS 仍需通过 DI 替换；测试工具不会自动拦截任意外部请求。
 - messages 检查发送目标和内容，mutes 检查群成员禁言操作（默认内置有状态内存禁言模拟，POST `add`/`update`/`del` 后可直接用 `getGroupMuteState` 查到最新状态），acknowledgments 检查按钮确认，errors 检查错误。
-- 用 respond 返回受控 QQ HTTP 响应，可验证发送失败。
+- `respond(request)` 收到 `method`、`url`（URL 对象）、`body`、`headers`。只拦截目标接口，其他请求返回 `undefined`，让内置令牌和其余模拟接口继续工作。返回自定义响应的请求不会写入内置模拟记录。
+- 例如令 `request.method === 'POST' && request.url.pathname.endsWith('/restrict_chat_setting')` 时返回 `Response.json({ err_code: 40001, message: 'denied', trace_id: 'fixture' }, { status: 403 })`。检查 `errors`、用户反馈与 `mutes`。模拟成功写入后查询失败时只拦截 GET。见 [禁言与解禁测试](../assets/moderation-module.test.ts)。
 
 ## 按业务选择覆盖范围
 
@@ -46,25 +47,36 @@ await test('查询命令解析参数', async (t) => {
 
 每条新事件使用不同 ID，只在测试重复投递时复用。常用事件字段：
 
-| 场景     | 数据                                                                                                                                                 |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 私聊     | C2C_MESSAGE_CREATE；d.id、d.author.user_openid、d.content                                                                                            |
-| 群聊     | GROUP_MESSAGE_CREATE 或 GROUP_AT_MESSAGE_CREATE；另带 d.group_openid、d.author.member_openid                                                         |
-| 群角色   | 当前消息 d.author.member_role：member/admin/owner，也覆盖缺失情况                                                                                    |
-| 群按钮   | INTERACTION_CREATE；顶层 `id`（被动回复 `event_id`）、d.id、chat_type:1、group_openid、group_member_openid、data.resolved.button_id/button_data      |
-| 私聊按钮 | INTERACTION_CREATE；顶层 `id`（被动回复 `event_id`）、chat_type:2、user_openid 及对应按钮数据                                                        |
-| 群员退群 | GROUP_MEMBER_REMOVE；d.group_openid、d.member_openid（框架自动删除对应 `GroupMembers` 缓存；无业务 `@On` 时 `dispatch` 后需 `await flush()` 再断言） |
+| 场景     | 数据                                                                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 私聊     | C2C_MESSAGE_CREATE；d.id、d.author.user_openid、d.content                                                                                              |
+| 群聊     | GROUP_MESSAGE_CREATE 或 GROUP_AT_MESSAGE_CREATE；另带 d.group_openid、d.author.member_openid                                                           |
+| 群角色   | 当前消息 d.author.member_role：member/admin/owner，也覆盖缺失情况                                                                                      |
+| 群按钮   | INTERACTION_CREATE，顶层 `id`、`d.id`、`d.chat_type: 1`、`d.group_openid`、`d.group_member_openid`、`d.data.resolved.button_id` 和可选的 `button_data` |
+| 私聊按钮 | INTERACTION_CREATE，顶层 `id`、`d.id`、`d.chat_type: 2`、`d.user_openid`、`d.data.resolved.button_id` 和可选的 `button_data`                           |
+| 群员退群 | GROUP_MEMBER_REMOVE；d.group_openid、d.member_openid（框架自动删除对应 `GroupMembers` 缓存；无业务 `@On` 时 `dispatch` 后需 `await flush()` 再断言）   |
+
+- 群成员提及测试同时提供 `d.content` 中的 `<@target>` 和 `d.mentions: [{ member_openid: 'target', scope: 'single', bot: false, member_role: 'member' }]`。覆盖全体提及、多目标、缺角色、引用只有索引等情况。
+- 按钮的 `d.id` 用于 ACK，顶层 `id` 用于被动回复。分别断言 `acknowledgments[0]?.interactionId` 与 `messages.at(-1)?.payload.event_id`。动态令牌取自上条消息的 `payload.keyboard?.content.rows[0]?.buttons[0]?.action.data`。验证超时、重放、跨账号和越权时未执行操作，不能只检查 ACK。
+- 回放 Webhook 日志时先区分日志外层和事件本体。测试夹具接收包含 `op/t/d` 的完整事件，不能用截断预览。构造脱敏样本时移除令牌和真实 URL，保持身份映射一致。重序列化后本地重新签名只能验证本地流程。
 
 ## 测试多账号和追问
 
 - 多账号用 `createMultiTestApplication(root, { bots: [{ appId: 'a' }, { appId: 'b' }] })`。
 - `createTestApplication` 与 `createMultiTestApplication` 同样支持 `providers`、`middlewares`、`onHandlerError` 和 `groupMembers`（与生产入口一致）。
-- dispatch/enqueue 的第一个参数为 appId；检查 messages 中的 appId 与 target，确保发送方正确。
+- 单账号用 `bot.dispatch(payload)` 或 `bot.enqueue(payload)`，多账号用 `h.dispatch(appId, payload)` 或 `h.enqueue(appId, payload)`。多账号的 messages 和 mutes 在记录顶层带 appId。只有多账号夹具接受 `outbound` 配置。
+- 两种测试夹具都默认关闭主动发送限速。模拟生产时在多账号夹具中按实际配置传入 `outbound: { active: { maxPerMinute: 55 } }`。通过 `payload.msg_id` 或广播结果的 `delivery` 区分群被动复用与主动发送。
 - 验证同事件 ID 按账号隔离，以及停止一个账号后另一个仍工作；见 [通知测试](../assets/notifications-module.test.ts)。
 - `createTestApplication` 是单账号测试视图；其中 app.client 是测试便利入口，不是生产 Application 的成员。
 - 追问用 enqueue 发起 → 等问题出现在 messages → enqueue 回答 → 等 done/flush → 关闭应用。
 - 不要先 await 发起命令的 dispatch，否则它还在等尚未发送的回答；见 [附件测试](../assets/attachments-module.test.ts)。
 - 仅触发框架内部观察的事件（未命中命令/附件的普通群消息学习群路由与活跃成员、无业务 `@On` 的 `GROUP_MEMBER_REMOVE`）`dispatch` 返回 `'ignored'` 且不等待后台落库，断言 `GroupMembers` 或 `GroupRoutes` 前需 `await bot.flush()`（多账号为 `await h.flush()`）。
+
+## 处理 QQ 接口错误
+
+- HTTP 成功仍可能有 QQ 业务错误。捕获 `QQApiError` 时区分框架分类 `error.code === 'QQ_API'`、平台码 `error.qqCode`、HTTP 状态 `error.httpStatus` 和链路标识 `error.traceId`。后三者可能缺失，平台码可以是数字或字符串。
+- [QQ 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 使用 `err_code` 和 `trace_id`，[凭证接口](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/access-token.html) 也可能返回 `code`。已发布的 2.2.0 普通 API 只解析 `code` 与响应头 `X-Tps-Trace-Id`。含兼容修复的构建优先采用非零 `err_code`，否则检查 `code`。追踪 ID 优先取响应头，缺失时读正文。核对应用实际安装包，尤其是返回 void 的写操作。
+- 测试只用 `err_code` 的 HTTP 200 时，断言写操作拒绝并保留平台码。广播同时检查 `onItemResult` 与 `failures`。不能根据错误文案或缺失的错误码自动重试写入、永久退订。
 
 ## 按症状排查
 
@@ -81,7 +93,7 @@ await test('查询命令解析参数', async (t) => {
 | RESOURCE_LIMIT 或排队增长   | 请求是否迟迟未结束、等待数量与配置容量                                             |
 | 导出或配置类型不存在        | `npm ls dou-bot`、锁文件与实际安装包声明                                           |
 
-记录错误阶段、错误码和必要的 QQ trace；回复聊天用户时使用可理解的说明，不回显凭证、原始事件或堆栈。
+记录错误阶段、错误码和必要的 QQ trace。不要输出原始事件、请求凭证、`message_scene.ext` 中的 `auth_token` 或堆栈。
 
 ## 验证真实收发
 

@@ -1,5 +1,10 @@
-import { Command, Controller, Ctx, Injectable, MessageSender, Module } from 'dou-bot';
-import type { BotTarget, MessageContext } from 'dou-bot';
+import { Command, Controller, Ctx, Injectable, MessageSender, Module, QQApiError } from 'dou-bot';
+import type { BotTarget, BroadcastResult, GroupTarget, MessageContext } from 'dou-bot';
+
+export interface Subscription {
+  target: GroupTarget;
+  paused: boolean;
+}
 
 @Injectable()
 export class Notifications {
@@ -7,7 +12,35 @@ export class Notifications {
 
   // 外部 WS、定时任务传入业务保存的完整地址，不复用处理器的 Context。
   async send(target: BotTarget, text: string, signal?: AbortSignal): Promise<void> {
-    await this.sender.sendMessage(target, text, signal ? { signal } : undefined);
+    await this.sender.sendMessage(target, text, {
+      passive: 'never',
+      ...(signal ? { signal } : {}),
+    });
+  }
+
+  broadcast(
+    groups: readonly Subscription[],
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<BroadcastResult> {
+    return this.sender.broadcast(
+      groups.filter((group) => !group.paused),
+      text,
+      {
+        passive: 'never',
+        ...(signal ? { signal } : {}),
+        onItemResult(item) {
+          if (
+            item.status === 'failed' &&
+            item.error instanceof QQApiError &&
+            String(item.error.qqCode) === '40034105'
+          ) {
+            // 仅暂停受影响的账号和群。生产应用还应持久化状态并核实权限。
+            item.recipient.paused = true;
+          }
+        },
+      },
+    );
   }
 }
 

@@ -4,19 +4,24 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { Module, QQApiError, FrameworkError, image, markdown } from '../src/index.js';
 import type { QQMessagePayload, RequestOptions } from '../src/index.js';
 import { HttpRuntime } from '../src/qq/http.js';
-import { createHttpFixture as createTestApplication } from './http-fixture.js';
-import { createTestApplication as createManagedApplication } from '../src/testing/index.js';
-import { deferred, resolveOptions, serve } from './helpers.js';
+import { createTestApplication, type TestOptions } from '../src/testing/index.js';
+import { resolveOptions, serve } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 
 @Module({})
 class Root {}
 
+// Token tests need the HTTP API before start() performs the initial authentication.
+async function createHttpFixture(options: TestOptions) {
+  const { app } = await createTestApplication(Root, options);
+  return { api: (app as Application).runtime.rawClient.api, close: () => app.close() };
+}
+
 await test('concurrent requests share token acquisition and use the expected QQ headers', async () => {
-  const token = deferred<Response>();
+  const token = Promise.withResolvers<Response>();
   let acquisitions = 0;
   const headers: Headers[] = [];
-  const harness = await createTestApplication(Root, {
+  const harness = await createHttpFixture({
     respond: (request) => {
       if (request.url.pathname === '/app/getAppAccessToken') {
         acquisitions++;
@@ -29,8 +34,8 @@ await test('concurrent requests share token acquisition and use the expected QQ 
     },
   });
   try {
-    const self = harness.app.client.getSelf();
-    const gateway = harness.app.client.api.getGateway();
+    const self = harness.api.getSelf();
+    const gateway = harness.api.getGateway();
     token.resolve(Response.json({ access_token: 'fixture-shared', expires_in: '7200' }));
     await Promise.all([self, gateway]);
     assert.equal(acquisitions, 1);
@@ -42,13 +47,13 @@ await test('concurrent requests share token acquisition and use the expected QQ 
       ),
     );
   } finally {
-    await harness.app.close();
+    await harness.close();
   }
 });
 
 await test('origin escapes are rejected before credentials or HTTP requests are issued', async () => {
   let calls = 0;
-  const harness = await createTestApplication(Root, {
+  const harness = await createHttpFixture({
     respond: () => {
       calls++;
       return undefined;
@@ -63,13 +68,13 @@ await test('origin escapes are rejected before credentials or HTTP requests are 
       '/bad\npath',
     ]) {
       await assert.rejects(
-        harness.app.client.api.request('GET', path),
+        harness.api.request('GET', path),
         (error: unknown) => error instanceof FrameworkError && error.code === 'CONFIG',
       );
     }
     assert.equal(calls, 0);
   } finally {
-    await harness.app.close();
+    await harness.close();
   }
 });
 
@@ -78,12 +83,13 @@ await test('HTTP success with QQ business failure still rejects and response tra
     respond: (request) =>
       request.url.pathname.endsWith('/messages')
         ? Response.json(
-            { code: 123, message: 'fixture failure' },
+            { code: 123, err_code: '0', message: 'fixture failure', trace_id: 'body-trace' },
             { headers: { 'x-tps-trace-id': 'trace-fixture' } },
           )
         : undefined,
   });
   try {
+    await harness.app.start();
     await assert.rejects(
       harness.app.client.sendMessage({ scene: 'private', userId: 'u' }, 'hello'),
       (error: unknown) =>
@@ -95,6 +101,42 @@ await test('HTTP success with QQ business failure still rejects and response tra
   } finally {
     await harness.app.close();
   }
+});
+
+await test('HTTP 200 err_code rejects a write, redacts the trace and invalidates only the failed token', async (t) => {
+  let tokens = 0;
+  let writes = 0;
+  const h = await createTestApplication(Root, {
+    respond({ url }) {
+      if (url.pathname === '/app/getAppAccessToken')
+        return Response.json({ access_token: `token-${++tokens}`, expires_in: 7200 });
+      if (url.pathname.endsWith('/restrict_chat_setting')) {
+        writes++;
+        return Response.json({
+          code: 0,
+          err_code: '11244',
+          message: 'expired token-1',
+          trace_id: 'id-token-1',
+        });
+      }
+      if (url.pathname === '/ok') return Response.json({ err_code: 0, trace_id: 'body-only' });
+      return undefined;
+    },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  await assert.rejects(h.app.client.unmuteGroupMember('group', 'member'), {
+    name: 'QQApiError',
+    httpStatus: 200,
+    qqCode: '11244',
+    message: 'expired [redacted]',
+    traceId: 'id-[redacted]',
+  });
+  assert.equal(writes, 1);
+  const ok = await h.app.client.api.request('GET', '/ok');
+  assert.equal(tokens, 2);
+  assert.equal(ok.traceId, 'body-only');
+  assert.deepEqual(ok.data, { err_code: 0, trace_id: 'body-only' });
 });
 
 await test('redirects, non-JSON send responses, and oversized responses are rejected', async () => {
@@ -115,6 +157,7 @@ await test('redirects, non-JSON send responses, and oversized responses are reje
       },
     });
     try {
+      await harness.app.start();
       await assert.rejects(
         harness.app.client.sendMessage({ scene: 'private', userId: 'u' }, 'hello'),
       );
@@ -127,7 +170,7 @@ await test('redirects, non-JSON send responses, and oversized responses are reje
 
 await test('an aborted request does not get silently retried', async () => {
   let sends = 0;
-  const entered = deferred<void>();
+  const entered = Promise.withResolvers<void>();
   const harness = await createTestApplication(Root, {
     respond: (request) => {
       if (!request.url.pathname.endsWith('/messages')) return undefined;
@@ -138,6 +181,7 @@ await test('an aborted request does not get silently retried', async () => {
   });
   const cancellation = new AbortController();
   try {
+    await harness.app.start();
     const request = harness.app.client.sendMessage({ scene: 'private', userId: 'u' }, 'hello', {
       signal: cancellation.signal,
     });
@@ -159,6 +203,7 @@ await test('message auditing and uploaded image scope are explicit', async () =>
         : undefined,
   });
   try {
+    await harness.app.start();
     const result = await harness.app.client.sendMessage(
       { scene: 'private', userId: 'u' },
       markdown('**fixture**'),
@@ -188,6 +233,7 @@ await test('message auditing and uploaded image scope are explicit', async () =>
 await test('contradictory raw reply references are refused without sending', async () => {
   const harness = await createTestApplication(Root);
   try {
+    await harness.app.start();
     await assert.rejects(
       harness.app.client.api.sendPrivateMessage('u', {
         msg_type: 0,
@@ -218,8 +264,10 @@ await test('native fetch never follows token or API redirects to another origin'
     targetRequests++;
     response.end('{}');
   });
+  const paths: string[] = [];
   let redirectToken = true;
   const origin = await serve((request, response) => {
+    paths.push(request.url!);
     request.resume();
     if (!redirectToken && request.url === '/app/getAppAccessToken') {
       response.setHeader('content-type', 'application/json');
@@ -239,11 +287,12 @@ await test('native fetch never follows token or API redirects to another origin'
         logger: { debug() {}, info() {}, warn() {}, error() {} },
       });
       try {
-        await assert.rejects(app.client.getSelf());
+        await assert.rejects(app.runtime.rawClient.api.getSelf());
       } finally {
         await app.close();
       }
     }
+    assert.deepEqual(paths, ['/app/getAppAccessToken', '/app/getAppAccessToken', '/users/@me']);
     assert.equal(targetRequests, 0);
   } finally {
     await origin.close();
@@ -253,7 +302,7 @@ await test('native fetch never follows token or API redirects to another origin'
 
 await test('HTTP decoding preserves views, split UTF-8, BOM and isolation after malformed responses', async () => {
   const encoder = new TextEncoder();
-  const pending = deferred<Response>();
+  const pending = Promise.withResolvers<Response>();
   const bodies = [
     Promise.resolve(new Response(encoder.encode('unused天气🌧unused').subarray(6, -6))),
     Promise.resolve(new Response(new Uint8Array([0xe5, 0xa4]))),
@@ -322,12 +371,12 @@ await test('HTTP single-chunk path still checks actual bytes despite a smaller C
 });
 
 await test('API calls retain their original cancellation signal while awaiting a shared token', async () => {
-  const token = deferred<Response>();
-  const entered = deferred<void>();
+  const token = Promise.withResolvers<Response>();
+  const entered = Promise.withResolvers<void>();
   const original = new AbortController();
   const replacement = new AbortController();
   const options: RequestOptions = { signal: original.signal };
-  const h = await createTestApplication(Root, {
+  const h = await createHttpFixture({
     respond(request) {
       if (request.url.pathname.endsWith('/app/getAppAccessToken')) return token.promise;
       entered.resolve();
@@ -335,7 +384,7 @@ await test('API calls retain their original cancellation signal while awaiting a
     },
   });
   let failure: unknown;
-  const finished = h.app.client.api.getSelf(options).then(
+  const finished = h.api.getSelf(options).then(
     () => {},
     (error: unknown) => {
       failure = error;
@@ -351,14 +400,14 @@ await test('API calls retain their original cancellation signal while awaiting a
   } finally {
     replacement.abort();
     await finished;
-    await h.app.close();
+    await h.close();
   }
 });
 
 await test('image sends retain cancellation across upload and send even if caller reuses its options object', async () => {
-  const upload = deferred<Response>();
-  const uploading = deferred<void>();
-  const sending = deferred<void>();
+  const upload = Promise.withResolvers<Response>();
+  const uploading = Promise.withResolvers<void>();
+  const sending = Promise.withResolvers<void>();
   const original = new AbortController();
   const replacement = new AbortController();
   const options: RequestOptions = { signal: original.signal };
@@ -375,6 +424,7 @@ await test('image sends retain cancellation across upload and send even if calle
       return undefined;
     },
   });
+  await h.app.start();
   let failure: unknown;
   const finished = h.app.client
     .sendMessage({ scene: 'private', userId: 'user' }, image(new Uint8Array([1, 2, 3])), options)
@@ -403,7 +453,7 @@ await test('HTTP 401 invalidates cached access tokens and JSON bodies serialize 
   let acquisitions = 0;
   let shouldRejectToken = true;
   let capturedBody: unknown;
-  const h = await createManagedApplication(Root, {
+  const h = await createTestApplication(Root, {
     respond(request) {
       if (request.url.pathname === '/app/getAppAccessToken') {
         acquisitions++;

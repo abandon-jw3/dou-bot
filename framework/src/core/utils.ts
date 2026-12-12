@@ -11,8 +11,6 @@ export const isType = (value: unknown): value is Type =>
   typeof value === 'function' && isObject(value.prototype);
 export const tokenName = (token: InjectionToken): string =>
   typeof token === 'function' ? token.name || '(anonymous class)' : String(token);
-export const own = (object: object, key: PropertyKey): boolean =>
-  Object.prototype.hasOwnProperty.call(object, key);
 
 export function hasControlCharacters(value: string, includeSpace = false): boolean {
   for (let index = 0; index < value.length; index++) {
@@ -73,6 +71,26 @@ export function bounded<T>(
       (error: unknown) => settle(() => reject(errorOf(error))),
     );
   });
+}
+
+export async function waitUntilIdle(
+  waiters: Set<() => void>,
+  isIdle: () => boolean,
+  deadline: number,
+  clock: Clock,
+): Promise<void> {
+  if (isIdle()) return;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const check = () => {
+    if (isIdle()) resolve();
+  };
+  waiters.add(check);
+  try {
+    if (deadline === Infinity) await promise;
+    else await bounded(promise, deadline, undefined, clock);
+  } finally {
+    waiters.delete(check);
+  }
 }
 
 export function throwIfAborted(signal: AbortSignal): void {

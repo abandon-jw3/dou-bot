@@ -1,7 +1,7 @@
 import type { RequestOptions } from '../contracts.js';
 import type { ResolvedOptions } from '../core/config.js';
 import { FrameworkError } from '../core/errors.js';
-import { bounded } from '../core/utils.js';
+import { bounded, isRecord, waitUntilIdle } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
@@ -21,6 +21,25 @@ function operation(url: string): DiagnosticsOperation {
 }
 
 const httpTimeoutError = () => new FrameworkError('TRANSPORT', 'QQ HTTP request timed out');
+
+/** QQ may return a business error with HTTP 200, including on token requests. */
+export function decodeQQResponse(response: Response, text: string) {
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    data = text;
+  }
+  const body = isRecord(data) ? data : undefined;
+  // A zero in one format must not mask a failure in the other.
+  const current = body?.err_code;
+  const code = current === undefined || current === 0 || current === '0' ? body?.code : current;
+  const traceId =
+    response.headers.get('x-tps-trace-id') ||
+    (typeof body?.trace_id === 'string' && body.trace_id.trim() ? body.trace_id : undefined);
+  const failed = !response.ok || (code !== undefined && code !== 0 && code !== '0');
+  return { data, code, traceId, failed };
+}
 
 export type FetchPort = typeof globalThis.fetch;
 export class HttpRuntime {
@@ -128,22 +147,8 @@ export class HttpRuntime {
   beginDrain(): void {
     this.state = 'draining';
   }
-  async drain(deadline: number): Promise<void> {
-    if (!this.requests.size) return;
-    let done!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      done = resolve;
-    });
-    const check = () => {
-      if (!this.requests.size) done();
-    };
-    this.waiters.add(check);
-    try {
-      check();
-      await bounded(pending, deadline, undefined, this.clock);
-    } finally {
-      this.waiters.delete(check);
-    }
+  drain(deadline: number): Promise<void> {
+    return waitUntilIdle(this.waiters, () => !this.requests.size, deadline, this.clock);
   }
   close(): void {
     this.state = 'closed';

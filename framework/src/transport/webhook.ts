@@ -4,7 +4,7 @@ import type { ResolvedOptions, ResolvedWebhookTransport } from '../core/config.j
 import type { Execution } from '../core/execution.js';
 import type { ErrorReporter } from '../core/logging.js';
 import { FrameworkError } from '../core/errors.js';
-import { bounded, hasControlCharacters, isRecord, own } from '../core/utils.js';
+import { bounded, hasControlCharacters, isRecord } from '../core/utils.js';
 import { isDispatch } from '../qq/normalize.js';
 import type { Transport } from './types.js';
 import { systemClock } from '../core/clock.js';
@@ -256,8 +256,9 @@ export class WebhookTransport implements Transport {
             return new HttpFailure(503);
           },
         );
-        measured?.end(valid && this.verifier.fresh(timestamp) ? 'success' : 'rejected');
-        if (!valid || !this.verifier.fresh(timestamp)) throw new HttpFailure(403);
+        const verified = valid && this.verifier.fresh(timestamp);
+        measured?.end(verified ? 'success' : 'rejected');
+        if (!verified) throw new HttpFailure(403);
       }
       // A close can race the crypto callback. A late result must never admit work.
       controller.signal.throwIfAborted();
@@ -269,7 +270,7 @@ export class WebhookTransport implements Transport {
       } catch {
         throw new HttpFailure(400);
       }
-      if (!isRecord(payload) || !own(payload, 'op') || !own(payload, 'd'))
+      if (!isRecord(payload) || !Object.hasOwn(payload, 'op') || !Object.hasOwn(payload, 'd'))
         throw new HttpFailure(400);
       measured?.end();
       if (signature === undefined && payload.op !== 13) throw new HttpFailure(403);

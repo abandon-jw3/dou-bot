@@ -7,7 +7,10 @@ export class Notifications {
 
   // 外部 WS、定时任务传入业务保存的完整地址，不复用处理器的 Context。
   async send(target: BotTarget, text: string, signal?: AbortSignal): Promise<void> {
-    await this.sender.sendMessage(target, text, signal ? { signal } : undefined);
+    await this.sender.sendMessage(target, text, {
+      passive: 'never',
+      ...(signal ? { signal } : {}),
+    });
   }
 }
 

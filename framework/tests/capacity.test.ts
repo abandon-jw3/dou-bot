@@ -6,7 +6,6 @@ import type { MessageContext, QQDispatch, Type } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { RuntimePorts } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
-import { deferred } from './helpers.js';
 
 function event(id: string, index = ''): QQDispatch {
   return {
@@ -86,7 +85,7 @@ await test('dedup eviction preserves completion order through churn, expiry and 
 
 await test('capacity snapshots explain rejection, isolate copies and aggregate queue/processing time', async () => {
   const clock = new FakeClock();
-  const gates = [deferred<void>(), deferred<void>()];
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let calls = 0;
   @Controller()
   class Commands {
@@ -173,7 +172,7 @@ await test('prompt suspension releases active time while resumption contributes 
 
 await test('byte, retained reply and active dedup limits report their distinct reasons', async () => {
   const clock = new FakeClock();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   @Controller()
   class Wait {
     @Command('run') async run(): Promise<void> {
@@ -256,7 +255,7 @@ await test('byte, retained reply and active dedup limits report their distinct r
 
 await test('button acknowledgment pressure is counted separately from handler queue pressure', async () => {
   const clock = new FakeClock();
-  const gate = deferred<Response>();
+  const gate = Promise.withResolvers<Response>();
   @Controller()
   class Buttons {
     @OnButton('run') run(): void {}
@@ -303,7 +302,7 @@ await test('button acknowledgment pressure is counted separately from handler qu
 
 await test('out-of-order completions and reactivated reply scopes retain the correct expiry and sequence', async () => {
   const clock = new FakeClock();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   const sequences: number[] = [];
   let first = true;
   @Controller()
@@ -358,7 +357,7 @@ await test('out-of-order completions and reactivated reply scopes retain the cor
   }
 });
 
-await test('steady expiry examines due records instead of scanning all retained cache entries', async () => {
+await test('at capacity only expired events release their dedup and reply slots', async () => {
   const clock = new FakeClock();
   @Controller()
   class Commands {
@@ -368,41 +367,28 @@ await test('steady expiry examines due records instead of scanning all retained 
   class Root {}
   const app = await create(Root, clock, {
     execution: {
-      dedupTtlMs: 10000,
-      replyScopeTtlMs: 10000,
-      dedupMaxEntries: 2000,
-      replyScopeMaxEntries: 2000,
+      concurrency: 1,
+      queueCapacity: 1,
+      dedupTtlMs: 100,
+      replyScopeTtlMs: 100,
+      dedupMaxEntries: 2,
+      replyScopeMaxEntries: 2,
     },
   });
   try {
-    for (let index = 0; index < 2000; index++) {
-      assert.equal(enqueue(app, `entry-${index}`).status, 'accepted');
-      await app.execution.idle();
-      await clock.advance(1);
-    }
-    let expiryReads = 0;
-    for (const name of ['dedup', 'scopes']) {
-      const entries: unknown = Reflect.get(app.execution, name);
-      assert.ok(entries instanceof Map);
-      for (const value of entries.values() as MapIterator<{ expiresAt: number }>) {
-        let expiry = value.expiresAt;
-        Object.defineProperty(value, 'expiresAt', {
-          get() {
-            expiryReads++;
-            return expiry;
-          },
-          set(next: number) {
-            expiry = next;
-          },
-        });
-      }
-    }
-    await clock.advance(8000);
+    assert.equal(enqueue(app, 'first').status, 'accepted');
+    await app.execution.idle();
+    await clock.advance(1);
+    assert.equal(enqueue(app, 'second').status, 'accepted');
+    await app.execution.idle();
+    assert.equal(enqueue(app, 'new').status, 'overloaded');
+    await clock.advance(99);
     assert.equal(enqueue(app, 'new').status, 'accepted');
     await app.execution.idle();
-    assert.ok(expiryReads <= 12, `expiry reads: ${expiryReads}`);
-    assert.equal(app.snapshot().capacity.replyScopes.size, 2000);
-    assert.equal(enqueue(app, 'entry-1').status, 'duplicate');
+    const { dedup, replyScopes } = app.snapshot().capacity;
+    assert.equal(dedup.size, 2);
+    assert.equal(replyScopes.size, 2);
+    assert.equal(enqueue(app, 'second').status, 'duplicate');
   } finally {
     await app.close();
   }

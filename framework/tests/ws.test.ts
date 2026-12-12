@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { Arg, Command, Controller, FrameworkError, Module } from '../src/index.js';
 import type { QQDispatch, WsTransportOptions } from '../src/index.js';
-import { deferred, qqServer, until } from './helpers.js';
+import { qqServer, until } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 
@@ -123,7 +123,7 @@ await test('missing heartbeat acknowledgments reconnect using RESUME without rep
 });
 
 await test('overload freezes the accepted cursor and blocks higher frames until capacity returns', async () => {
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   @Controller()
   class Waiter {
     @Command('wait') async wait(): Promise<string> {

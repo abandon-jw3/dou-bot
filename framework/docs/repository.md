@@ -21,13 +21,12 @@
 ```sh
 npm run install:all
 npm run check:all
-npm run docs:check
 npm --prefix website exec -- playwright install chromium
 npm run docs:test:browser
 ```
 
 - `install:all` 分别执行 `framework` 的 `npm ci --ignore-scripts` 和 `website` 的 `npm ci`。
-- `check:all` 先验证仓库布局、根清单、根 README 链接及共享文件格式，再运行两个工程的完整检查，不连接 QQ。
+- `check:all` 先验证仓库布局、根清单、根 README 链接及共享文件格式，再运行两个工程的完整检查，不连接 QQ。仅检查文档站时可运行 `npm run docs:check`。
 
 SDK 的构建、测试、覆盖率、消费者、源码示例、诊断和压测命令在 `framework/` 内执行：
 

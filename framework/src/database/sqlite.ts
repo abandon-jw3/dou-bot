@@ -1,7 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { StatementSync } from 'node:sqlite';
 import { SqliteDatabase } from '../contracts.js';
 import type { GroupMember, SqliteDatabaseOptions } from '../contracts.js';
 import { integer, keys } from '../core/config-validation.js';
@@ -202,21 +201,9 @@ function tryAsync<T>(run: () => T): Promise<T> {
   }
 }
 
-interface SqliteStatements {
-  readonly insertBot: StatementSync;
-  readonly observeRoute: StatementSync;
-  readonly candidates: StatementSync;
-  readonly lookup: StatementSync;
-  readonly upsertBinding: StatementSync;
-  readonly unbind: StatementSync;
-  readonly upsertMember: StatementSync;
-  readonly removeMember: StatementSync;
-  readonly getMember: StatementSync;
-  readonly countMembers: StatementSync;
-  readonly pruneMembers: StatementSync;
-}
+type SqliteStatements = ReturnType<typeof compileStatements>;
 
-function compileStatements(db: DatabaseSync): SqliteStatements {
+function compileStatements(db: DatabaseSync) {
   return {
     insertBot: db.prepare('INSERT OR IGNORE INTO dou_bot_bots (app_id) VALUES (?)'),
     observeRoute: db.prepare(
@@ -274,7 +261,6 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
   private connection: DatabaseSync | undefined;
   private statements: SqliteStatements | undefined;
   private closed = false;
-  private ready = false;
   private readonly txState = { depth: 0, seq: 0 };
 
   constructor(private readonly settings: SqliteSettings) {
@@ -291,8 +277,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
   }
 
   private assertReady(): DatabaseSync {
-    if (this.closed || !this.ready || !this.connection)
-      throw new FrameworkError('INVALID_STATE', 'Database is not available');
+    if (!this.connection) throw new FrameworkError('INVALID_STATE', 'Database is not available');
     return this.connection;
   }
 
@@ -304,7 +289,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
   open(): Promise<void> {
     if (this.closed)
       return Promise.reject(new FrameworkError('INVALID_STATE', 'Database is closed'));
-    if (this.ready) return Promise.resolve();
+    if (this.connection) return Promise.resolve();
     return tryAsync(() => {
       const db = openConnection(this.settings);
       try {
@@ -320,17 +305,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
         }
         throw error;
       }
-      if (this.closed) {
-        this.statements = undefined;
-        try {
-          db.close();
-        } catch {
-          // Ignore close error on already-closed store.
-        }
-        throw new FrameworkError('INVALID_STATE', 'Database is closed');
-      }
       this.connection = db;
-      this.ready = true;
     });
   }
 
@@ -468,13 +443,12 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
   }
 
   snapshot(): { readonly total: number; readonly idle: number; readonly waiting: number } {
-    const open = this.ready && !this.closed && this.connection !== undefined ? 1 : 0;
+    const open = this.connection ? 1 : 0;
     return Object.freeze({ total: open, idle: open, waiting: 0 });
   }
 
   close(): Promise<void> {
     this.closed = true;
-    this.ready = false;
     this.statements = undefined;
     const db = this.connection;
     this.connection = undefined;

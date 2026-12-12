@@ -56,7 +56,8 @@ for (const query of [
   'UseMiddleware',
   'ContextValue',
 ]) {
-  test(`本地搜索：${query}`, async ({ page }) => {
+  const tag = query === '二次输入' || query === 'UseGuards' ? [] : '@desktop-only';
+  test(`本地搜索：${query}`, { tag }, async ({ page }) => {
     await page.goto('./');
     await waitForClient(page);
     await page.getByRole('button', { name: '搜索文档' }).click();

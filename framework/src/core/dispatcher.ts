@@ -65,7 +65,6 @@ export class Dispatcher {
   private readonly middlewareChecks: (() => ContextMiddleware)[] = [];
   private readonly clock: Clock;
   private readonly cooldowns: CooldownStore;
-  private readonly acknowledge: 'auto' | 'manual' | ((appId: string) => 'auto' | 'manual');
   private readonly ignoreBots: boolean;
   private readonly onHandlerError: HandlerErrorHandler | undefined;
   private readonly errorHandlerTimeoutMs: number;
@@ -78,7 +77,6 @@ export class Dispatcher {
       clock?: Clock;
       cooldownMaxEntries?: number;
       errorHandlerTimeoutMs?: number;
-      acknowledge?: 'auto' | 'manual' | ((appId: string) => 'auto' | 'manual');
       ignoreBots?: boolean;
       middlewares?: readonly InjectionToken<ContextMiddleware>[];
       onHandlerError?: HandlerErrorHandler | undefined;
@@ -87,7 +85,6 @@ export class Dispatcher {
     this.clock = controls.clock ?? systemClock;
     this.cooldowns = new CooldownStore(controls.cooldownMaxEntries ?? 10000, this.clock);
     this.errorHandlerTimeoutMs = controls.errorHandlerTimeoutMs ?? 1000;
-    this.acknowledge = controls.acknowledge ?? 'auto';
     this.ignoreBots = controls.ignoreBots ?? true;
     this.onHandlerError = controls.onHandlerError;
     const appMiddlewares = (controls.middlewares ?? []).map((declaration) => {
@@ -194,8 +191,7 @@ export class Dispatcher {
   private async hint(task: EventTask, route: Route, message?: string | false): Promise<void> {
     if (
       task.event.kind === 'button' &&
-      (typeof this.acknowledge === 'function' ? this.acknowledge(task.appId) : this.acknowledge) ===
-        'manual' &&
+      task.manualAcknowledgment &&
       !task.controller.signal.aborted
     )
       task.ack(0, location(route)).catch(() => {});
@@ -417,9 +413,7 @@ export class Dispatcher {
       if (
         !invoked &&
         task.event.kind === 'button' &&
-        (typeof this.acknowledge === 'function'
-          ? this.acknowledge(task.appId)
-          : this.acknowledge) === 'manual' &&
+        task.manualAcknowledgment &&
         !task.controller.signal.aborted
       )
         task.ack(0, handler).catch(() => {});

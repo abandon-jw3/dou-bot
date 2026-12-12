@@ -1,3 +1,4 @@
+import type { HttpQQApi } from './api.js';
 import type { DefaultQQClient } from './client.js';
 import { QQApi, QQClient } from '../contracts.js';
 import type {
@@ -25,12 +26,12 @@ import type {
   UploadedImage,
 } from '../contracts.js';
 import type { ResolvedOptions } from '../core/config.js';
-import { OutboundQueue, parseSendControls } from '../core/outbound.js';
-import type { OutboundLanePriority } from '../core/outbound.js';
+import { OutboundQueue, prepareSendOptions } from '../core/outbound.js';
+import type { OutboundLanePriority, PreparedSendOptions } from '../core/outbound.js';
 import type { ActiveDispatchResult, ActiveOutboundScheduler } from '../core/active-scheduler.js';
 import type { Clock } from '../core/clock.js';
 import { errorOf, FrameworkError } from '../core/errors.js';
-import { copyReply, copyTarget, prepareMessage } from '../message/index.js';
+import { copyTarget, prepareMessage } from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import { isRecord } from '../core/utils.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
@@ -73,7 +74,7 @@ function jsonSnapshot<T>(value: T): { cloned: T; bytes: number } {
 }
 
 class ManagedQQApi extends QQApi {
-  readonly #raw: QQApi;
+  readonly #raw: HttpQQApi;
   readonly #observe: <T>(operation: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
   readonly #run: <T>(
     bytes: number,
@@ -86,7 +87,7 @@ class ManagedQQApi extends QQApi {
     options: RequestOptions,
   ) => Promise<T>;
   constructor(
-    raw: QQApi,
+    raw: HttpQQApi,
     observe: <T>(operation: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
     run: <T>(
       bytes: number,
@@ -284,12 +285,13 @@ class ManagedQQApi extends QQApi {
     this.#observe(() => {
       const options = optionsSnapshot(input);
       const validated = validateSetGroupMemberMutesPayload(payload);
-      const { cloned, bytes: bodyBytes } = jsonSnapshot(validated);
+      const bodyBytes = Buffer.byteLength(JSON.stringify(validated));
       const bytes =
         (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + bodyBytes + 128;
       return this.#run(
         bytes,
-        (signal) => this.#raw.setGroupMemberMutes(groupId, cloned, { ...options, signal }),
+        (signal) =>
+          this.#raw.setPreparedGroupMemberMutes(groupId, validated, { ...options, signal }),
         options,
       );
     }, input?.signal);
@@ -404,7 +406,9 @@ export class ManagedQQClient extends QQClient {
     return this.observe(() => {
       const target = this.target(targetInput);
       const message = prepareMessage(input, this.config.api.maxUploadBytes);
-      return this.sendManaged(target, message, options).then((dispatched) => dispatched.result);
+      if (!isRecord(options))
+        throw new FrameworkError('HANDLER_CONTRACT', 'Send options must be an object');
+      return this.sendPreparedMessage(target, message, options);
     }, options?.signal);
   }
   /** The event ledger already owns this snapshot and its errors. */
@@ -413,32 +417,18 @@ export class ManagedQQClient extends QQClient {
     message: PreparedMessage,
     options: SendOptions,
   ): Promise<SendResult> {
-    return this.sendManaged(target, message, options).then((dispatched) => dispatched.result);
+    return this.sendManaged(target, message, prepareSendOptions(options)).then(
+      (dispatched) => dispatched.result,
+    );
   }
   /** Dual-plane message dispatch shared by QQClient, EventTask, and MessageSender. */
   sendManaged(
-    targetInput: MessageTarget,
+    target: MessageTarget,
     message: PreparedMessage,
-    options: SendOptions = {},
+    controls: PreparedSendOptions,
     admitted = false,
   ): Promise<ActiveDispatchResult> {
-    if (!isRecord(options))
-      throw new FrameworkError('HANDLER_CONTRACT', 'Send options must be an object');
-    const target = this.target(targetInput);
-    const controls = parseSendControls(options);
-    const reply = copyReply(options.reply);
-    const {
-      reply: _reply,
-      priority: _priority,
-      passive: _passive,
-      ttlMs: _ttlMs,
-      ...rest
-    } = options;
-    void _reply;
-    void _priority;
-    void _passive;
-    void _ttlMs;
-    const requestOptions: RequestOptions = { ...rest };
+    const { reply, request: requestOptions } = controls;
     const callerSignal = requestOptions.signal;
     const effectiveAdmitted =
       admitted ||
@@ -452,7 +442,7 @@ export class ManagedQQClient extends QQClient {
         (signal) =>
           this.raw.sendPreparedMessage(target, message, { ...requestOptions, reply, signal }),
         requestOptions,
-        controls.hasExplicitPriority ? controls.priority : 'interactive',
+        controls.lane,
         effectiveAdmitted,
       ).then((result) => ({ result, delivery: 'passive' as const }));
     }
@@ -559,7 +549,10 @@ export class ManagedQQClient extends QQClient {
         128;
       return this.run(
         bytes,
-        (signal) => this.raw.deleteMessage(target, messageId, { ...copied, signal }),
+        (signal) =>
+          target.scene === 'group'
+            ? this.raw.api.deleteGroupMessage(id, messageId, { ...copied, signal })
+            : this.raw.api.deletePrivateMessage(id, messageId, { ...copied, signal }),
         copied,
       );
     }, options?.signal);
@@ -595,19 +588,24 @@ export class ManagedQQClient extends QQClient {
     changes: readonly GroupMemberMuteChange[],
     options?: RequestOptions,
   ): Promise<void> {
-    return this.observe(() => {
-      const copied = optionsSnapshot(options);
-      const prepared = prepareGroupMemberMutes(groupId, changes, this.clock.wallTime());
-      return this.run(
-        prepared.bytes,
-        (signal) =>
-          this.raw.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
-            ...copied,
-            signal,
-          }),
-        copied,
-      );
-    }, options?.signal);
+    return this.observe(() => this.changeMutes(groupId, changes, options), options?.signal);
+  }
+  private changeMutes(
+    groupId: string,
+    changes: readonly GroupMemberMuteChange[],
+    options?: RequestOptions,
+  ): Promise<void> {
+    const copied = optionsSnapshot(options);
+    const prepared = prepareGroupMemberMutes(groupId, changes, this.clock.wallTime());
+    return this.run(
+      prepared.bytes,
+      (signal) =>
+        this.raw.api.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
+          ...copied,
+          signal,
+        }),
+      copied,
+    );
   }
   override muteGroupMember(
     groupId: string,
@@ -623,21 +621,7 @@ export class ManagedQQClient extends QQClient {
         throw new FrameworkError('HANDLER_CONTRACT', 'Mute op must be add or update');
       const { op: _op, ...rest } = options ?? {};
       void _op;
-      const copied = optionsSnapshot(rest);
-      const prepared = prepareGroupMemberMutes(
-        groupId,
-        [{ op, userId, until }],
-        this.clock.wallTime(),
-      );
-      return this.run(
-        prepared.bytes,
-        (signal) =>
-          this.raw.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
-            ...copied,
-            signal,
-          }),
-        copied,
-      );
+      return this.changeMutes(groupId, [{ op, userId, until }], rest);
     }, options?.signal);
   }
   override unmuteGroupMember(
