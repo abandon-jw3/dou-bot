@@ -6,8 +6,6 @@
 
 准备 Node.js **24.21.0**、机器人的 AppID 和 AppSecret，以及 PostgreSQL（单机部署也可改用内置 SQLite，见 [数据库指南](./database.md)）。
 
-若 npm 尚未提供 2.2.1，请将下面的 `dou-bot@2.2.1` 替换为本地安装包路径。
-
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
