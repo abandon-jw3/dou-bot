@@ -2,7 +2,7 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
-**本页面向 dou-bot 2.2.1。**
+**npm 当前版本为 2.2.1。** 通配监听和群设置事件体类型需使用包含这些改动的构建。
 
 ## 功能
 
@@ -10,12 +10,13 @@
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | 多机器人     | 一个应用共享业务服务，每账号独立连接与主动限流（默认 55/分钟）、群被动窗口自动复用及 `MessageSender.broadcast()`；[指南](docs/multi-bot.md) |
 | 命令与参数   | Arg、Slot（先于 Arg）、Option、Rest、Route、多命令名与自动帮助；[指南](docs/command-parameters.md)                                          |
+| 原始事件     | `@On('事件名')` 监听指定事件，`@On('*')` [监听所有进入分发的事件](#监听原始事件)                                                            |
 | 按钮回调     | `@OnButton(string \| RegExp \| string[])`，直接返回消息或 `ctx.reply()` 被动回复（`event_id`）                                              |
 | 图片与文件   | 同条图片、追问收附件、自动处理上传；[指南](docs/command-parameters.md#附件参数)                                                             |
 | 消息按钮     | `keyboard(btns, 4)` 每行最多 4 个；`keyboard(btns, [2, 3])` 首行 2 个、后续每行最多 3 个                                                    |
 | 用户与群信息 | User、UserId、Group、GroupId、Role；[指南](docs/command-parameters.md#身份参数)                                                             |
 | 权限与冷却   | 内置限制、自定义 Guard、调用频率；[指南](docs/access-control.md)                                                                            |
-| 群管理与状态 | 查询机器人在群状态（`getGroupBotState`）与禁言状态，单人或批量禁言与解禁（`QQClient` / `QQApi`）                                            |
+| 群管理与状态 | [监听群设置变更](docs/multi-bot.md#监听群设置变更)、查询机器人在群状态（`getGroupBotState`）与禁言状态、单人或批量禁言与解禁                |
 | 多轮对话     | 等待下一条输入，支持超时与取消；[指南](docs/prompts.md)                                                                                     |
 | 上下文与模块 | 全局模块、`AppOptions.providers/middlewares/onHandlerError`；[指南](docs/context-middleware.md)                                             |
 | 数据库       | SQLite（内置）与 PostgreSQL、群地址路由、近 30 天群活跃成员（`GroupMembers`）；[指南](docs/database.md)                                     |
@@ -67,6 +68,19 @@ export class BotController {
 - Command 注册指令；Arg 读取参数；返回字符串自动回复。
 - 新增控制器时，在 AppModule 的 controllers 中注册。
 - 业务组织与完整入口见 [快速开始](https://abandon-jw3.github.io/dou-bot/guide/quick-start.html)。
+
+## 监听原始事件
+
+在已注册的控制器中添加以下方法，从 `dou-bot` 导入 `On`、`Ctx` 和类型 `QQEventContext`。
+
+```ts
+@On('*')
+observe(@Ctx() ctx: QQEventContext): void {
+  console.debug(ctx.eventName);
+}
+```
+
+框架先调用精确监听器，再调用通配监听器，然后执行匹配的业务处理器。只有单独的 `*` 具有通配含义。`ctx.raw.d` 默认为 `unknown`，读取前需检查结构。通配监听不会扩大 QQ 订阅范围，也不会再次收到已去重的事件或被 `prompt` 接收的回答。
 
 ## 主动发送与账号选择
 

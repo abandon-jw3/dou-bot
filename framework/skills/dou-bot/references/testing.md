@@ -58,6 +58,8 @@ await test('查询命令解析参数', async (t) => {
 
 - 群成员提及测试同时提供 `d.content` 中的 `<@target>` 和 `d.mentions: [{ member_openid: 'target', scope: 'single', bot: false, member_role: 'member' }]`。覆盖全体提及、多目标、缺角色、引用只有索引等情况。
 - 按钮的 `d.id` 用于 ACK，顶层 `id` 用于被动回复。分别断言 `acknowledgments[0]?.interactionId` 与 `messages.at(-1)?.payload.event_id`。动态令牌取自上条消息的 `payload.keyboard?.content.rows[0]?.buttons[0]?.action.data`。验证超时、重放、跨账号和越权时未执行操作，不能只检查 ACK。
+- 测试[群设置变更](multi-bot.md#监听群设置变更)时，用 `dispatch({ op: 0, t, d })` 投递变更前后的值。检查接收范围变化不会触发退订，主动开关的 `false` 能被保留，其他账号和群不受影响。
+- 测试[权限与角色](multi-bot.md#机器人管理员权限与角色)时，可在同一秒投递不同 ID 的权限变更和角色变更。验证一批 `changes` 中的开启和关闭都被处理，角色快照读取 `group_authorized`，并覆盖空快照及撤销管理员时省略快照的情况。
 - 回放 Webhook 日志时先区分日志外层和事件本体。测试夹具接收包含 `op/t/d` 的完整事件，不能用截断预览。构造脱敏样本时移除令牌和真实 URL，保持身份映射一致。重序列化后本地重新签名只能验证本地流程。
 
 ## 测试多账号和追问

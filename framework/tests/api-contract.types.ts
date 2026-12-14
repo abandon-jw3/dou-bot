@@ -75,6 +75,23 @@ function readContext(ctx: runtime.MessageContext, raw: runtime.QQEventContext): 
 }
 void readContext;
 
+function checkGroupBotChanges(
+  scope: runtime.QQEventContext<runtime.QQGroupBotRecvScopeChangeEvent>,
+  proactive: runtime.QQEventContext<runtime.QQGroupBotProactiveMsgChangeEvent>,
+  permissions: runtime.QQEventContext<runtime.QQGroupBotPermissionChangeEvent>,
+  role: runtime.QQEventContext<runtime.QQGroupMemberRoleChangeEvent>,
+): void {
+  // @ts-expect-error Observers read the original QQ settings without modifying them.
+  scope.raw.d.recv_msg_setting = 'all';
+  // @ts-expect-error The previous state is readonly too.
+  proactive.raw.d.previous_allow_proactive_msg = false;
+  // @ts-expect-error Changes are readonly, including the individual flags.
+  permissions.raw.d.changes[0]!.enabled = false;
+  // @ts-expect-error Snapshot entries expose group_authorized, not the delta flag.
+  void role.raw.d.admin_permissions?.[0]?.enabled;
+}
+void checkGroupBotChanges;
+
 // Parameter schemas: type-aligned defaults, bounds, and synchronous Slot rules.
 // @ts-expect-error Numeric arguments cannot use string defaults.
 runtime.Arg(0, { type: 'integer', default: '1' });

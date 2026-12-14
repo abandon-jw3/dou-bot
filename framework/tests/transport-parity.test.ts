@@ -17,6 +17,7 @@ import {
   Injectable,
   Images,
   Module,
+  On,
   OnButton,
   OnAttachment,
   Role,
@@ -40,6 +41,11 @@ import type {
   ContextMiddleware,
   MiddlewareContext,
   QQDispatch,
+  QQEventContext,
+  QQGroupBotPermissionChangeEvent,
+  QQGroupBotProactiveMsgChangeEvent,
+  QQGroupBotRecvScopeChangeEvent,
+  QQGroupMemberRoleChangeEvent,
   UserInfo,
 } from '../src/index.js';
 import { qqServer, serve, until } from './helpers.js';
@@ -66,6 +72,28 @@ async function parity(diagnostics: boolean): Promise<void> {
   class Commands {
     readonly calls: string[] = [];
     readonly identities: unknown[] = [];
+    readonly scopes: QQGroupBotRecvScopeChangeEvent[] = [];
+    readonly proactive: QQGroupBotProactiveMsgChangeEvent[] = [];
+    readonly permissions: QQGroupBotPermissionChangeEvent[] = [];
+    readonly roles: QQGroupMemberRoleChangeEvent[] = [];
+
+    @On('GROUP_BOT_RECV_SCOPE_CHANGE')
+    scopeChanged(@Ctx() ctx: QQEventContext<QQGroupBotRecvScopeChangeEvent>): void {
+      this.scopes.push(ctx.raw.d);
+    }
+    @On('GROUP_BOT_PROACTIVE_MSG_CHANGE')
+    proactiveChanged(@Ctx() ctx: QQEventContext<QQGroupBotProactiveMsgChangeEvent>): void {
+      this.proactive.push(ctx.raw.d);
+    }
+    @On('GROUP_BOT_PERMISSION_CHANGE')
+    permissionsChanged(@Ctx() ctx: QQEventContext<QQGroupBotPermissionChangeEvent>): void {
+      this.permissions.push(ctx.raw.d);
+    }
+    @On('GROUP_MEMBER_ROLE_CHANGE')
+    roleChanged(@Ctx() ctx: QQEventContext<QQGroupMemberRoleChangeEvent>): void {
+      this.roles.push(ctx.raw.d);
+    }
+
     identity(
       user: UserInfo,
       userId: string,
@@ -439,8 +467,13 @@ async function parity(diagnostics: boolean): Promise<void> {
   }
   try {
     await Promise.all(apps.map((app) => app.start()));
-    for (const [index, event] of events.entries()) {
-      wsBackend.sockets[0]?.send(JSON.stringify({ ...event, s: index + 2 }));
+    const identify = wsBackend.frames.find(({ frame }) => frame.op === 2)?.frame.d as {
+      intents: number;
+    };
+    assert.ok(identify.intents & (1 << 25), 'WS must subscribe to GROUP_AND_C2C_EVENT by default');
+    let sequence = 2;
+    const dispatchBoth = async (event: QQDispatch) => {
+      wsBackend.sockets[0]?.send(JSON.stringify({ ...event, s: sequence++ }));
       const body = JSON.stringify(event, null, 2);
       const timestamp = String(Math.floor(Date.now() / 1000));
       const response = await fetch(host.url + '/qq', {
@@ -455,8 +488,66 @@ async function parity(diagnostics: boolean): Promise<void> {
       });
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { op: 12, d: {} });
+    };
+    for (const [index, event] of events.entries()) {
+      await dispatchBoth(event);
       await until(() => backends.every((backend) => backend.messages.length === index + 1));
     }
+
+    const group = {
+      timestamp: 1797268675,
+      group_openid: 'group',
+      op_member_openid: 'operator',
+    };
+    const bot = { ...group, bot_openid: 'bot' };
+    const scope: QQGroupBotRecvScopeChangeEvent = {
+      ...bot,
+      previous_recv_msg_setting: 'only_mention',
+      recv_msg_setting: 'mention_and_context',
+    };
+    const proactive: QQGroupBotProactiveMsgChangeEvent = {
+      ...bot,
+      previous_allow_proactive_msg: true,
+      allow_proactive_msg: false,
+    };
+    // Redacted events from the same second: a permission delta and an admin snapshot.
+    const permissions: QQGroupBotPermissionChangeEvent = {
+      ...bot,
+      changes: [{ permission: 'remove_member', enabled: false }],
+    };
+    const role: QQGroupMemberRoleChangeEvent = {
+      ...group,
+      member_openid: 'bot',
+      previous_member_role: 'member',
+      member_role: 'admin',
+      admin_permissions: [
+        { permission: 'remove_member', group_authorized: false },
+        { permission: 'recall_others_message', group_authorized: true },
+        { permission: 'at_all_members', group_authorized: true },
+      ],
+    };
+    await dispatchBoth({ op: 0, t: 'GROUP_BOT_RECV_SCOPE_CHANGE', d: scope });
+    await dispatchBoth({ op: 0, t: 'GROUP_BOT_PROACTIVE_MSG_CHANGE', d: proactive });
+    await dispatchBoth({
+      op: 0,
+      t: 'GROUP_BOT_PERMISSION_CHANGE',
+      id: 'permissions',
+      d: permissions,
+    });
+    await dispatchBoth({ op: 0, t: 'GROUP_MEMBER_ROLE_CHANGE', id: 'role', d: role });
+    for (const app of apps) {
+      const observer = app.get(Commands);
+      await until(() =>
+        [observer.scopes, observer.proactive, observer.permissions, observer.roles].every(
+          (items) => items.length > 0,
+        ),
+      );
+      assert.deepEqual(observer.scopes, [scope]);
+      assert.deepEqual(observer.proactive, [proactive]);
+      assert.deepEqual(observer.permissions, [permissions]);
+      assert.deepEqual(observer.roles, [role]);
+    }
+
     assert.deepEqual(ws.get(Commands).calls, webhook.get(Commands).calls);
     assert.deepEqual(wsBackend.messages, hookBackend.messages);
     assert.deepEqual(wsBackend.messagePaths, hookBackend.messagePaths);
@@ -584,5 +675,5 @@ async function parity(diagnostics: boolean): Promise<void> {
   }
 }
 
-await test('identical private/group messages, buttons, prompts and attachments match across real WS and Webhook HTTP with diagnostics', () =>
+await test('messages, buttons, prompts, attachments and group bot settings match across real WS and Webhook HTTP with diagnostics', () =>
   parity(true));

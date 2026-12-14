@@ -17,7 +17,13 @@ import {
   keyboard,
   button,
 } from '../src/index.js';
-import type { ButtonContext, MessageContext, QQDispatch, Type } from '../src/index.js';
+import type {
+  ButtonContext,
+  MessageContext,
+  QQDispatch,
+  QQEventContext,
+  Type,
+} from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { RuntimePorts } from '../src/testing/single-bot.js';
@@ -426,6 +432,45 @@ await test('manual plus automatic replies are rejected without sending twice', a
   } finally {
     await harness.app.close();
   }
+});
+
+await test('wildcard observers receive unknown dispatches once and run after exact observers', async (t) => {
+  const calls: string[] = [];
+  @Controller()
+  class Events {
+    @On('*') first(@Ctx() ctx: QQEventContext): void {
+      calls.push(ctx.eventName);
+      if (ctx.eventName === 'C2C_MESSAGE_CREATE') throw new Error('observer fixture');
+    }
+    @On('*') second(@Ctx() ctx: QQEventContext): void {
+      calls.push(`second:${ctx.raw.t}`);
+    }
+    @On('C2C_MESSAGE_CREATE') exact(): void {
+      calls.push('exact');
+    }
+    @Command('ping') ping(): string {
+      calls.push('command');
+      return 'pong';
+    }
+  }
+  @Module({ controllers: [Events] })
+  class Root {}
+  const bot = await createTestApplication(Root);
+  t.after(() => bot.app.close());
+  await bot.app.start();
+  const future: QQDispatch = { op: 0, t: 'FUTURE_EVENT', id: 'one', d: {} };
+  assert.equal(await bot.dispatch(future), 'accepted');
+  assert.equal(await bot.dispatch(future), 'duplicate');
+  await bot.dispatch({ op: 0, t: '*', d: {} });
+  assert.deepEqual(calls, ['FUTURE_EVENT', 'second:FUTURE_EVENT', '*', 'second:*']);
+  calls.length = 0;
+  await bot.dispatch(privateMessage('ping', '/ping'));
+  assert.deepEqual(calls, ['exact', 'C2C_MESSAGE_CREATE', 'second:C2C_MESSAGE_CREATE', 'command']);
+  assert.deepEqual(
+    bot.errors.map(({ context }) => context.phase),
+    ['observer'],
+  );
+  assert.equal(bot.messages[0]?.payload.content, 'pong');
 });
 
 await test('observer failure does not stop a command and unknown commands do not trigger argument errors', async () => {

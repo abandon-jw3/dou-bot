@@ -67,7 +67,7 @@
 - `getGroupMuteState(groupId)` 返回全员规则 `globalRule` 与禁言成员列表 `members`。该接口用于[查询群禁言状态](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.get.html)。
 - `muteGroupMember(groupId, userId, until)` 默认新增禁言。修改已有到期时间传第四参 `{ op: 'update' }`。`until` 支持毫秒数、`'30s'`、`'10m'`、`'2h'`、`'7d'`、Date 或 RFC3339 时间戳，最长 30 天。
 - `unmuteGroupMember(groupId, userId)` 解除禁言。`setGroupMemberMutes(groupId, changes)` 每批处理 1～20 人，支持 add、update、del。[成员禁言接口](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.post.html) 只对普通成员新增或更新禁言，不能修改全员规则。
-- 机器人自身的消息接收设置通过 `getGroupBotState` 单独查询，权限与限额见 [多机器人](multi-bot.md#订阅状态与发送失败)。
+- 用 [群设置变更事件](multi-bot.md#监听群设置变更) 监听接收范围、主动消息开关、机器人管理员权限与角色。`getGroupBotState` 可查询当前接收设置、主动开关和角色，逐项授权见[权限变更与快照](multi-bot.md#机器人管理员权限与角色)。
 
 ## 添加确认按钮
 
@@ -117,7 +117,9 @@ QQ 自定义键盘限制为 **1～5 行**、每行 **1～5 个按钮**。`keyboa
 
 ## 事件观察与错误
 
-- `@On('事件名')` 适合观察 QQ 原始事件，参数使用 `@Ctx() ctx: QQEventContext`，返回 void。
+- 观察指定事件用 `@On('事件名')`。全量统计或排查新事件用 `@On('*')`，参数为 `@Ctx() ctx: QQEventContext`，返回 `void`。用 `ctx.eventName` 区分事件，先检查 `ctx.raw.d` 的结构再读取。只记录必要字段。
+- npm 版 `2.2.1` 把 `*` 当作普通事件名。确认安装的构建支持通配监听，可用 `dou-bot/testing` 投递未注册的事件验证。只有完整的 `*` 可通配，`GROUP_*` 仍按字面匹配。
+- 精确监听先执行，接着是通配监听，再进入业务处理器。避免两处重复处理同一业务。通配监听只覆盖进入分发的事件，不扩大 QQ 订阅范围，也不会重复收到被去重或被 `prompt` 接收的消息。
 - 原始 On 不执行入口 Guard、中间件或冷却，也没有消息 reply；自动处理文件用 OnAttachment。
 - `commands.ignoreBots` 默认开启，阻止其他机器人的消息触发命令与附件处理器。显式设为 false 只放开这些入口。机器人消息仍不写入 `GroupMembers`，也不开启被动回复窗口。原始 `@On` 始终可以观察事件。
 - `MessageContext` 可读取 `rawContent`、`mentions`、`mentionedBot`、`faces` 和可选的 `messageType`、`reference`。指令匹配使用移除内联附件、表情标签和已确认的前导自身提及后的 `content`。需要精确原文时用 `rawContent`。

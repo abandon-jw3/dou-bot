@@ -61,6 +61,7 @@ export class Dispatcher {
   private readonly buttonPatterns: { pattern: RegExp; route: Route }[] = [];
   private readonly attachments: Route[] = [];
   private readonly events = new Map<string, Route[]>();
+  private readonly wildcardObservers: Route[] = [];
   private readonly moduleGuardChecks: (() => CanActivate)[] = [];
   private readonly middlewareChecks: (() => ContextMiddleware)[] = [];
   private readonly clock: Clock;
@@ -154,7 +155,8 @@ export class Dispatcher {
         if (metadata.kind === 'event') {
           if (typeof metadata.name !== 'string' || !metadata.name)
             throw new FrameworkError('ROUTE_CONFLICT', 'Invalid route name');
-          this.events.set(metadata.name, [...(this.events.get(metadata.name) ?? []), route]);
+          if (metadata.name === '*') this.wildcardObservers.push(route);
+          else this.events.set(metadata.name, [...(this.events.get(metadata.name) ?? []), route]);
         } else if (metadata.kind === 'button' && metadata.pattern) {
           this.buttonPatterns.push({ pattern: metadata.pattern, route });
         } else {
@@ -171,6 +173,9 @@ export class Dispatcher {
           }
         }
       }
+    // Resolve exact-before-wildcard order once, without caching incoming event names.
+    if (this.wildcardObservers.length)
+      for (const routes of this.events.values()) routes.push(...this.wildcardObservers);
   }
 
   validateControls(): void {
@@ -436,7 +441,7 @@ export class Dispatcher {
   }
 
   handles(event: NormalizedEvent): boolean {
-    if (this.events.has(event.raw.t)) return true;
+    if (this.wildcardObservers.length || this.events.has(event.raw.t)) return true;
     if (event.kind === 'button') return this.matchButton(event.buttonId) !== undefined;
     if (event.kind !== 'message') return false;
     if (this.ignoreBots && event.identity.user.bot === true) return false;
@@ -455,7 +460,7 @@ export class Dispatcher {
   }
 
   async dispatch(task: EventTask): Promise<void> {
-    for (const route of this.events.get(task.event.raw.t) ?? []) {
+    for (const route of this.events.get(task.event.raw.t) ?? this.wildcardObservers) {
       const previous = task.diagnosticContext;
       const context = task.observer ? { ...previous, handler: route.diagnosticName } : undefined;
       const observation = task.observer?.start('handler.observer', context, task.controller.signal);

@@ -23,7 +23,7 @@
 
 ## 保存通知地址
 
-- 从收到的事件保存完整 `ctx.target`：appId、scene，以及 groupId 或 userId。
+- 从消息或按钮保存完整 `ctx.target`，包括 appId、scene，以及 groupId 或 userId。
 - 同一真实群在不同机器人下的 groupId 不能互换；框架不会自动合并它们。
 - 私聊用户和群成员的 OpenID 也不能直接视为同一标识。
 - 订阅记录按账号、场景和目标保存；用户要接收通知时，通过目标机器人与会话取得实际地址。
@@ -43,6 +43,22 @@
 - 业务管理断线重试、取消、去重，以及通知是否需要持久化。
 - 批量广播使用 `sender.broadcast(recipients, message, { priority, passive, ttlMs, signal, onItemResult })`。按群定制文案时将 message 传为同步的 `(recipient) => MessageInput`。
 - 单账号 stop/start 不重建共享服务；应用 degraded 时检查各账号状态。
+
+## 监听群设置变更
+
+在控制器用 `@On('事件名')`，参数为 `@Ctx() ctx: QQEventContext<T>`，返回 `void`。检查已安装的 `dou-bot` 是否导出对应的事件体类型。npm 版 `2.2.1` 也能按名监听，使用该版时保留 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。泛型不会触发运行时校验。
+
+以下事件都属于 `GROUP_AND_C2C_EVENT`（`1 << 25`），WS 默认包含，Webhook 需核对平台订阅。原始事件没有 `ctx.target`。状态按 `(ctx.appId, ctx.raw.d.group_openid)` 区分，`op_member_openid` 是操作者。`timestamp` 为 Unix 秒，同一秒可收到多个事件，不能只按时间戳去重。
+
+- [GROUP_BOT_RECV_SCOPE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_recv_scope_change.html) 用 `QQGroupBotRecvScopeChangeEvent`。读取 `previous_recv_msg_setting` 和 `recv_msg_setting`。接收范围有 `all`、`only_mention`、`mention_and_context`，不能据此更改主动通知订阅。
+- [GROUP_BOT_PROACTIVE_MSG_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_proactive_msg_change.html) 用 `QQGroupBotProactiveMsgChangeEvent`。读取 `previous_allow_proactive_msg` 和 `allow_proactive_msg`。收到 `false` 时暂停该账号对该群的主动通知并保留订阅。恢复为 `true` 后先核对业务订阅。框架不会自动暂停广播。
+
+### 机器人管理员权限与角色
+
+- [GROUP_BOT_PERMISSION_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_permission_change.html) 用 `QQGroupBotPermissionChangeEvent`。`bot_openid` 标识机器人。遍历 `changes`，按 `permission` 逐项应用 `enabled`，保留明确的 `false`，未列出的权限保持原值。
+- [GROUP_MEMBER_ROLE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_member_role_change.html) 用 `QQGroupMemberRoleChangeEvent`。QQ 在机器人角色改变时投递，变更对象为 `member_openid`，角色从 `previous_member_role` 变为 `member_role`。升为 `admin` 时从 `admin_permissions` 快照读取 `permission` 和 `group_authorized`。快照缺失或为空时授权情况未知，不能据此授予权限或把所有权限写成关闭。取消管理员后停用旧授权。
+
+`QQGroupBotPermission` 的已知值为 `remove_member`、`recall_others_message` 和 `at_all_members`。机器人具备某项权限不代表命令调用者获准执行该操作，仍应按[业务权限规则](runtime.md)检查调用者。
 
 ## 订阅状态与发送失败
 

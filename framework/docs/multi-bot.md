@@ -68,9 +68,31 @@ export class Notifications {
 }
 ```
 
-业务可保存完整的 `ctx.target`。它包含 `appId`、场景和该机器人收到的 OpenID。
+处理消息或按钮时，业务可保存完整的 `ctx.target`。它包含 `appId`、场景和该机器人收到的 OpenID。
 
 **同一真实群，在不同机器人下的 groupId 可能不同。** 地址必须按 `(appId, groupId)` 保存；框架不合并真实群，也不跨机器人替换 OpenID。
+
+## 监听群设置变更
+
+在控制器里用 `@On('事件名')` 监听，参数写作 `@Ctx() ctx: QQEventContext<T>`，返回 `void`。从 `dou-bot` 导入对应的事件体类型作为 `T`，通过 `ctx.raw.d` 读取字段。泛型只提供编译期提示，框架原样传递事件体。
+
+以下四个事件都属于 `GROUP_AND_C2C_EVENT`（`1 << 25`），WebSocket 默认已包含。使用 Webhook 时，在 QQ 开放平台确认相应事件订阅。按 `(ctx.appId, ctx.raw.d.group_openid)` 区分账号和群。`op_member_openid` 标识操作者，`timestamp` 为 Unix 秒。同一秒可有多次变更，不能只按时间戳去重。
+
+### 消息接收范围与主动通知
+
+| QQ 事件                                                                                                                      | 事件体类型                          | 变更前 → 变更后                                        |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------ |
+| [GROUP_BOT_RECV_SCOPE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_recv_scope_change.html)       | `QQGroupBotRecvScopeChangeEvent`    | `previous_recv_msg_setting` → `recv_msg_setting`       |
+| [GROUP_BOT_PROACTIVE_MSG_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_proactive_msg_change.html) | `QQGroupBotProactiveMsgChangeEvent` | `previous_allow_proactive_msg` → `allow_proactive_msg` |
+
+这两个事件用 `bot_openid` 标识机器人。接收范围（`all`、`only_mention`、`mention_and_context`）只描述机器人能收到哪些消息。收到 `allow_proactive_msg: false` 时，应用应暂停该账号在该群的主动通知，保留业务订阅。重新开启后仍需核对订阅。需要核对当前值时可调用 `ctx.client.getGroupBotState(ctx.raw.d.group_openid)`。
+
+### 机器人管理员权限与角色
+
+- [GROUP_BOT_PERMISSION_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_permission_change.html) 使用 `QQGroupBotPermissionChangeEvent`。`bot_openid` 标识机器人。遍历 `changes`，每项的 `enabled` 是变更后的布尔值。只更新列出的权限，保留未出现的权限。
+- [GROUP_MEMBER_ROLE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_member_role_change.html) 使用 `QQGroupMemberRoleChangeEvent`。QQ 在机器人角色改变时以 `member_openid` 标识变更对象。`previous_member_role` 和 `member_role` 分别为变更前后的角色。升为管理员时可从 `admin_permissions` 快照读取各项的 `group_authorized`。快照为空可能是查询失败，不能据此判定全部权限已关闭。取消管理员后停止使用旧授权。
+
+两种列表都用 `QQGroupBotPermission` 表示权限名，包括 `remove_member`（移除成员）、`recall_others_message`（撤回他人消息）和 `at_all_members`（@全体成员）。框架不自动保存群设置、改变广播队列或调整业务授权。
 
 ## 处理 QQ 接口失败
 

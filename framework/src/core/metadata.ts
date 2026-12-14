@@ -197,6 +197,7 @@ export function Command(
   }
   return handler('command', name as string, options);
 }
+/** Observe an exact QQ event name, or '*' for all dispatched events after exact observers. */
 export const On = (eventName: string): MethodDecorator => handler('event', eventName);
 export function OnAttachment(options: OnAttachmentOptions = {}): MethodDecorator {
   if (!isRecord(options)) throw new FrameworkError('CONFIG', 'Invalid attachment route options');

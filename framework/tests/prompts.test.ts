@@ -366,6 +366,7 @@ await test('default cancellation, custom exact words, disabled words and option 
 await test('fast input is held until the question succeeds and does not execute commands or observers', async (t) => {
   let result: PromptResult | undefined,
     observed = 0,
+    wildcard = 0,
     pings = 0;
   @Controller()
   class Commands {
@@ -379,6 +380,9 @@ await test('fast input is held until the question succeeds and does not execute 
     }
     @On('C2C_MESSAGE_CREATE') observe(): void {
       observed++;
+    }
+    @On('*') observeAll(): void {
+      wildcard++;
     }
   }
   const sent = Promise.withResolvers<Response | undefined>();
@@ -395,6 +399,7 @@ await test('fast input is held until the question succeeds and does not execute 
   assert.equal((result as PromptResult | undefined)?.status, 'received');
   assert.equal(pings, 0);
   assert.equal(observed, 1);
+  assert.equal(wildcard, 1);
   assert.equal(f.messages[1]?.payload.msg_id, 'answer');
 });
 

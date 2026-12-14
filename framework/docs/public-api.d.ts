@@ -1320,6 +1320,56 @@ export type QQGroupRecvMsgSetting = 'all' | 'only_mention' | 'mention_and_contex
 
 export type QQGroupBotMemberRole = 'member' | 'owner' | 'admin' | (string & {});
 
+export type QQGroupBotPermission =
+  'remove_member' | 'recall_others_message' | 'at_all_members' | (string & {});
+
+/** GROUP_BOT_RECV_SCOPE_CHANGE event body. The timestamp is in Unix seconds. */
+export interface QQGroupBotRecvScopeChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly bot_openid: string;
+  readonly op_member_openid: string;
+  readonly recv_msg_setting: QQGroupRecvMsgSetting;
+  readonly previous_recv_msg_setting: QQGroupRecvMsgSetting;
+}
+
+/** GROUP_BOT_PROACTIVE_MSG_CHANGE event body. The timestamp is in Unix seconds. */
+export interface QQGroupBotProactiveMsgChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly bot_openid: string;
+  readonly op_member_openid: string;
+  readonly allow_proactive_msg: boolean;
+  readonly previous_allow_proactive_msg: boolean;
+}
+
+/** GROUP_BOT_PERMISSION_CHANGE carries only changed permissions. Timestamp is in Unix seconds. */
+export interface QQGroupBotPermissionChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly bot_openid: string;
+  readonly op_member_openid: string;
+  readonly changes: readonly {
+    readonly permission: QQGroupBotPermission;
+    readonly enabled: boolean;
+  }[];
+}
+
+/** GROUP_MEMBER_ROLE_CHANGE for the bot in a group. Timestamp is in Unix seconds. */
+export interface QQGroupMemberRoleChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly member_openid: string;
+  readonly op_member_openid: string;
+  readonly member_role: QQGroupBotMemberRole;
+  readonly previous_member_role: QQGroupBotMemberRole;
+  /** Snapshot on promotion to admin. An empty snapshot can indicate a failed lookup. */
+  readonly admin_permissions?: readonly {
+    readonly permission: QQGroupBotPermission;
+    readonly group_authorized: boolean;
+  }[];
+}
+
 export interface QQGroupBotState {
   readonly member_openid?: string;
   readonly joined_at?: string;

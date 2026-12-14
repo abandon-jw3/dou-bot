@@ -1,6 +1,6 @@
 ---
 name: dou-bot
-description: '使用 dou-bot 开发、测试和排查 QQ 官方群聊与私聊机器人业务，涵盖命令、提及与引用、附件、多轮对话、按钮授权、群禁言、多账号通知和数据查询。'
+description: '使用 dou-bot 开发、测试和排查 QQ 官方群聊与私聊机器人业务，涵盖命令、提及与引用、附件、多轮对话、按钮授权、群禁言、群设置、机器人权限与角色变更、多账号通知和数据查询。'
 ---
 
 # 用 dou-bot 开发 QQ 机器人
@@ -20,11 +20,11 @@ description: '使用 dou-bot 开发、测试和排查 QQ 官方群聊与私聊�
 | ------------------------------------ | ------------------------------------------------ |
 | 启动机器人、组织模块和服务           | [项目与服务](references/project.md)              |
 | 添加命令、处理参数和别名             | [命令与参数](references/commands.md)             |
-| 限制权限、群禁言、回复图片、添加按钮 | [权限与交互](references/runtime.md)              |
+| 权限、禁言、图片、按钮、原始事件监听 | [权限与交互](references/runtime.md)              |
 | 等待下一条回答或附件                 | [多轮对话](references/prompts.md)                |
 | 接收附件、识别提及和引用、读取身份   | [附件与身份](references/attachments-identity.md) |
 | 预先查询或懒加载本次请求的数据       | [上下文中间件](references/context.md)            |
-| 选择发送账号、接入后台通知           | [多机器人](references/multi-bot.md)              |
+| 群设置、权限与角色变更、多账号通知   | [多机器人](references/multi-bot.md)              |
 | 使用数据库或 ORM、部署和排查延迟     | [数据与运行](references/operations.md)           |
 | 测试命令和交互、定位收发问题         | [测试与排错](references/testing.md)              |
 
