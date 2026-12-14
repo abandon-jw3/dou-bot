@@ -2203,6 +2203,54 @@ export interface QQGlobalMuteRule {
 export type QQGroupBotMemberRole = 'member' | 'owner' | 'admin' | (string & {});
 ```
 
+### QQGroupBotPermission {#root-QQGroupBotPermission}
+
+```ts
+export type QQGroupBotPermission =
+  'remove_member' | 'recall_others_message' | 'at_all_members' | (string & {});
+```
+
+### QQGroupBotPermissionChangeEvent {#root-QQGroupBotPermissionChangeEvent}
+
+```ts
+export interface QQGroupBotPermissionChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly bot_openid: string;
+  readonly op_member_openid: string;
+  readonly changes: readonly {
+    readonly permission: QQGroupBotPermission;
+    readonly enabled: boolean;
+  }[];
+}
+```
+
+### QQGroupBotProactiveMsgChangeEvent {#root-QQGroupBotProactiveMsgChangeEvent}
+
+```ts
+export interface QQGroupBotProactiveMsgChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly bot_openid: string;
+  readonly op_member_openid: string;
+  readonly allow_proactive_msg: boolean;
+  readonly previous_allow_proactive_msg: boolean;
+}
+```
+
+### QQGroupBotRecvScopeChangeEvent {#root-QQGroupBotRecvScopeChangeEvent}
+
+```ts
+export interface QQGroupBotRecvScopeChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly bot_openid: string;
+  readonly op_member_openid: string;
+  readonly recv_msg_setting: QQGroupRecvMsgSetting;
+  readonly previous_recv_msg_setting: QQGroupRecvMsgSetting;
+}
+```
+
 ### QQGroupBotState {#root-QQGroupBotState}
 
 ```ts
@@ -2212,6 +2260,24 @@ export interface QQGroupBotState {
   readonly allow_proactive_msg: boolean;
   readonly recv_msg_setting?: QQGroupRecvMsgSetting;
   readonly member_role?: QQGroupBotMemberRole;
+}
+```
+
+### QQGroupMemberRoleChangeEvent {#root-QQGroupMemberRoleChangeEvent}
+
+```ts
+export interface QQGroupMemberRoleChangeEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly member_openid: string;
+  readonly op_member_openid: string;
+  readonly member_role: QQGroupBotMemberRole;
+  readonly previous_member_role: QQGroupBotMemberRole;
+  /** Snapshot on promotion to admin. An empty snapshot can indicate a failed lookup. */
+  readonly admin_permissions?: readonly {
+    readonly permission: QQGroupBotPermission;
+    readonly group_authorized: boolean;
+  }[];
 }
 ```
 

@@ -46,7 +46,7 @@
 
 ## 监听群设置变更
 
-在控制器用 `@On('事件名')`，参数为 `@Ctx() ctx: QQEventContext<T>`，返回 `void`。检查已安装的 `dou-bot` 是否导出对应的事件体类型。npm 版 `2.2.1` 也能按名监听，使用该版时保留 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。泛型不会触发运行时校验。
+在控制器用 `@On('事件名')`，参数为 `@Ctx() ctx: QQEventContext<T>`，返回 `void`。`dou-bot` 从 `2.3.0` 起导出下列四个事件体类型。旧版可按名监听，使用 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。泛型不会触发运行时校验。
 
 以下事件都属于 `GROUP_AND_C2C_EVENT`（`1 << 25`），WS 默认包含，Webhook 需核对平台订阅。原始事件没有 `ctx.target`。状态按 `(ctx.appId, ctx.raw.d.group_openid)` 区分，`op_member_openid` 是操作者。`timestamp` 为 Unix 秒，同一秒可收到多个事件，不能只按时间戳去重。
 

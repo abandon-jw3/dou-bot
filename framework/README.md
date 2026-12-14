@@ -2,7 +2,7 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
-**npm 当前版本为 2.2.1。** 通配监听和群设置事件体类型需使用包含这些改动的构建。
+**本页面向 dou-bot 2.3.0。**
 
 ## 功能
 
@@ -30,7 +30,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.2.1
+npm install --save-exact dou-bot@2.3.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置：

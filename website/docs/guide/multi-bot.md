@@ -28,7 +28,8 @@ webhook: { host: '127.0.0.1', port: 3000 },
 | 外部 WS、定时任务通知 | 注入 `MessageSender`，传入完整目标               |
 | 指定账号调用 API      | 注入 `BotManager`，使用 `bots.get(appId).client` |
 
-- 保存 `ctx.target`：它包含 `appId`、`scene` 和该账号下的 OpenID。
+- 从消息或按钮保存 `ctx.target`，它包含 `appId`、`scene` 和该账号下的 OpenID。
+- 用 `@On` [监听群设置变更](./events.md#监听群设置变更)，按账号和群分别处理消息接收范围、主动消息开关、机器人权限与角色。
 - **同一真实群在不同机器人下的 groupId 不能互换。** 用户 ID 也按账号和场景保存。
 - 后台任务只保存地址及业务数据，不保存 Context 或 `ctx.client`。
 - 主动发送仍需 QQ 权限与配额；发送失败不会自动换账号。

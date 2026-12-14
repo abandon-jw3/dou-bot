@@ -5,7 +5,7 @@
 ## 公共事件信息
 
 - QQEventContext 提供 appId、eventName、可选 eventId、receivedAt、raw、signal、client。
-- raw 是 QQDispatch，包含 op=0、事件名 t、事件数据 d，以及可选 id/s；d 默认 unknown。
+- `QQEventContext<T>` 的 `raw` 是 `QQDispatch<T>`，包含 `op=0`、事件名 `t`、事件体 `d` 和可选的 `id`、`s`。`T` 默认是 `unknown`，用法见[监听群设置变更](../guide/events.md#监听群设置变更)。
 - 把 raw 和 attachments 作为只读数据使用。
 - MessageContext、ButtonContext、GuardContext 的 target 为 BotTarget，包含 appId。保存地址时保留账号和场景。
 - client 绑定来源账号与当前执行；执行结束后不能缓存复用。

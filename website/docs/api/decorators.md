@@ -196,13 +196,15 @@ Command(name: string | readonly string[], options?: CommandOptions): MethodDecor
 
 ## On {#on}
 
-按精确 QQ 事件名监听原始事件。
+按 QQ 事件名精确监听，或用 `@On('*')` 监听所有进入分发的事件。
 
 ```ts
 On(eventName: string): MethodDecorator
 ```
 
 - 用于控制器实例方法，例如 `@On('C2C_MESSAGE_CREATE')`。
+- 精确监听先执行，通配监听随后执行。`ctx.eventName` 保留实际事件名。只有单独的 `*` 能通配，`GROUP_*` 按字面匹配。
+- 从 `2.3.0` 起支持通配监听。升级前请检查已有的 `@On('*')`，它会开始接收所有进入分发的事件。
 - 只支持 Ctx 参数，返回 void，不自动回复。
 - 不受模块/类 Guard 保护，方法上不能添加 Guard 或 Cooldown。
 

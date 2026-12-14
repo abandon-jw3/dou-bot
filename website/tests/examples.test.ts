@@ -6,7 +6,7 @@ import { AppModule as Messages } from '../examples/messages/app.module.js';
 import { AppModule as Client } from '../examples/client/app.module.js';
 import { Profiles } from '../examples/database/profiles.service.js';
 import { PulseService } from '../examples/lifecycle/resource.service.js';
-import type { QQDispatch, Type, GroupRole } from 'dou-bot';
+import type { QQDispatch, QQGroupMemberRoleChangeEvent, Type, GroupRole } from 'dou-bot';
 import { createTestApplication } from 'dou-bot/testing';
 import { AppModule as Hello } from '../examples/hello/app.module.js';
 import { AppModule as Query } from '../examples/query/app.module.js';
@@ -239,12 +239,58 @@ await Promise.all([
       assert.equal(bot.messages.at(-1)?.payload.msg_id, undefined);
     }),
   ),
-  test('On 观察器独立执行并返回 void', async (t) => {
+  test('通配监听接收新事件，/events 只统计消息', async (t) => {
     const bot = await setup(t, Events);
+    assert.equal(await bot.dispatch({ op: 0, t: 'FUTURE_EVENT', d: {} }), 'accepted');
     await bot.dispatch(message('/events'));
     assert.equal(bot.messages[0]?.payload.content, '观察到 1 条消息事件。');
     await bot.dispatch(message('/events', 'group'));
     assert.equal(bot.messages[1]?.payload.content, '观察到 2 条消息事件。');
+  }),
+  test('群权限观察器逐项读取变更，角色快照可以为空或缺省', async (t) => {
+    const observed: unknown[] = [];
+    const bot = await createTestApplication(Events, {
+      logger: {
+        debug() {},
+        warn() {},
+        error() {},
+        info(_, fields) {
+          if (fields?.permission || fields?.current) observed.push(fields);
+        },
+      },
+    });
+    t.after(() => bot.app.close());
+    await bot.app.start();
+    const group = { timestamp: 1797268675, group_openid: 'group', op_member_openid: 'operator' };
+    const changes = [
+      { permission: 'remove_member', enabled: false },
+      { permission: 'recall_others_message', enabled: true },
+    ];
+    await bot.dispatch({
+      op: 0,
+      t: 'GROUP_BOT_PERMISSION_CHANGE',
+      d: { ...group, bot_openid: 'bot', changes },
+    });
+    const member = { ...group, member_openid: 'bot' };
+    const promoted = { ...member, previous_member_role: 'member', member_role: 'admin' };
+    const roles: QQGroupMemberRoleChangeEvent[] = [
+      {
+        ...promoted,
+        admin_permissions: [{ permission: 'at_all_members', group_authorized: false }],
+      },
+      { ...member, previous_member_role: 'admin', member_role: 'member' },
+      { ...promoted, admin_permissions: [] },
+    ];
+    for (const d of roles) await bot.dispatch({ op: 0, t: 'GROUP_MEMBER_ROLE_CHANGE', d });
+    assert.deepEqual(observed, [
+      ...changes,
+      { previous: 'member', current: 'admin' },
+      { permission: 'at_all_members', authorized: false },
+      { previous: 'admin', current: 'member' },
+      { previous: 'member', current: 'admin' },
+    ]);
+    assert.deepEqual(bot.errors, []);
+    assert.deepEqual(bot.messages, []);
   }),
   test('数据库示例服务：按应用、会话和用户查询服务器配置', async () => {
     const seen: unknown[] = [];

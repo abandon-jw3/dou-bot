@@ -1,6 +1,58 @@
 # 原始事件
 
-`@On(eventName)` 按 QQ 事件名监听原始事件，适合统计和日志。
+`@On(eventName)` 按 QQ 事件名精确监听。要统计所有进入分发的事件或发现 QQ 新增的事件，可在控制器里使用 `@On('*')`。
+
+> 从 `2.3.0` 起支持通配监听和下文的四个事件体类型。旧版仍可按事件名监听群设置变更，使用 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。
+
+## 全量监听
+
+```ts
+import { Controller, Ctx, On, type QQEventContext } from 'dou-bot';
+
+@Controller()
+export class EventLogger {
+  @On('*')
+  observe(@Ctx() ctx: QQEventContext): void {
+    console.debug(ctx.eventName);
+  }
+}
+```
+
+将控制器注册到模块的 `controllers`。通配监听保留真实的 `ctx.eventName` 和 `ctx.raw`。仅单独的 `*` 有通配含义，`GROUP_*` 仍按字面匹配。
+
+- 同一事件先执行精确监听，再执行通配监听，最后进入匹配的命令、按钮或附件处理器。每个监听方法各执行一次。
+- 只观察框架分发的 QQ Dispatch（`op: 0`）。不包含心跳、验签请求、被去重的重复投递或已被 `prompt` 接收的回答。
+- 注册通配监听后，普通聊天和未知事件也会进入执行队列。监听方法尽量简短，日志只记录所需字段。
+
+## 监听群设置变更
+
+以下四个事件都属于 `GROUP_AND_C2C_EVENT`，WebSocket 默认已订阅。自定义 `intents` 时保留 `1 << 25`。使用 Webhook 时，先在 QQ 开放平台确认对应订阅。
+
+### 消息接收范围与主动通知
+
+**机器人能收到哪些群消息？** 监听 [GROUP_BOT_RECV_SCOPE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_recv_scope_change.html)，事件体类型为 [QQGroupBotRecvScopeChangeEvent](../api/types.md#root-QQGroupBotRecvScopeChangeEvent)。`recv_msg_setting` 表示当前接收范围，取值包括 `all`、`only_mention` 和 `mention_and_context`。范围变化时保留主动通知订阅。
+
+**机器人能否主动发消息？** 监听 [GROUP_BOT_PROACTIVE_MSG_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_proactive_msg_change.html)，事件体类型为 [QQGroupBotProactiveMsgChangeEvent](../api/types.md#root-QQGroupBotProactiveMsgChangeEvent)。`allow_proactive_msg` 为 `false` 时，应用应暂停该群的主动通知。重新开启后先核对业务订阅。
+
+这两个事件的 `previous_*` 字段记录变更前的值。核对当前设置可调用 `await ctx.client.getGroupBotState(ctx.raw.d.group_openid)`，读取 `allowProactiveMsg` 和可选的 `recvMsgSetting`。
+
+### 机器人管理员权限与角色
+
+**哪些权限发生了变化？** 监听 [GROUP_BOT_PERMISSION_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_permission_change.html)，使用 [QQGroupBotPermissionChangeEvent](../api/types.md#root-QQGroupBotPermissionChangeEvent)。`changes` 可能含多项。遍历数组，按 `permission` 更新每一项的 `enabled`，保留未列出的权限。
+
+**机器人是否成为管理员？** 监听 [GROUP_MEMBER_ROLE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_member_role_change.html)，使用 [QQGroupMemberRoleChangeEvent](../api/types.md#root-QQGroupMemberRoleChangeEvent)。`previous_member_role` 和 `member_role` 分别是变更前后的角色。升为 `admin` 时，`admin_permissions` 快照中每项的 `group_authorized` 表示群主是否授权。快照为空可能是查询失败，此时不能推断所有权限已关闭。取消管理员后应停止使用旧授权。
+
+例如，机器人升为管理员后，移除成员的授权仍可能是 `false`。按 [QQGroupBotPermission](../api/types.md#root-QQGroupBotPermission) 的权限名分别检查 `remove_member`（移除成员）、`recall_others_message`（撤回他人消息）和 `at_all_members`（@全体成员）。
+
+### 识别账号、群和操作者
+
+- `group_openid` 标识群，`op_member_openid` 标识操作者。角色变更用 `member_openid` 标识变更对象，其余三个事件用 `bot_openid` 标识机器人。
+- `timestamp` 只有秒级精度。连续切换设置时，多次独立操作可能具有相同的时间戳。区分事件可查看 QQ 提供的 `ctx.eventId`（可选），不要只按时间戳去重。
+- 原始事件没有 `ctx.target`。用 `ctx.appId` 和 `ctx.raw.d.group_openid` 一起标识群。应用自行保存状态、检查授权并筛选广播对象。
+
+## 控制器示例
+
+精确监听器记录群消息设置、机器人权限和角色的变化。通配监听器记录所有事件名，`/events` 只统计消息。
 
 <<< @/../examples/events/app.module.ts
 
@@ -14,7 +66,7 @@
 ## 原始数据与类型
 
 - 通过 `@Ctx()` 注入 `QQEventContext`，可读 appId、eventName、可选 eventId、raw、receivedAt、signal、client。
-- `raw.d` 默认为 unknown，读取前先检查结构。
+- `QQEventContext<T>` 中的 `T` 描述 `raw.d`，默认是 `unknown`。`@On` 按事件名匹配，泛型只提供编译期提示。根据事件修改业务状态前，先核对所需字段。
 - 群普通消息为 GROUP_MESSAGE_CREATE，群 @ 消息为 GROUP_AT_MESSAGE_CREATE，私聊为 C2C_MESSAGE_CREATE。
 - 注册观察器不会增加 QQ 账号的事件权限。
 - 日志保留事件名、错误码和业务状态，避免记录完整正文或凭证。

@@ -1,5 +1,25 @@
-import { Command, Controller, Ctx, Inject, Injectable, LOGGER, Module, On } from 'dou-bot';
-import type { Logger, QQEventContext } from 'dou-bot';
+import {
+  Command,
+  Controller,
+  Ctx,
+  Inject,
+  Injectable,
+  LOGGER,
+  Module,
+  On,
+  type Logger,
+  type QQEventContext,
+  type QQGroupBotPermissionChangeEvent,
+  type QQGroupBotProactiveMsgChangeEvent,
+  type QQGroupBotRecvScopeChangeEvent,
+  type QQGroupMemberRoleChangeEvent,
+} from 'dou-bot';
+
+const messageEvents = new Set([
+  'C2C_MESSAGE_CREATE',
+  'GROUP_MESSAGE_CREATE',
+  'GROUP_AT_MESSAGE_CREATE',
+]);
 
 @Injectable()
 export class EventCounter {
@@ -11,26 +31,69 @@ class EventsController {
     private readonly counter: EventCounter,
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
-  @On('C2C_MESSAGE_CREATE')
-  privateEvent(@Ctx() ctx: QQEventContext): void {
-    this.record(ctx);
+
+  @On('GROUP_BOT_RECV_SCOPE_CHANGE')
+  scopeChanged(
+    @Ctx()
+    ctx: QQEventContext<QQGroupBotRecvScopeChangeEvent>,
+  ): void {
+    const data = ctx.raw.d;
+    this.logger.info('群消息接收范围变更', {
+      previous: data.previous_recv_msg_setting,
+      current: data.recv_msg_setting,
+    });
   }
-  @On('GROUP_MESSAGE_CREATE')
-  groupEvent(@Ctx() ctx: QQEventContext): void {
-    this.record(ctx);
+
+  @On('GROUP_BOT_PROACTIVE_MSG_CHANGE')
+  proactiveChanged(
+    @Ctx()
+    ctx: QQEventContext<QQGroupBotProactiveMsgChangeEvent>,
+  ): void {
+    const data = ctx.raw.d;
+    this.logger.info('群主动消息开关变更', {
+      previous: data.previous_allow_proactive_msg,
+      current: data.allow_proactive_msg,
+    });
   }
-  @On('GROUP_AT_MESSAGE_CREATE')
-  mentionEvent(@Ctx() ctx: QQEventContext): void {
-    this.record(ctx);
+
+  @On('GROUP_BOT_PERMISSION_CHANGE')
+  permissionsChanged(
+    @Ctx()
+    ctx: QQEventContext<QQGroupBotPermissionChangeEvent>,
+  ): void {
+    for (const { permission, enabled } of ctx.raw.d.changes) {
+      this.logger.info('机器人管理员权限变更', { permission, enabled });
+    }
   }
-  private record(ctx: QQEventContext): void {
-    this.counter.count++;
-    this.logger.debug('收到事件', { eventName: ctx.eventName }); // 不记录正文或身份标识。
+
+  @On('GROUP_MEMBER_ROLE_CHANGE')
+  roleChanged(
+    @Ctx()
+    ctx: QQEventContext<QQGroupMemberRoleChangeEvent>,
+  ): void {
+    const data = ctx.raw.d;
+    this.logger.info('机器人群角色变更', {
+      previous: data.previous_member_role,
+      current: data.member_role,
+    });
+    if (data.member_role !== 'admin') return;
+    for (const item of data.admin_permissions ?? []) {
+      this.logger.info('管理员权限快照', {
+        permission: item.permission,
+        authorized: item.group_authorized,
+      });
+    }
   }
+
+  @On('*')
+  observe(@Ctx() ctx: QQEventContext): void {
+    this.logger.debug('收到事件', { eventName: ctx.eventName });
+    if (messageEvents.has(ctx.eventName)) this.counter.count++;
+  }
+
   @Command('events') count(): string {
     return `观察到 ${this.counter.count} 条消息事件。`;
   }
-  // On 必须返回 void；它独立于命令 Guard，不适合直接承担受保护的业务入口。
 }
 @Module({ providers: [EventCounter], controllers: [EventsController] })
 export class AppModule {}
