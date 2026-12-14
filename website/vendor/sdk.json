@@ -1,9 +1,11 @@
 {
   "package": "dou-bot",
-  "channel": "source",
+  "channel": "registry",
   "contract": "2.1",
   "version": "2.3.0",
-  "dependency": "file:vendor/dou-bot-source.tgz",
+  "dependency": "2.3.0",
+  "registry": "https://registry.npmjs.org/",
+  "tarball": "https://registry.npmjs.org/dou-bot/-/dou-bot-2.3.0.tgz",
   "sha256": "52c767795e79fc2daa497614a6ba7675720f363e250e6baff30efe84746c7184",
   "integrity": "sha512-SU5CDUOYm/Ob1G+D9gDBSDXgdMJE5hwXYdg93pqwzKZOp1lqSpN+bju0Q4S0RpaZkWSpMNritbvce6qprH77lA==",
   "distSha256": "7e525792f7562f30f58789455a2d99f22041784ef562b6569b5d91715801a83a"

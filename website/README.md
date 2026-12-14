@@ -20,7 +20,7 @@ npm run test:browser
 
 ## SDK 来源
 
-- 本站使用 `framework/` 打包的独立 SDK 验证通配监听和群设置变更事件类型。[来源记录](vendor/README.md) 包含版本和完整性验证方式。
+- 本站直接从 npm registry 安装 `dou-bot@2.3.0`。[来源记录](vendor/README.md) 包含版本、registry 地址与完整性验证方式。
 - API 索引从实际安装的公开声明生成：`npm run api:generate`。
 - 验证尚未发布的新 API 时，在 framework 执行 `node scripts/prepare-user-sdk.mjs`，在 website 执行 `npm install --save-exact --save-dev --ignore-scripts ./vendor/dou-bot-source.tgz`，更新索引并验证。
 - 更新时核对实际 registry 版本与完整性，再同步锁文件和页面版本。未发布功能的验证与正式依赖更新分开进行。
