@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.4.0
+
+- 引用元素类型为 `103` 时，`reference.messageType` 改用摘要类型，缺少摘要类型时为 `undefined`。原始元素类型和摘要类型分别保留在 `elementType` 和 `summaryType`。判断图片请检查 `reference.attachments`。
+- 消息上下文提供当前消息索引 `msgIdx`、`ark` 和 `reference.ark`。通过 `@User()` 可以独立读取群昵称 `memberNickname`。
+- 补充入群申请、成员进退群、机器人进退群和好友添加事件体类型，以及群设置事件的可选联合群标识。退群标识不完整时跳过缓存删除，按账号记录告警和 `events.skippedMemberRemovals`。
+
 ## 2.3.0
 
 - **[全量事件监听](./guide/events.md#全量监听)** 支持 `@On('*')`。精确监听先执行，通配监听随后执行，再进入业务处理器。升级时请检查已有的 `@On('*')`，避免意外记录普通聊天内容或重复处理同一事件。

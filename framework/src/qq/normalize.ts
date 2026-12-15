@@ -1,6 +1,7 @@
 import type {
   Attachment,
   GroupRole,
+  MessageArk,
   MessageFace,
   MessageMention,
   MessageMentionScope,
@@ -24,6 +25,8 @@ export type NormalizedEvent =
       memberRole?: GroupRole;
       identity: IdentitySnapshot;
       messageId: string;
+      msgIdx?: string;
+      ark?: MessageArk;
       content: string;
       rawContent: string;
       messageType?: number;
@@ -174,6 +177,43 @@ function normalizeMentions(input: unknown): readonly MessageMention[] {
   return mentions.length > 0 ? Object.freeze(mentions) : EMPTY_MENTIONS;
 }
 
+function sceneIndex(ext: unknown, prefix: string): string | undefined {
+  if (!Array.isArray(ext)) return undefined;
+  for (const item of ext as unknown[])
+    if (typeof item === 'string' && item.startsWith(prefix) && item.length > prefix.length)
+      return item.slice(prefix.length);
+  return undefined;
+}
+
+function normalizeArk(value: unknown): MessageArk | undefined {
+  if (!isRecord(value)) return undefined;
+  const name = id(value.ark_name);
+  const type = id(value.ark_type);
+  const prompt = id(value.prompt);
+  const fields = isRecord(value.fields)
+    ? Object.freeze(
+        Object.fromEntries(
+          Object.entries(value.fields).filter(
+            (entry): entry is [string, string] => typeof entry[1] === 'string',
+          ),
+        ),
+      )
+    : undefined;
+  if (!name && !type && !prompt && !fields) return undefined;
+  return Object.freeze({
+    ...(name && { name }),
+    ...(type && { type }),
+    ...(prompt && { prompt }),
+    ...(fields && { fields }),
+  });
+}
+
+function firstMessageType(items: Record<string, unknown>[]): number | undefined {
+  for (const { message_type } of items)
+    if (typeof message_type === 'number' && Number.isSafeInteger(message_type)) return message_type;
+  return undefined;
+}
+
 function normalizeReference(
   data: Record<string, unknown>,
   refMsgIdx: string | undefined,
@@ -187,24 +227,15 @@ function normalizeReference(
       : [];
   if (!refMsgIdx && elements.length === 0 && nodes.length === 0) return undefined;
   const msgIdx = refMsgIdx ?? elements.map((el) => id(el.msg_idx)).find((v) => v !== undefined);
-  let messageType: number | undefined;
-  for (const el of elements) {
-    if (typeof el.message_type === 'number' && Number.isSafeInteger(el.message_type)) {
-      messageType = el.message_type;
-      break;
-    }
-  }
-  if (messageType === undefined) {
-    for (const node of nodes) {
-      if (typeof node.message_type === 'number' && Number.isSafeInteger(node.message_type)) {
-        messageType = node.message_type;
-        break;
-      }
-    }
-  }
+  const elementType = firstMessageType(elements);
+  const summaryType = firstMessageType(nodes);
+  // QQ repeats the reply wrapper (103) on elements even for quoted text and images.
+  const messageType = elementType === 103 ? summaryType : (elementType ?? summaryType);
+  let ark: MessageArk | undefined;
   const contentParts: string[] = [];
   const attachments: Attachment[] = [];
   for (const el of elements) {
+    ark ??= normalizeArk(el.ark_data);
     if (typeof el.content === 'string' && el.content.length > 0) contentParts.push(el.content);
     if (Array.isArray(el.attachments)) {
       for (const entry of el.attachments as unknown[]) {
@@ -223,6 +254,9 @@ function normalizeReference(
   return Object.freeze({
     ...(msgIdx === undefined ? {} : { msgIdx }),
     ...(messageType === undefined ? {} : { messageType }),
+    ...(elementType === undefined ? {} : { elementType }),
+    ...(summaryType === undefined ? {} : { summaryType }),
+    ...(ark && { ark }),
     content: contentParts.join('\n'),
     ...(summary === undefined ? {} : { summary }),
     attachments: attachments.length > 0 ? Object.freeze(attachments) : EMPTY_ATTACHMENTS,
@@ -292,20 +326,9 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
     const attachments =
       attachmentList.length > 0 ? Object.freeze(attachmentList) : EMPTY_ATTACHMENTS;
     const ext: unknown = isRecord(data.message_scene) ? data.message_scene.ext : undefined;
-    const sourceIndex = Array.isArray(ext)
-      ? (ext as unknown[])
-          .find((item): item is string => typeof item === 'string' && item.startsWith('msg_idx='))
-          ?.slice(8)
-      : undefined;
-    const refMsgIdx = Array.isArray(ext)
-      ? id(
-          (ext as unknown[])
-            .find(
-              (item): item is string => typeof item === 'string' && item.startsWith('ref_msg_idx='),
-            )
-            ?.slice(12),
-        )
-      : undefined;
+    const msgIdx = sceneIndex(ext, 'msg_idx=');
+    const refMsgIdx = sceneIndex(ext, 'ref_msg_idx=');
+    const ark = normalizeArk(data.ark_data);
     const time = timestamp(data.timestamp);
     const messageType =
       typeof data.message_type === 'number' && Number.isSafeInteger(data.message_type)
@@ -315,16 +338,11 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       scene === 'group' && isGroupRole(data.author.member_role)
         ? data.author.member_role
         : undefined;
+    const memberNickname = scene === 'group' ? id(data.author.member_nickname) : undefined;
     const username =
-      typeof data.author.username === 'string' && data.author.username.length > 0
-        ? data.author.username
-        : scene === 'group' &&
-            typeof data.author.member_nickname === 'string' &&
-            data.author.member_nickname.length > 0
-          ? data.author.member_nickname
-          : typeof data.author.username === 'string'
-            ? data.author.username
-            : undefined;
+      id(data.author.username) ??
+      memberNickname ??
+      (typeof data.author.username === 'string' ? data.author.username : undefined);
     const avatar = id(data.author.avatar);
     const userUnionOpenId = id(data.author.union_openid);
     const groupUnionOpenId = scene === 'group' ? id(data.union_group_openid) : undefined;
@@ -349,6 +367,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
           {
             id: userId,
             ...(username === undefined ? {} : { username }),
+            ...(memberNickname && { memberNickname }),
             ...(avatar === undefined ? {} : { avatar }),
             ...(userUnionOpenId === undefined ? {} : { unionOpenId: userUnionOpenId }),
             ...(typeof data.author.bot === 'boolean' ? { bot: data.author.bot } : {}),
@@ -358,6 +377,8 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
           groupUnionOpenId,
         ),
         messageId,
+        ...(msgIdx && { msgIdx }),
+        ...(ark && { ark }),
         rawContent,
         content: scene === 'group' ? groupContent(strippedContent, data.mentions) : strippedContent,
         ...(messageType === undefined ? {} : { messageType }),
@@ -367,7 +388,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
         faces,
         ...(reference === undefined ? {} : { reference }),
         ...(time === undefined ? {} : { timestamp: time }),
-        sourceIndex: sourceIndex ?? (typeof data.msg_seq === 'number' ? String(data.msg_seq) : ''),
+        sourceIndex: msgIdx ?? (typeof data.msg_seq === 'number' ? String(data.msg_seq) : ''),
       },
     };
   }

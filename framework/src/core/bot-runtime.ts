@@ -43,6 +43,7 @@ export class BotRuntime {
   readonly tokens: TokenManager;
   readonly reporter: ErrorReporter;
   private readonly startup = new AbortController();
+  private skippedMemberRemovals = 0;
   private readonly sendingSignals = new Set<AbortSignal>();
   private starting?: Promise<void>;
   private closing?: Promise<void>;
@@ -200,6 +201,19 @@ export class BotRuntime {
         );
       },
       (event) => {
+        if (event.kind === 'event' && members.enabled && event.raw.t === 'GROUP_MEMBER_REMOVE') {
+          if (groupMemberRemoval(event.raw)) return dispatcher.handles(event) ? true : 'observe';
+          // Count even without a raw listener. Never infer a group from a member ID.
+          this.skippedMemberRemovals++;
+          if (this.skippedMemberRemovals === 1 || this.skippedMemberRemovals % 100 === 0)
+            this.reporter.logger.warn(
+              'Skipped GROUP_MEMBER_REMOVE cache update: invalid group or member ID',
+              {
+                appId: config.appId,
+                skippedMemberRemovals: this.skippedMemberRemovals,
+              },
+            );
+        }
         if (dispatcher.handles(event)) return true;
         if (
           event.kind !== 'event' &&
@@ -218,8 +232,6 @@ export class BotRuntime {
             event.identity.user.username,
           )
         )
-          return 'observe';
-        if (event.kind === 'event' && members.enabled && groupMemberRemoval(event.raw))
           return 'observe';
         return false;
       },
@@ -263,7 +275,7 @@ export class BotRuntime {
       transport: this.config.transport.type,
       queue: this.execution.snapshot(),
       prompts: this.execution.promptSnapshot(),
-      events: { ...this.execution.events },
+      events: { ...this.execution.events, skippedMemberRemovals: this.skippedMemberRemovals },
       ...this.execution.metrics(),
       ...(this.execution.lastEventAt === undefined
         ? {}

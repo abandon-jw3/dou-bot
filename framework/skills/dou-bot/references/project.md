@@ -2,7 +2,7 @@
 
 ## 选择起点
 
-- 新项目可在应用目录运行 `npm install --save-exact dou-bot@2.3.0`。已有项目先核对锁文件和包声明，避免未经确认升级或降级。源码工作区中的修复要等应用安装包含该修复的构建后才会生效。
+- 新项目可在应用目录运行 `npm install --save-exact dou-bot@2.4.0`。已有项目先核对锁文件和包声明，避免未经确认升级或降级。源码工作区中的修复要等应用安装包含该修复的构建后才会生效。
 - 准备配置文件（如 `config.json` 或 `.env`），填写 QQ 凭证与数据库配置：单机推荐使用内置 SQLite（`{ type: 'sqlite', path: './data/dou-bot.db' }`，零外置依赖）；多实例共享使用 PostgreSQL 并先执行 `migrateDatabase`。
 - 已有项目沿用自己的目录和脚本，只添加需要的模块。
 

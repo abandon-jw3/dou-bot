@@ -240,13 +240,13 @@ await answer.message.reply(`收到 ${result.attachments.length} 个文件。`);
 
 用于 Command、OnButton、OnAttachment，无配置项：
 
-| 装饰器  | 注入类型               | 信息                                                 |
-| ------- | ---------------------- | ---------------------------------------------------- |
-| User    | UserInfo               | id，以及可选 username、bot、memberRole               |
-| UserId  | string                 | 当前用户 OpenID，与 ctx.userId 一致                  |
-| Group   | GroupInfo \| undefined | 仅群 id，私聊为 undefined                            |
-| GroupId | string \| undefined    | 群 OpenID，私聊为 undefined                          |
-| Role    | GroupRole \| undefined | member/admin/owner；私聊、按钮、未知角色为 undefined |
+| 装饰器  | 注入类型               | 信息                                                                        |
+| ------- | ---------------------- | --------------------------------------------------------------------------- |
+| User    | UserInfo               | id，以及可选 username、memberNickname、avatar、unionOpenId、bot、memberRole |
+| UserId  | string                 | 当前用户 OpenID，与 ctx.userId 一致                                         |
+| Group   | GroupInfo \| undefined | 仅群 id，私聊为 undefined                                                   |
+| GroupId | string \| undefined    | 群 OpenID，私聊为 undefined                                                 |
+| Role    | GroupRole \| undefined | member/admin/owner；私聊、按钮、未知角色为 undefined                        |
 
 ```ts
 @Command('我是谁')
@@ -256,10 +256,20 @@ who(@UserId() userId: string, @GroupId() groupId: string | undefined): string {
 ```
 
 - 身份对象是冻结快照，只读当前事件，不查询资料或推断历史身份。
-- 用户名为空、bot 为 false 时原样保留；按钮只提供本次操作者 ID 及适用的群 ID。
+- 群消息的 `memberNickname` 单独保留非空群昵称。`username` 优先使用账号昵称，缺失或为空时沿用群昵称兜底。私聊不使用群昵称。按钮只提供本次操作者 ID 及适用的群 ID。
 - OpenID 不是 QQ 号或群号，不能假定同一用户在群聊和私聊 ID 相同。
 - 不消费文字或附件，不出现在帮助中；缺失信息不阻止执行。
 - Role 只读信息，权限限制使用 [访问限制](access-control.md)。
+
+## 消息索引、引用和 ARK 卡片
+
+消息上下文和消息类 Guard 都可读取以下字段。
+
+- `ctx.msgIdx` 来自当前消息的 `message_scene.ext` 中的 `msg_idx`。缺失时保持 `undefined`。回复仍使用 `messageId`。
+- `ctx.reference?.msgIdx` 指向被引用消息。若业务需要确认原作者或原始消息类型，按机器人账号、会话和消息索引查询业务保存的记录。
+- `ctx.reference?.elementType` 保留 QQ 引用元素的类型，`summaryType` 保留摘要节点的类型。`reference.messageType` 仅用于展示，元素类型缺失或为引用外层标记 `103` 时取摘要类型，摘要也缺失时返回 `undefined`。原来判断 `reference.messageType === 103` 的代码应改读 `elementType`。当前消息的 `ctx.messageType` 不变。
+- 判断引用中是否有图片，用 `ctx.reference?.attachments.some(a => a.contentType?.startsWith('image/'))`。即使摘要类型为 `0` 也可能存在图片。
+- `ctx.ark` 和 `ctx.reference?.ark` 分别提供当前卡片和引用中的首张卡片。可选字段包括 `name`、`type`、`prompt` 和只保留字符串值的 `fields`。原始数据仍可从 `ctx.raw.d` 读取。
 
 ## 自动处理上传附件
 

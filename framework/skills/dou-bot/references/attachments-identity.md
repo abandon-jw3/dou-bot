@@ -94,6 +94,9 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 
 ## 提及与引用
 
+- 从 2.4.0 起，`@User()` 的 `memberNickname` 独立保留群昵称。`ctx.msgIdx` 是当前消息索引，`ctx.reference?.msgIdx` 指向原消息。`ctx.ark` 和 `ctx.reference?.ark` 分别提供当前与引用卡片。
+- `reference.messageType` 仅用于展示。引用元素类型 `elementType` 为 103 或缺失时采用 `summaryType`。检查图片时读取 `reference.attachments`。
+
 - `ctx.userId` 和 `@UserId()` 标识操作者。命令目标从群消息的 `ctx.mentions` 选择，不能把 `@Arg(0)` 读出的 `<@…>` 原样发给成员接口。
 - `ctx.mentionedBot` 同时涵盖群 @ 事件和普通群消息中的直接提及。群 @ 事件可能没有提及数组。全体提及的 `isYou` 也可能为真，先看 `scope`，不要仅凭 `isYou` 判断。
 - 涉及禁言等写操作时排除全体提及、机器人自身和其他机器人，检查目标唯一、有 `id`、与输入一致且允许操作。身份或角色不明确时先核验或请用户重新选择。见 [群管理模块](../assets/moderation-module.ts)。

@@ -4,6 +4,18 @@
 
 > 从 `2.3.0` 起支持通配监听和下文的四个事件体类型。旧版仍可按事件名监听群设置变更，使用 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。
 
+## 入群申请与成员变更
+
+从 2.4.0 起，使用 `@On('GROUP_JOIN_REQUEST')` 和 `QQEventContext<QQGroupJoinRequestEvent>` 读取入群申请。`verify_info` 可能只提供 `method`，也可能包含 `verify_message` 或 `review_qa_list`。
+
+| QQ 事件                                | 事件体类型                                       |
+| -------------------------------------- | ------------------------------------------------ |
+| GROUP_MEMBER_ADD / GROUP_MEMBER_REMOVE | QQGroupMemberAddEvent / QQGroupMemberRemoveEvent |
+| GROUP_ADD_ROBOT / GROUP_DEL_ROBOT      | QQGroupAddRobotEvent / QQGroupDelRobotEvent      |
+| FRIEND_ADD                             | QQFriendAddEvent                                 |
+
+群事件中的 `union_group_openid` 可能缺失或为空。开启活跃成员缓存后，退群事件缺少有效的群或成员标识时，框架保留缓存并累计 `app.bots.get(appId).snapshot().events.skippedMemberRemovals`，首次和每满 100 次告警。
+
 ## 全量监听
 
 ```ts

@@ -89,6 +89,8 @@ export type GroupRole = 'member' | 'admin' | 'owner';
 export interface UserInfo {
   readonly id: string;
   readonly username?: string;
+  /** Group-specific display name, independent of username. */
+  readonly memberNickname?: string;
   readonly avatar?: string;
   readonly unionOpenId?: string;
   readonly bot?: boolean;
@@ -132,6 +134,8 @@ export type GuardContext = Omit<QQEventContext, 'client'> & {
     | {
         readonly kind: 'command';
         readonly messageId: string;
+        readonly msgIdx?: string;
+        readonly ark?: MessageArk;
         readonly content: string;
         readonly rawContent?: string;
         readonly attachments: readonly Attachment[];
@@ -143,6 +147,8 @@ export type GuardContext = Omit<QQEventContext, 'client'> & {
     | {
         readonly kind: 'attachment';
         readonly messageId: string;
+        readonly msgIdx?: string;
+        readonly ark?: MessageArk;
         readonly content: string;
         readonly rawContent?: string;
         readonly attachments: readonly Attachment[];
@@ -441,6 +447,8 @@ export interface BotSnapshot {
     duplicates: number;
     rejected: number;
     failed: number;
+    /** GROUP_MEMBER_REMOVE deliveries without a usable group or member ID while tracking members. */
+    skippedMemberRemovals: number;
   };
   /** Process-local capacity and cache occupancy; not a QQ platform quota. */
   capacity: {
@@ -703,10 +711,23 @@ export interface MessageFace {
   readonly raw: string;
 }
 
+export interface MessageArk {
+  readonly name?: string;
+  readonly type?: string;
+  readonly prompt?: string;
+  readonly fields?: Readonly<Record<string, string>>;
+}
+
 export interface MessageReference {
   /** Referenced message index from message_scene.ext (ref_msg_idx) or msg_elements[].msg_idx. */
   readonly msgIdx?: string;
+  /** Display hint, not the original wire type. Falls back to summaryType for a 103 wrapper. */
   readonly messageType?: number;
+  /** First numeric msg_elements[].message_type, including the 103 wrapper. */
+  readonly elementType?: number;
+  /** First numeric parallel_message.msg_nodes[].message_type. */
+  readonly summaryType?: number;
+  readonly ark?: MessageArk;
   readonly content: string;
   /** Summary text from parallel_message.msg_nodes when provided by QQ. */
   readonly summary?: string;
@@ -727,6 +748,9 @@ export interface QQEventContext<T = unknown> {
 export interface MessageContextBase extends QQEventContext {
   readonly state: ContextReader;
   readonly messageId: string;
+  /** Current message_scene.ext msg_idx, scoped to this account and conversation. */
+  readonly msgIdx?: string;
+  readonly ark?: MessageArk;
   readonly userId: string;
   /** Normalized content omitting QQ inline attachment/face tags and leading self mentions; rawContent and raw.d are unchanged. */
   readonly content: string;
@@ -1329,10 +1353,59 @@ export type QQGroupBotMemberRole = 'member' | 'owner' | 'admin' | (string & {});
 export type QQGroupBotPermission =
   'remove_member' | 'recall_others_message' | 'at_all_members' | (string & {});
 
+/** Raw GROUP_JOIN_REQUEST body. */
+export interface QQGroupJoinRequestEvent {
+  readonly group_openid: string;
+  readonly union_group_openid?: string;
+  readonly join_request_id: string;
+  readonly member_openid: string;
+  readonly username?: string;
+  readonly apply_at: string;
+  readonly apply_source: string;
+  readonly verify_info?: {
+    readonly method: string;
+    readonly verify_message?: string;
+    readonly review_qa_list?: readonly { readonly question: string; readonly answer: string }[];
+  };
+}
+
+/** Raw GROUP_MEMBER_ADD body. */
+export interface QQGroupMemberAddEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly union_group_openid?: string;
+  readonly member_openid: string;
+  readonly union_openid?: string;
+}
+
+/** Raw GROUP_MEMBER_REMOVE body. QQ can send empty group identifiers. */
+export type QQGroupMemberRemoveEvent = QQGroupMemberAddEvent;
+
+/** Raw GROUP_ADD_ROBOT body. */
+export interface QQGroupAddRobotEvent {
+  readonly timestamp: number;
+  readonly group_openid: string;
+  readonly union_group_openid?: string;
+  readonly op_member_openid: string;
+}
+
+/** Raw GROUP_DEL_ROBOT body. */
+export type QQGroupDelRobotEvent = QQGroupAddRobotEvent;
+
+export interface QQFriendAddEvent {
+  readonly timestamp: number;
+  readonly openid: string;
+  readonly scene: number;
+  readonly scene_param?: string;
+  readonly short_code?: string;
+  readonly author?: { readonly union_openid?: string };
+}
+
 /** GROUP_BOT_RECV_SCOPE_CHANGE event body. The timestamp is in Unix seconds. */
 export interface QQGroupBotRecvScopeChangeEvent {
   readonly timestamp: number;
   readonly group_openid: string;
+  readonly union_group_openid?: string;
   readonly bot_openid: string;
   readonly op_member_openid: string;
   readonly recv_msg_setting: QQGroupRecvMsgSetting;
@@ -1343,6 +1416,7 @@ export interface QQGroupBotRecvScopeChangeEvent {
 export interface QQGroupBotProactiveMsgChangeEvent {
   readonly timestamp: number;
   readonly group_openid: string;
+  readonly union_group_openid?: string;
   readonly bot_openid: string;
   readonly op_member_openid: string;
   readonly allow_proactive_msg: boolean;
@@ -1353,6 +1427,7 @@ export interface QQGroupBotProactiveMsgChangeEvent {
 export interface QQGroupBotPermissionChangeEvent {
   readonly timestamp: number;
   readonly group_openid: string;
+  readonly union_group_openid?: string;
   readonly bot_openid: string;
   readonly op_member_openid: string;
   readonly changes: readonly {
@@ -1365,6 +1440,7 @@ export interface QQGroupBotPermissionChangeEvent {
 export interface QQGroupMemberRoleChangeEvent {
   readonly timestamp: number;
   readonly group_openid: string;
+  readonly union_group_openid?: string;
   readonly member_openid: string;
   readonly op_member_openid: string;
   readonly member_role: QQGroupBotMemberRole;

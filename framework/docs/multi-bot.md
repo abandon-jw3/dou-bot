@@ -94,6 +94,18 @@ export class Notifications {
 
 两种列表都用 `QQGroupBotPermission` 表示权限名，包括 `remove_member`（移除成员）、`recall_others_message`（撤回他人消息）和 `at_all_members`（@全体成员）。框架不自动保存群设置、改变广播队列或调整业务授权。
 
+## 其他原始事件
+
+通过 `@On('GROUP_JOIN_REQUEST')` 与 `QQEventContext<QQGroupJoinRequestEvent>` 读取入群申请。验证信息可能只有 `method`，也可能包含 `verify_message` 或 `review_qa_list`。类型参数仅提供编辑器提示，处理前仍需检查实际字段。
+
+| QQ 事件                                | 事件体类型                                       |
+| -------------------------------------- | ------------------------------------------------ |
+| GROUP_MEMBER_ADD / GROUP_MEMBER_REMOVE | QQGroupMemberAddEvent / QQGroupMemberRemoveEvent |
+| GROUP_ADD_ROBOT / GROUP_DEL_ROBOT      | QQGroupAddRobotEvent / QQGroupDelRobotEvent      |
+| FRIEND_ADD                             | QQFriendAddEvent                                 |
+
+上述群事件及群设置、权限、角色变更事件均声明了可选的 `union_group_openid`。QQ 可能省略这个字段或发送空字符串。
+
 ## 处理 QQ 接口失败
 
 HTTP 失败或正文包含非零业务码时，普通 API 和令牌请求都会抛出 `QQApiError`。框架错误分类是 `error.code === 'QQ_API'`，QQ 平台码从 `error.qqCode` 读取，可能是数字或字符串。当前源码优先采用非零 `err_code`，否则检查 `code`。数值 0 和字符串 `'0'` 都表示该字段未报错。追踪标识 `error.traceId` 优先取 `X-Tps-Trace-Id` 响应头，再取正文 `trace_id`。这些字段均可能缺失。

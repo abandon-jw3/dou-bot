@@ -109,6 +109,8 @@ export class Profiles {
 - 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架在调用业务 `@On('GROUP_MEMBER_REMOVE')` 之前自动删除对应成员缓存并同步失效进程内写节流缓存；WS 模式默认 `intents` 不含退群事件，如需接收须具备开放平台权限并显式配置 `intents: (1 << 24) | (1 << 25) | (1 << 26)`（或使用 Webhook）。
 - 可通过 `AppOptions.groupMembers` 调整 `enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
 
+- 群或成员标识无效时保留缓存，原始事件仍可监听。启用成员缓存时，`app.bots.get(appId).snapshot().events.skippedMemberRemovals` 统计本次账号运行期间跳过的次数。首次及每满 100 次输出一次告警。
+
 ## 错误与保存范围
 
 - `DATABASE_SCHEMA`：结构缺失、不完整或版本不支持。

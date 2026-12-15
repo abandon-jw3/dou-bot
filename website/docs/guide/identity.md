@@ -13,19 +13,20 @@ who(@UserId() userId: string, @GroupId() groupId: string | undefined): string {
 
 ## 可用装饰器
 
-| 装饰器       | 注入类型                 | 信息                                   |
-| ------------ | ------------------------ | -------------------------------------- |
-| `@User()`    | `UserInfo`               | id，以及可选 username、bot、memberRole |
-| `@UserId()`  | `string`                 | 当前用户 OpenID，与 ctx.userId 一致    |
-| `@Group()`   | `GroupInfo \| undefined` | 当前群的 id；私聊为 undefined          |
-| `@GroupId()` | `string \| undefined`    | 当前群 OpenID；私聊为 undefined        |
-| `@Role()`    | `GroupRole \| undefined` | 群消息作者的 member、admin、owner      |
+| 装饰器       | 注入类型                 | 信息                                                                        |
+| ------------ | ------------------------ | --------------------------------------------------------------------------- |
+| `@User()`    | `UserInfo`               | id，以及可选 username、memberNickname、avatar、unionOpenId、bot、memberRole |
+| `@UserId()`  | `string`                 | 当前用户 OpenID，与 ctx.userId 一致                                         |
+| `@Group()`   | `GroupInfo \| undefined` | 当前群的 id；私聊为 undefined                                               |
+| `@GroupId()` | `string \| undefined`    | 当前群 OpenID；私聊为 undefined                                             |
+| `@Role()`    | `GroupRole \| undefined` | 群消息作者的 member、admin、owner                                           |
 
 ## 使用规则
 
 - 五个装饰器均无配置项。
 - 只读取当前事件，不查询额外资料，不消费文字或附件参数。
-- UserInfo、GroupInfo 是冻结快照；用户名为空、bot 为 false 时原样保留。
+- `UserInfo` 和 `GroupInfo` 是冻结快照，`bot` 为 `false` 时原样保留。
+- 群消息可通过 `user.memberNickname` 单独读取非空群昵称。`user.username` 优先取账号昵称，缺失或为空时沿用群昵称兜底。
 - 未知或缺失的角色为 `undefined`；私聊和按钮不提供角色。
 - 按钮以本次操作者为准，只提供用户 ID 及适用的群 ID，不沿用历史消息资料。
 - OpenID 不是 QQ 号或群号；不同账号和场景下的 ID 不能混用。

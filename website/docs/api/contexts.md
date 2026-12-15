@@ -39,6 +39,9 @@
 - `content` 是用于命令路由的标准化正文：会先剥离 QQ 内联 `<attachmentType=...>` 与 `<faceType=...>` 富文本标签（表情信息保留在只读 `faces` 数组中），再移除明确指向本机器人的开头提及（不包含 `@全体成员`）；原始文本完整保留在 `rawContent` 与 `raw.d.content`。
 - `mentions` 结构化保留群聊 `@` 记录（`scope: 'single' | 'all'`、`isYou`、`id`、`username`、`bot`、`memberRole`）；`mentionedBot` 仅在 `GROUP_AT_MESSAGE_CREATE` 或 `GROUP_MESSAGE_CREATE` 中存在单点（非 `scope: 'all'`）`is_you: true` 提及时为 `true`。
 - `reference` 在收到引用回复（`ref_msg_idx`、`msg_elements` 或 `parallel_message`）时提供被引用消息的 `msgIdx`、`messageType`、`content`、`summary` 与 `attachments`（独立于当前消息的 `ctx.attachments`）。
+- 从 2.4.0 起，`ctx.msgIdx` 读取当前消息索引。按账号、会话和 `reference.msgIdx` 查询已保存的原消息。回复仍用 `messageId`。
+- `reference.elementType` 保留引用元素类型，`summaryType` 保留摘要类型。元素类型缺失或为 `103` 时，`reference.messageType` 取摘要类型，缺失则为 `undefined`。该值只用于展示，判断引用中是否有图片请检查 `reference.attachments`。
+- `ctx.ark` 和 `ctx.reference?.ark` 分别提供当前卡片和引用中的首张卡片，包含可选的 `name`、`type`、`prompt` 和字符串字段表 `fields`。
 - 附件列表自动跳过空 URL 异常条目（不整条拒收消息）并保留非空 `content` 描述（如表情包文案）；`UserInfo` 支持可选 `avatar` 与 `unionOpenId`，`GroupInfo` 支持可选 `unionOpenId`。
 - 默认配置 `commands.ignoreBots: true`：来自 `author.bot === true` 的消息不会触发 `@Command` / `@OnAttachment`，也不会写入 `GroupMembers` 活跃成员表（`@On` 原始观察器仍正常接收）。
 
@@ -72,7 +75,7 @@
 
 - 提供请求与路由信息，包括 appId、eventName、raw、signal、userId、scene、target、controller、method、route。
 - route 为规范命令名、按钮 ID 或 `attachment:控制器名.方法名`；命令别名不改变 route。
-- kind=command 时有 messageId、content、rawContent、attachments、mentions、mentionedBot、faces 及可选 reference；kind=attachment 还提供本处理器的 matchedAttachments；
+- kind=command 时有 messageId、content、rawContent、attachments、mentions、mentionedBot、faces 及可选的 msgIdx、ark、reference。kind=attachment 还提供本处理器的 matchedAttachments。
 - kind=button 时有 interactionId、buttonId、data。
 - 群上下文有 groupId，群消息可能有 memberRole。
 - GuardContext 没有 reply/send/ack/client。

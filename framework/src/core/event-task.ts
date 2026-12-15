@@ -280,6 +280,8 @@ export class EventTask {
       ...this.contextBase(event),
       state: this.contextReader(location),
       messageId: event.messageId,
+      ...(event.msgIdx && { msgIdx: event.msgIdx }),
+      ...(event.ark && { ark: event.ark }),
       userId: event.userId,
       content: event.content,
       rawContent: event.rawContent,

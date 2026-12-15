@@ -419,6 +419,47 @@ await test('GROUP_MEMBER_REMOVE removes cached member in framework layer, invali
   }
 });
 
+await test('incomplete removals warn per bot without guessing the group or suppressing observers', async (t) => {
+  let observed = 0;
+  const warnings: string[] = [];
+  @Controller()
+  class Listener {
+    @On('GROUP_MEMBER_REMOVE')
+    removal(): void {
+      observed++;
+    }
+  }
+  @Module({ controllers: [Listener] })
+  class Root {}
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'one' }, { appId: 'two' }],
+    logger: {
+      ...quiet,
+      warn(message) {
+        warnings.push(message);
+      },
+    },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const members = h.app.get(GroupMembers);
+  const target: GroupTarget = { scene: 'group', appId: 'one', groupId: 'g' };
+  await h.dispatch('one', groupMessage('g', 'user'));
+  await h.dispatch(
+    'one',
+    memberRemove('', 'user', { union_group_openid: '', union_openid: 'union' }),
+  );
+  await h.dispatch('one', memberRemove('g', ''));
+  await h.flush();
+  assert.equal(await members.count(target), 1);
+  assert.equal(h.app.bots.get('one').snapshot().events.skippedMemberRemovals, 2);
+  assert.equal(h.app.bots.get('two').snapshot().events.skippedMemberRemovals, 0);
+  assert.equal(observed, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /GROUP_MEMBER_REMOVE/);
+  assert.deepEqual(h.errors, []);
+});
+
 await test('concurrent message write followed by GROUP_MEMBER_REMOVE does not resurrect removed member', async () => {
   const storage = new MemoryPersistence();
   const gate = Promise.withResolvers<void>();

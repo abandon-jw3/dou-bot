@@ -52,6 +52,8 @@ export function guardContext(
           content: event.content,
           rawContent: event.rawContent,
           messageId: event.messageId,
+          ...(event.msgIdx && { msgIdx: event.msgIdx }),
+          ...(event.ark && { ark: event.ark }),
           attachments: event.attachments,
           mentions: event.mentions,
           mentionedBot: event.mentionedBot,

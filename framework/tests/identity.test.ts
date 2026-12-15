@@ -706,8 +706,8 @@ await test('group author.member_nickname fallback and INTERACTION_CREATE scene f
   });
 
   assert.deepEqual(seenUsers, [
-    { id: 'u1', username: '群昵称小明' },
-    { id: 'u2', username: '账号名' },
+    { id: 'u1', username: '群昵称小明', memberNickname: '群昵称小明' },
+    { id: 'u2', username: '账号名', memberNickname: '群昵称小红' },
     { id: 'u3' },
   ]);
   assert.deepEqual(seenButtons, [
@@ -908,6 +908,86 @@ await test('structured mentions distinguish @all from direct bot mentions and pr
   assert.deepEqual(harness.errors, []);
 });
 
+await test('message indices and independent ARK snapshots reach guards and handlers', async (t) => {
+  const seen: unknown[] = [];
+  @Injectable()
+  class InspectGuard implements CanActivate {
+    canActivate(ctx: GuardContext): boolean {
+      if (ctx.kind === 'command') seen.push([ctx.msgIdx, ctx.ark, ctx.reference?.ark]);
+      return true;
+    }
+  }
+  @Controller()
+  class Inspect {
+    @On('GROUP_MESSAGE_CREATE')
+    mutate(@Ctx() ctx: QQEventContext<{ ark_data: { fields: { title: string } } }>): void {
+      ctx.raw.d.ark_data.fields.title = 'changed';
+    }
+    @UseGuards(InspectGuard)
+    @Command('inspect')
+    inspect(@Ctx() ctx: MessageContext): void {
+      assert.ok(Object.isFrozen(ctx.ark) && Object.isFrozen(ctx.ark?.fields));
+      assert.equal(ctx.reference?.msgIdx, 'previous');
+      assert.equal(ctx.reference?.messageType, 3);
+      seen.push([ctx.msgIdx, ctx.ark, ctx.reference?.ark]);
+    }
+  }
+  @Module({ controllers: [Inspect], providers: [InspectGuard] })
+  class Root {}
+  const harness = await createTestApplication(Root);
+  t.after(() => harness.app.close());
+  await harness.app.start();
+  await harness.dispatch(
+    message('/inspect', 'group', {
+      message_scene: { ext: ['ref_msg_idx=previous', 'msg_idx=current'] },
+      ark_data: {
+        ark_name: 'card',
+        ark_type: 'link',
+        prompt: 'current',
+        fields: { title: 'original', bad: {} },
+      },
+      msg_elements: [{ message_type: 103, ark_data: { prompt: 'quoted' } }],
+      parallel_message: { msg_nodes: [{ message_type: 3 }] },
+    }),
+  );
+  const expected = [
+    'current',
+    { name: 'card', type: 'link', prompt: 'current', fields: { title: 'original' } },
+    { prompt: 'quoted' },
+  ];
+  assert.deepEqual(harness.errors, []);
+  assert.deepEqual(seen, [expected, expected]);
+});
+
+await test('reference type keeps zero, separates wrappers and does not invent missing indices', () => {
+  for (const [elementType, summaryType, expected] of [
+    [103, 0, 0],
+    [103, undefined, undefined],
+    [0, 7, 0],
+    [3, 0, 3],
+    [undefined, 7, 7],
+  ] as const) {
+    const result = normalize(
+      message('reply', 'group', {
+        msg_seq: 42,
+        message_type: 103,
+        message_scene: { ext: ['msg_idx=', 'ref_msg_idx=old'] },
+        msg_elements: [{ message_type: elementType }],
+        parallel_message: { msg_nodes: [{ message_type: summaryType }] },
+      }),
+    );
+    assert.ok(result.status === 'ok' && result.event.kind === 'message');
+    const event = result.event;
+    assert.equal(event.sourceIndex, '42');
+    assert.equal(event.msgIdx, undefined);
+    assert.equal(event.messageType, 103);
+    assert.equal(event.reference?.msgIdx, 'old');
+    assert.equal(event.reference?.messageType, expected);
+    assert.equal(event.reference?.elementType, elementType);
+    assert.equal(event.reference?.summaryType, summaryType);
+  }
+});
+
 await test('quoted reply reference, inline attachment/face rich tags, and empty-URL/content attachments normalize safely', async (t) => {
   const seen: unknown[] = [];
   @Controller()
@@ -935,6 +1015,8 @@ await test('quoted reply reference, inline attachment/face rich tags, and empty-
           ? {
               msgIdx: ctx.reference.msgIdx,
               messageType: ctx.reference.messageType,
+              elementType: ctx.reference.elementType,
+              summaryType: ctx.reference.summaryType,
               content: ctx.reference.content,
               summary: ctx.reference.summary,
               attachments: ctx.reference.attachments.map((att) => ({
@@ -1046,7 +1128,9 @@ await test('quoted reply reference, inline attachment/face rich tags, and empty-
       ],
       reference: {
         msgIdx: 'REFIDX_ABC',
-        messageType: 103,
+        messageType: 7,
+        elementType: 103,
+        summaryType: 7,
         content: '原消息文本',
         summary: '[图片]',
         attachments: [
@@ -1068,6 +1152,8 @@ await test('quoted reply reference, inline attachment/face rich tags, and empty-
       reference: {
         msgIdx: 'REFIDX_ONLY',
         messageType: 7,
+        elementType: undefined,
+        summaryType: 7,
         content: '摘要文本',
         summary: '[图片]',
         attachments: [],
