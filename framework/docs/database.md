@@ -115,5 +115,20 @@ export class Profiles {
 
 - `DATABASE_SCHEMA`：结构缺失、不完整或版本不支持。
 - `DATABASE`：连接、认证、文件权限或查询失败。
-- 保存机器人 AppID、账号下的群 OpenID、显式发送归属及近 30 天群活跃成员（`appId`、`groupId`、`userId`、`username`、`lastActiveAt`）；不保存 Secret、Access Token、消息正文、角色快照、私聊用户、消息任务、冷却或执行去重。
+- 基础数据包括机器人账号、路由、绑定与活跃群成员。启用统一身份后还会保存已确认的群聊和私聊地址及 QQ 昵称。凭据、角色和消息正文不进入身份表。
 - 生产模式下注入与当前后端不匹配的令牌（例如在 SQLite 模式下注入 `Database`）会在启动阶段报错；离线测试工具（`dou-bot/testing`）同时提供 `Database` 与懒加载的 `:memory:` `SqliteDatabase`。
+
+## 框架库 v3 迁移
+
+2.5.0 的 `migrateDatabase()` 将空库、v1 和 v2 显式升级到 v3，可重复执行。PostgreSQL 使用事务和迁移锁，运行时不会迁移。SQLite 默认自动迁移，关闭 `autoMigrate` 后与 PostgreSQL 一样检查版本。v2 只允许关闭统一身份后启动，v1、未知版本及缺列的 v3 均拒绝启动。
+
+升级前备份数据库和账号配置。v3 在 `bots` 登记域，以 `users`、`user_addresses`、`groups` 及扩展的 `group_addresses` 保存长期映射。原路由和 `group_bindings` 继续有效，单独观察群成员不会产生可发送路由。`group_members` 增加名片、更新时间和退群时间。旧 username 仅用于对应群。退群后清空展示资料，按 TTL 清理防止乱序的记录。
+
+回退应用行为时用 2.5.0 关闭 `identity.enabled` 并保留 v3。旧 2.4.0 只接受 v2。需要回退库时先保留升级后写入，单独验证备份，再由运维决定恢复方案。
+
+### 发言、退群与显示名
+
+- `GROUP_MEMBER_ADD` 可以建立身份映射。只有群消息才计入近 30 天的发言记录，重新入群需重新发言才恢复活跃资格。按钮不会更新活跃时间。
+- `memberDisplayName(ctx.user)` 同时支持已补全快照和关闭统一身份时的当前事件。`GroupMembers.get/list` 也提供 `displayName`。明确清空群名片且没有可用账号昵称时，消息快照的展示名为空字符串。资料缺失时可为 `undefined`。同步网页会话时应保留两者的区别。
+- 同内容的观察会更新进程内的顺序判断，仍按刷新间隔节流。用户昵称、群名片和发言时间独立比较。提交后使用事务返回的记录更新缓存。退群在写入期间立即隐藏相关资料或路由，失败时维持隐藏状态，后续发言会先补记尚未成功的成员退出。
+- `inspectFrameworkSchema({schema, version, tables, columns})` 对外部管理工具返回 `empty`、`pending`、`ready` 或 `blocked`。传入带 schema 前缀的表名，以及当前 schema 内的 `表名.列名`。PostgreSQL 报表可把 `postgresGroupMemberProfiles(schema)` 作为子查询，按 app_id、group_id 和 last_active_at 限定活跃范围后读取 display_name。

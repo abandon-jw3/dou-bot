@@ -37,7 +37,7 @@ export interface TestRequest {
 export interface TestOptions
   extends
     Omit<AppOptions, 'database' | 'bots' | 'outbound' | 'webhook'>,
-    Pick<BotOptions, 'api' | 'interactions'> {
+    Pick<BotOptions, 'identityDomain' | 'api' | 'interactions'> {
   appId?: string;
   respond?: (request: TestRequest) => Response | Promise<Response> | undefined;
 }

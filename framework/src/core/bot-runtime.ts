@@ -1,3 +1,4 @@
+import type { PersistentIdentity } from './identity-service.js';
 import type { BotSnapshot, BotStatus } from '../contracts.js';
 import type { ResolvedOptions, ResolvedWebhookTransport, ResolvedWsTransport } from './config.js';
 import type { Dispatcher } from './dispatcher.js';
@@ -52,6 +53,7 @@ export class BotRuntime {
     private readonly dispatcher: Dispatcher,
     routes: PersistentGroupRoutes,
     members: PersistentGroupMembers,
+    identities: PersistentIdentity,
     private readonly outgoing: OutboundQueue,
     private readonly activeOutbound: ActiveOutboundScheduler,
     passiveReuse: PassiveReuseSettings,
@@ -122,10 +124,11 @@ export class BotRuntime {
         const needRoute =
           groupTargetId !== undefined && !routes.hasLearned(config.appId, groupTargetId);
         const memberMessage =
+          !identities.enabled &&
           event.kind === 'message' &&
           event.target.scene === 'group' &&
           event.identity.user.bot !== true &&
-          members.needsSync(
+          members.needsAdmit(
             config.appId,
             event.target.groupId,
             event.userId,
@@ -139,10 +142,18 @@ export class BotRuntime {
               }
             : undefined;
         const removal =
-          event.kind === 'event' && members.enabled ? groupMemberRemoval(event.raw) : undefined;
+          !identities.enabled && event.kind === 'event' && members.enabled
+            ? groupMemberRemoval(event.raw)
+            : undefined;
         // Private/raw events with nothing to persist need no storage work or extra async boundary.
-        if (!needRoute && !memberMessage && !removal) return dispatcher.dispatch(task);
+        if (!identities.enabled && !needRoute && !memberMessage && !removal)
+          return dispatcher.dispatch(task);
         const jobs: Promise<void>[] = [];
+        const deadline =
+          identities.enabled && event.kind === 'button'
+            ? clock.monotonic() + identities.lookupTimeoutMs
+            : Infinity;
+        if (identities.enabled) jobs.push(identities.prepare(config.appId, event, deadline));
         if (needRoute) {
           const learning = observer?.start(
             'route.learn',
@@ -152,7 +163,7 @@ export class BotRuntime {
           jobs.push(
             bounded(
               routes.observe(config.appId, groupTargetId),
-              Infinity,
+              deadline,
               task.controller.signal,
               clock,
             )
@@ -215,6 +226,8 @@ export class BotRuntime {
             );
         }
         if (dispatcher.handles(event)) return true;
+        if (identities.enabled && identities.needsObservation(config.appId, event))
+          return 'observe';
         if (
           event.kind !== 'event' &&
           event.target.scene === 'group' &&
@@ -222,6 +235,7 @@ export class BotRuntime {
         )
           return 'observe';
         if (
+          !identities.enabled &&
           event.kind === 'message' &&
           event.target.scene === 'group' &&
           event.identity.user.bot !== true &&

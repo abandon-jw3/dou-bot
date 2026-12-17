@@ -34,7 +34,7 @@ for (const file of files) {
 const metadata = {
   package: 'dou-bot',
   channel: 'source',
-  contract: '2.1',
+  contract: '2.5',
   version: record.version,
   dependency: 'file:vendor/dou-bot-source.tgz',
   sha256: createHash('sha256').update(bytes).digest('hex'),

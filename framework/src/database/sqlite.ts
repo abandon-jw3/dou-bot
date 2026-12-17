@@ -1,3 +1,4 @@
+import { identitySchema, validateSchema, memberColumns } from './identity-schema.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -66,7 +67,7 @@ function applySchema(db: DatabaseSync): void {
     const row = db
       .prepare('SELECT version FROM dou_bot_schema_version WHERE singleton = 1')
       .get() as { version: number } | undefined;
-    if (row && row.version !== 1 && row.version !== SCHEMA_VERSION)
+    if (row && row.version !== 1 && row.version !== 2 && row.version !== SCHEMA_VERSION)
       throw new FrameworkError('DATABASE_SCHEMA', 'Unsupported framework migration version');
     if (!row) {
       db.exec(`
@@ -104,6 +105,9 @@ function applySchema(db: DatabaseSync): void {
         CREATE INDEX IF NOT EXISTS idx_dou_bot_group_members_prune
           ON dou_bot_group_members (last_active_at);
       `);
+    }
+    if (row?.version !== SCHEMA_VERSION) {
+      db.exec(identitySchema('dou_bot_'));
       if (!row) {
         db.prepare('INSERT INTO dou_bot_schema_version (singleton, version) VALUES (1, ?)').run(
           SCHEMA_VERSION,
@@ -128,16 +132,19 @@ function applySchema(db: DatabaseSync): void {
   }
 }
 
-function verifySchema(db: DatabaseSync): void {
+function verifySchema(db: DatabaseSync, identity: boolean): boolean {
   try {
     const row = db
       .prepare('SELECT version FROM dou_bot_schema_version WHERE singleton = 1')
       .get() as { version: number } | undefined;
-    if (!row || row.version !== SCHEMA_VERSION)
+    if (!row || (row.version !== SCHEMA_VERSION && (identity || row.version !== 2)))
       throw new FrameworkError(
         'DATABASE_SCHEMA',
         'Unsupported framework schema version; run migrateDatabase explicitly',
       );
+    const v3 = row.version === SCHEMA_VERSION;
+    db.prepare(validateSchema('dou_bot_', v3)).all();
+    return v3;
   } catch (error) {
     if (error instanceof FrameworkError) throw error;
     const message = error instanceof Error ? error.message : '';
@@ -203,21 +210,23 @@ function tryAsync<T>(run: () => T): Promise<T> {
 
 type SqliteStatements = ReturnType<typeof compileStatements>;
 
-function compileStatements(db: DatabaseSync) {
+function compileStatements(db: DatabaseSync, v3: boolean, identity: boolean) {
+  const filter = v3 ? ' AND route_learned' + (identity ? ' AND active' : '') : '';
   return {
     insertBot: db.prepare('INSERT OR IGNORE INTO dou_bot_bots (app_id) VALUES (?)'),
     observeRoute: db.prepare(
-      'INSERT OR IGNORE INTO dou_bot_group_addresses (app_id, group_id) VALUES (?, ?)',
+      'INSERT INTO dou_bot_group_addresses (app_id, group_id) VALUES (?, ?) ON CONFLICT ' +
+        (v3 ? '(app_id,group_id) DO UPDATE SET route_learned=true' : 'DO NOTHING'),
     ),
     candidates: db.prepare(
-      'SELECT app_id FROM dou_bot_group_addresses WHERE group_id = ? ORDER BY app_id',
+      'SELECT app_id FROM dou_bot_group_addresses WHERE group_id = ?' + filter + ' ORDER BY app_id',
     ),
     lookup: db.prepare(
       `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred
        FROM dou_bot_group_addresses a
        LEFT JOIN dou_bot_group_bindings b
          ON b.group_id = a.group_id AND b.app_id = a.app_id
-       WHERE a.group_id = ?
+       WHERE a.group_id = ?${filter}
        ORDER BY a.app_id`,
     ),
     upsertBinding: db.prepare(
@@ -229,21 +238,21 @@ function compileStatements(db: DatabaseSync) {
       `INSERT INTO dou_bot_group_members (app_id, group_id, user_id, username, last_active_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
-         username = COALESCE(excluded.username, dou_bot_group_members.username),
+        ${v3 ? 'removed_at=NULL,' : ''} username = COALESCE(excluded.username, dou_bot_group_members.username),
          last_active_at = MAX(dou_bot_group_members.last_active_at, excluded.last_active_at)`,
     ),
     removeMember: db.prepare(
       'DELETE FROM dou_bot_group_members WHERE app_id = ? AND group_id = ? AND user_id = ?',
     ),
     getMember: db.prepare(
-      `SELECT app_id, group_id, user_id, username, last_active_at
+      `SELECT ${memberColumns('dou_bot_', identity)}
        FROM dou_bot_group_members
-       WHERE app_id = ? AND group_id = ? AND user_id = ? AND last_active_at >= ?`,
+       WHERE app_id = ? AND group_id = ? AND user_id = ? ${v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at >= ?`,
     ),
     countMembers: db.prepare(
       `SELECT COUNT(*) AS count
        FROM dou_bot_group_members
-       WHERE app_id = ? AND group_id = ? AND last_active_at >= ?`,
+       WHERE app_id = ? AND group_id = ? ${v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at >= ?`,
     ),
     pruneMembers: db.prepare(
       `DELETE FROM dou_bot_group_members
@@ -286,7 +295,9 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     return this.statements!;
   }
 
-  open(): Promise<void> {
+  private v3 = false;
+  private memberFields = '';
+  open(identity = false): Promise<void> {
     if (this.closed)
       return Promise.reject(new FrameworkError('INVALID_STATE', 'Database is closed'));
     if (this.connection) return Promise.resolve();
@@ -294,8 +305,9 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
       const db = openConnection(this.settings);
       try {
         if (this.settings.autoMigrate) applySchema(db);
-        else verifySchema(db);
-        this.statements = compileStatements(db);
+        this.v3 = verifySchema(db, identity);
+        this.memberFields = memberColumns('dou_bot_', identity);
+        this.statements = compileStatements(db, this.v3, identity);
       } catch (error) {
         this.statements = undefined;
         try {
@@ -406,10 +418,11 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     offset?: number,
   ): Promise<readonly GroupMember[]> {
     return tryAsync(() => {
+      const v3 = this.v3;
       const params: (string | number)[] = [appId, groupId, minLastActiveAt];
-      let sql = `SELECT app_id, group_id, user_id, username, last_active_at
+      let sql = `SELECT ${this.memberFields}
                  FROM dou_bot_group_members
-                 WHERE app_id = ? AND group_id = ? AND last_active_at >= ?
+                 WHERE app_id = ? AND group_id = ? ${v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at >= ?
                  ORDER BY last_active_at DESC, user_id ASC`;
       if (limit !== undefined) {
         sql += ' LIMIT ?';

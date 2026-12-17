@@ -1,3 +1,7 @@
+import { memberDisplayName } from './identity.js';
+import type { Observation } from '../database/identity-store.js';
+import type { GroupMemberRow } from '../database/postgres.js';
+import { toGroupMember } from '../database/postgres.js';
 import { GroupMembers } from '../contracts.js';
 import type {
   GroupMember,
@@ -78,7 +82,7 @@ export function groupMemberRemoval(
 ): { groupId: string; userId: string } | undefined {
   if (raw.t !== 'GROUP_MEMBER_REMOVE' || !isRecord(raw.d)) return undefined;
   const groupId = validId(raw.d.group_id) ?? validId(raw.d.group_openid);
-  const userId = validId(raw.d.member_openid);
+  const userId = validId(raw.d.member_openid) ?? validId(raw.d.group_member_openid);
   if (!groupId || !userId) return undefined;
   return { groupId, userId };
 }
@@ -110,19 +114,40 @@ function resolveListOptions(options?: GroupMemberListOptions): {
   };
 }
 
+export const memberKey = (app: string, group: string, user: string) =>
+  [app, group, user].join('\0');
 interface SyncedEntry {
-  username?: string;
+  member: GroupMember | undefined;
   syncedAt: number;
-}
-interface KeyChain {
-  tail: Promise<void>;
-  generation: number;
-  observing?: { username?: string; promise: Promise<void> };
+  activeAt: number;
+  cardAt: number;
+  removedAt?: number;
 }
 
+/** Order only operations touching the same addresses. A failed operation never poisons its tail. */
+export class AddressWrites {
+  private readonly pending = new Map<string, Promise<void>>();
+  get(key: string) {
+    return this.pending.get(key);
+  }
+  run(keys: string[], action: () => Promise<void>) {
+    const before = keys.map((key) => this.pending.get(key)).filter((p) => p !== undefined);
+    const work = Promise.all(before).then(action);
+    const finish = () => {
+      for (const key of keys) if (this.pending.get(key) === tail) this.pending.delete(key);
+    };
+    const tail = work.then(finish, finish);
+    for (const key of keys) this.pending.set(key, tail);
+    return work;
+  }
+  async drain() {
+    await Promise.all(this.pending.values());
+  }
+}
 export class PersistentGroupMembers extends GroupMembers {
   private readonly synced = new Map<string, SyncedEntry>();
-  private readonly chains = new Map<string, KeyChain>();
+  // Failed departures stay hidden until a successful retry or a newer message.
+  private readonly removing = new Map<string, number>();
   private nextPruneAt: number;
   private pruning: Promise<void> | undefined;
 
@@ -131,6 +156,7 @@ export class PersistentGroupMembers extends GroupMembers {
     private readonly settings: GroupMembersSettings,
     private readonly available: () => boolean,
     private readonly reportPruneError: (error: unknown) => void,
+    private readonly writes: AddressWrites,
     private readonly clock: Clock = systemClock,
   ) {
     super();
@@ -147,52 +173,110 @@ export class PersistentGroupMembers extends GroupMembers {
       throw new FrameworkError('INVALID_STATE', 'Group members are not available');
   }
 
-  private isFresh(key: string, username: string | undefined): boolean {
-    const entry = this.synced.get(key);
-    if (!entry) return false;
-    if (username !== undefined && entry.username !== username) return false;
-    return this.clock.monotonic() - entry.syncedAt < this.settings.refreshIntervalMs;
+  get ttlMs() {
+    return this.settings.ttlMs;
   }
-
-  /** Used at admission time so unchanged, recently synced chat messages stay ignored. */
-  needsAdmit(appId: string, groupId: string, userId: string, username?: string): boolean {
-    if (!this.settings.enabled) return false;
-    const key = `${appId}\0${groupId}\0${userId}`;
-    const chain = this.chains.get(key);
-    if (chain) {
-      if (
-        this.settings.refreshIntervalMs > 0 &&
-        chain.observing &&
-        (username === undefined || chain.observing.username === username)
-      )
-        return false;
-      return true;
-    }
-    return !this.isFresh(key, username);
+  key(o: Observation) {
+    return o.member ? memberKey(o.appId, o.groupId!, o.userId!) : undefined;
   }
-
-  /** Used before handler dispatch so handlers see in-flight updates or removals. */
-  needsSync(appId: string, groupId: string, userId: string, username?: string): boolean {
-    if (!this.settings.enabled) return false;
-    const key = `${appId}\0${groupId}\0${userId}`;
-    if (this.chains.has(key)) return true;
-    return !this.isFresh(key, username);
-  }
-
-  private remember(key: string, username: string | undefined, syncedAt: number): void {
-    const previous = this.synced.get(key);
-    if (previous !== undefined) this.synced.delete(key);
-    else if (this.synced.size >= this.settings.maxCacheEntries) {
-      const oldest = this.synced.keys().next().value;
-      if (oldest !== undefined) this.synced.delete(oldest);
-    }
-    const resolved = username !== undefined ? username : previous?.username;
+  private remember(key: string, member: GroupMember | undefined, removedAt?: number) {
+    if (!this.synced.delete(key) && this.synced.size >= this.settings.maxCacheEntries)
+      this.synced.delete(this.synced.keys().next().value!);
     this.synced.set(key, {
-      ...(resolved === undefined ? {} : { username: resolved }),
-      syncedAt,
+      member,
+      syncedAt: this.clock.monotonic(),
+      activeAt: member?.lastActiveAt ?? 0,
+      cardAt: member?.nicknameUpdatedAt ?? 0,
+      ...(removedAt === undefined ? {} : { removedAt }),
     });
   }
-
+  cached(key: string) {
+    if (this.removing.has(key)) return;
+    const entry = this.synced.get(key);
+    if (
+      entry &&
+      (this.clock.monotonic() - entry.syncedAt >=
+        Math.min(21600000, this.settings.refreshIntervalMs || 21600000) ||
+        (entry.member && entry.member.lastActiveAt < this.clock.wallTime() - this.settings.ttlMs))
+    ) {
+      this.synced.delete(key);
+      return;
+    }
+    return entry;
+  }
+  /** Lookups started before a write may not publish over a newer record. */
+  async load(appId: string, groupId: string, userId: string) {
+    const key = memberKey(appId, groupId, userId);
+    if (this.removing.has(key) || this.cached(key)) return;
+    const member = await this.get({ appId, scene: 'group', groupId }, userId);
+    if (!this.writes.get('m' + key) && !this.removing.has(key) && !this.cached(key))
+      this.remember(key, member);
+  }
+  pendingDeparture(o: Observation) {
+    const key = this.key(o);
+    return key ? this.removing.get(key) : undefined;
+  }
+  invalidate(o: Observation) {
+    const key = this.key(o);
+    if (!key || o.member !== 'remove') return;
+    const current = this.synced.get(key);
+    if (o.at < (current?.activeAt ?? 0) || o.at < (this.removing.get(key) ?? 0)) return;
+    this.removing.set(key, o.at);
+  }
+  /** Last activity and the last explicit card have independent source times. */
+  plan(o: Observation, knownUser = false) {
+    const key = this.key(o);
+    if (!key) return;
+    const entry = this.synced.get(key);
+    const removed = this.removing.get(key) ?? entry?.removedAt ?? 0;
+    if (o.member === 'remove') {
+      if (o.at < (entry?.activeAt ?? 0) || o.at < removed) o.member = undefined;
+      return;
+    }
+    if (o.at <= removed) {
+      o.member = undefined;
+      return;
+    }
+    const fresh = this.cached(key);
+    if (!fresh?.member) return;
+    if (o.at < fresh.cardAt) o.nickname = undefined;
+    o.activityAt = Math.max(o.at, fresh.activeAt);
+    if (o.nickname !== undefined && o.nickname !== (fresh.member.memberNickname ?? null)) return;
+    if (!knownUser && o.username && !o.union && o.username !== fresh.member.username) return;
+    if (!this.settings.refreshIntervalMs) return;
+    fresh.activeAt = Math.max(fresh.activeAt, o.at);
+    if (o.nickname !== undefined) fresh.cardAt = Math.max(fresh.cardAt, o.at);
+    o.member = undefined;
+  }
+  complete(key: string, row: GroupMemberRow & { removed_at: number | string | null }, at: number) {
+    const pending = this.removing.get(key);
+    if (pending !== undefined && at >= pending) this.removing.delete(key);
+    const removed = row.removed_at == null ? undefined : Number(row.removed_at);
+    const active =
+      removed === undefined &&
+      Number(row.last_active_at) >= this.clock.wallTime() - this.settings.ttlMs;
+    const previous = this.synced.get(key);
+    this.remember(key, active ? toGroupMember(row) : undefined, removed);
+    const entry = this.synced.get(key)!;
+    if (active && previous) {
+      entry.activeAt = Math.max(previous.activeAt, entry.activeAt);
+      entry.cardAt = Math.max(previous.cardAt, entry.cardAt);
+    }
+    this.maybePrune();
+  }
+  needsAdmit(appId: string, groupId: string, userId: string, username?: string): boolean {
+    if (!this.enabled) return false;
+    const key = memberKey(appId, groupId, userId);
+    return !!this.writes.get('m' + key) || this.changed(key, username);
+  }
+  private changed(key: string, username?: string) {
+    const entry = this.cached(key);
+    return (
+      !entry?.member ||
+      !this.settings.refreshIntervalMs ||
+      (username !== undefined && entry.member.username !== username)
+    );
+  }
   private maybePrune(): void {
     if (this.settings.pruneIntervalMs <= 0) return;
     const nowMono = this.clock.monotonic();
@@ -202,6 +286,7 @@ export class PersistentGroupMembers extends GroupMembers {
       if (nowMono - entry.syncedAt >= this.settings.ttlMs) this.synced.delete(key);
     }
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
+    for (const [key, at] of this.removing) if (at < cutoff) this.removing.delete(key);
     const task = this.store
       .pruneGroupMembers(cutoff)
       .then(
@@ -214,6 +299,7 @@ export class PersistentGroupMembers extends GroupMembers {
     this.pruning = task;
   }
 
+  // The v2-compatible driver shares the cache, ordering and pruning without accessing identity columns.
   observe(
     appId: string,
     groupId: string,
@@ -221,69 +307,49 @@ export class PersistentGroupMembers extends GroupMembers {
     username?: string,
     lastActiveAt?: number,
   ): Promise<void> {
-    if (!this.settings.enabled) return Promise.resolve();
+    if (!this.enabled) return Promise.resolve();
     this.assertAvailable();
     addressId(appId);
     addressId(groupId);
     addressId(userId);
-    const key = `${appId}\0${groupId}\0${userId}`;
-    const existing = this.chains.get(key);
-    if (
-      this.settings.refreshIntervalMs > 0 &&
-      existing?.observing &&
-      (username === undefined || existing.observing.username === username)
-    )
-      return existing.observing.promise;
-
-    const observedWall = lastActiveAt ?? this.clock.wallTime();
-    const observedMono = this.clock.monotonic();
-    const chain: KeyChain = existing ?? { tail: Promise.resolve(), generation: 0 };
-    const generation = ++chain.generation;
-    this.chains.set(key, chain);
-
-    const run = chain.tail.then(async () => {
-      await this.store.upsertGroupMember(appId, groupId, userId, username, observedWall);
-      if (chain.generation === generation) this.remember(key, username, observedMono);
+    const key = memberKey(appId, groupId, userId);
+    const at = lastActiveAt ?? this.clock.wallTime();
+    return this.writes.run(['m' + key], async () => {
+      if (!this.changed(key, username)) return;
+      await this.store.upsertGroupMember(appId, groupId, userId, username, at);
+      const name = username ?? this.synced.get(key)?.member?.username;
+      this.remember(key, {
+        appId,
+        groupId,
+        userId,
+        lastActiveAt: at,
+        ...(name === undefined ? {} : { username: name }),
+      });
       this.maybePrune();
     });
-    const cleanup = (): void => {
-      if (chain.observing?.promise === run) delete chain.observing;
-      if (this.chains.get(key) === chain && chain.tail === settled) this.chains.delete(key);
-    };
-    const settled = run.then(cleanup, cleanup);
-    chain.tail = settled;
-    chain.observing = {
-      ...(username === undefined ? {} : { username }),
-      promise: run,
-    };
-    return run;
   }
-
-  /** Framework-internal removal triggered by QQ GROUP_MEMBER_REMOVE events. */
   remove(appId: string, groupId: string, userId: string): Promise<void> {
-    if (!this.settings.enabled) return Promise.resolve();
+    if (!this.enabled) return Promise.resolve();
     this.assertAvailable();
-    addressId(appId);
-    addressId(groupId);
-    addressId(userId);
-    const key = `${appId}\0${groupId}\0${userId}`;
-    this.synced.delete(key);
-    const chain: KeyChain = this.chains.get(key) ?? { tail: Promise.resolve(), generation: 0 };
-    chain.generation++;
-    delete chain.observing;
-    this.chains.set(key, chain);
-
-    const run = chain.tail.then(async () => {
+    const key = memberKey(appId, groupId, userId);
+    return this.writes.run(['m' + key], async () => {
+      this.synced.delete(key);
       await this.store.removeGroupMember(appId, groupId, userId);
     });
-    const cleanup = (): void => {
-      if (this.chains.get(key) === chain && chain.tail === settled) this.chains.delete(key);
-    };
-    const settled = run.then(cleanup, cleanup);
-    chain.tail = settled;
-    return run;
   }
-
+  private display(member: GroupMember) {
+    const displayName = memberDisplayName(member);
+    return displayName ? Object.freeze({ ...member, displayName }) : member;
+  }
+  private filtering(target: GroupTarget) {
+    if (!this.removing.size) return false;
+    const prefix = memberKey(target.appId, target.groupId, '');
+    for (const key of this.removing.keys()) if (key.startsWith(prefix)) return true;
+    return false;
+  }
+  private visible(target: GroupTarget, userId: string) {
+    return !this.removing.has(memberKey(target.appId, target.groupId, userId));
+  }
   override async list(
     target: GroupTarget,
     options?: GroupMemberListOptions,
@@ -292,7 +358,19 @@ export class PersistentGroupMembers extends GroupMembers {
     assertGroupTarget(target);
     const { limit, offset } = resolveListOptions(options);
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
-    return this.store.listGroupMembers(target.appId, target.groupId, cutoff, limit, offset);
+    const filtering = this.filtering(target);
+    const rows = await this.store.listGroupMembers(
+      target.appId,
+      target.groupId,
+      cutoff,
+      filtering ? undefined : limit,
+      filtering ? undefined : offset,
+    );
+    const visible = rows.filter((row) => this.visible(target, row.userId));
+    const page = filtering
+      ? visible.slice(offset ?? 0, limit === undefined ? undefined : (offset ?? 0) + limit)
+      : visible;
+    return Object.freeze(page.map((m) => this.display(m)));
   }
 
   override async get(target: GroupTarget, userId: string): Promise<GroupMember | undefined> {
@@ -300,13 +378,16 @@ export class PersistentGroupMembers extends GroupMembers {
     assertGroupTarget(target);
     addressId(userId);
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
-    return this.store.getGroupMember(target.appId, target.groupId, userId, cutoff);
+    if (!this.visible(target, userId)) return;
+    const row = await this.store.getGroupMember(target.appId, target.groupId, userId, cutoff);
+    return row && this.visible(target, userId) ? this.display(row) : undefined;
   }
 
   override async count(target: GroupTarget): Promise<number> {
     this.assertAvailable();
     assertGroupTarget(target);
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
+    if (this.filtering(target)) return (await this.list(target)).length;
     return this.store.countGroupMembers(target.appId, target.groupId, cutoff);
   }
 
@@ -316,7 +397,7 @@ export class PersistentGroupMembers extends GroupMembers {
 
   clear(): void {
     this.synced.clear();
-    this.chains.clear();
+    this.removing.clear();
     this.pruning = undefined;
   }
 }

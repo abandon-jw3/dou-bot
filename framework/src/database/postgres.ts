@@ -1,3 +1,9 @@
+import {
+  SCHEMA_VERSION,
+  identitySchema,
+  validateSchema,
+  memberColumns,
+} from './identity-schema.js';
 import { Pool } from 'pg';
 import { Socket } from 'node:net';
 import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from 'pg';
@@ -14,7 +20,7 @@ import { bounded, isRecord, nonempty } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 
-export const SCHEMA_VERSION = 2;
+export { SCHEMA_VERSION };
 export type DatabaseSettings = Required<Omit<PostgresDatabaseOptions, 'type'>> & {
   readonly type: 'postgres';
 };
@@ -97,7 +103,7 @@ export interface Persistence {
   readonly database?: Database;
   readonly sqlite?: SqliteDatabase;
   snapshot(): { readonly total: number; readonly idle: number; readonly waiting: number };
-  open(): Promise<void>;
+  open(identity?: boolean): Promise<void>;
   registerBots(appIds: readonly string[]): Promise<void>;
   observe(appId: string, groupId: string): Promise<void>;
   candidates(groupId: string): Promise<readonly string[]>;
@@ -131,6 +137,8 @@ export interface Persistence {
 }
 
 export interface GroupMemberRow {
+  member_nickname?: string | null;
+  nickname_updated_at?: number | string | null;
   app_id: string;
   group_id: string;
   user_id: string;
@@ -143,6 +151,10 @@ export function toGroupMember(row: GroupMemberRow): GroupMember {
     groupId: row.group_id,
     userId: row.user_id,
     ...(row.username === null ? {} : { username: row.username }),
+    ...(row.member_nickname == null ? {} : { memberNickname: row.member_nickname }),
+    ...(row.nickname_updated_at == null
+      ? {}
+      : { nicknameUpdatedAt: Number(row.nickname_updated_at) }),
     lastActiveAt: Number(row.last_active_at),
   });
 }
@@ -226,18 +238,31 @@ export class PostgresDatabase extends Database implements Persistence {
     if (this.closed || !this.ready)
       throw new FrameworkError('INVALID_STATE', 'Database is not available');
   }
-  async open(): Promise<void> {
+  private v3 = false;
+  private memberFields = '';
+  private routeFilter = '';
+  private get routeConflict(): string {
+    return this.v3 ? '(app_id,group_id) DO UPDATE SET route_learned=true' : 'DO NOTHING';
+  }
+  async open(identity = false): Promise<void> {
     if (this.closed) throw new FrameworkError('INVALID_STATE', 'Database is closed');
     try {
       const result = await this.pool.query<{ version: number }>(
         `SELECT version FROM "${this.schema}".schema_version WHERE singleton = true`,
       );
-      if (result.rows.length !== 1 || result.rows[0]?.version !== SCHEMA_VERSION)
+      if (
+        result.rows.length !== 1 ||
+        (result.rows[0]?.version !== SCHEMA_VERSION && (identity || result.rows[0]?.version !== 2))
+      )
         throw new FrameworkError(
           'DATABASE_SCHEMA',
           'Unsupported framework schema version; run migrateDatabase explicitly',
         );
       if (this.closed) throw new FrameworkError('INVALID_STATE', 'Database is closed');
+      this.v3 = result.rows[0]?.version === SCHEMA_VERSION;
+      await this.pool.query(validateSchema('"' + this.schema + '".', this.v3));
+      this.memberFields = memberColumns('"' + this.schema + '".', identity);
+      this.routeFilter = this.v3 ? ' AND route_learned' + (identity ? ' AND active' : '') : '';
       this.ready = true;
     } catch (error) {
       if (error instanceof FrameworkError) throw error;
@@ -260,13 +285,13 @@ export class PostgresDatabase extends Database implements Persistence {
   }
   async observe(appId: string, groupId: string): Promise<void> {
     await this.query(
-      `INSERT INTO "${this.schema}".group_addresses (app_id, group_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+      `INSERT INTO "${this.schema}".group_addresses (app_id, group_id) VALUES ($1,$2) ON CONFLICT ${this.routeConflict}`,
       [appId, groupId],
     );
   }
   async candidates(groupId: string): Promise<readonly string[]> {
     const result = await this.query<{ app_id: string }>(
-      `SELECT app_id FROM "${this.schema}".group_addresses WHERE group_id=$1 ORDER BY app_id`,
+      `SELECT app_id FROM "${this.schema}".group_addresses WHERE group_id=$1${this.routeFilter} ORDER BY app_id`,
       [groupId],
     );
     return result.rows.map((row) => row.app_id);
@@ -274,7 +299,7 @@ export class PostgresDatabase extends Database implements Persistence {
   async lookup(groupId: string): Promise<{ explicit?: string; candidates: readonly string[] }> {
     // One statement gives the preference and candidates a consistent snapshot and one network round trip.
     const result = await this.query<{ app_id: string; preferred: boolean }>(
-      `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred FROM "${this.schema}".group_addresses a LEFT JOIN "${this.schema}".group_bindings b ON b.group_id=a.group_id AND b.app_id=a.app_id WHERE a.group_id=$1 ORDER BY a.app_id`,
+      `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred FROM "${this.schema}".group_addresses a LEFT JOIN "${this.schema}".group_bindings b ON b.group_id=a.group_id AND b.app_id=a.app_id WHERE a.group_id=$1${this.routeFilter} ORDER BY a.app_id`,
       [groupId],
     );
     const explicit = result.rows.find((row) => row.preferred)?.app_id;
@@ -286,7 +311,7 @@ export class PostgresDatabase extends Database implements Persistence {
   async bind(appId: string, groupId: string): Promise<void> {
     await this.transaction(async (client) => {
       await client.query(
-        `INSERT INTO "${this.schema}".group_addresses (app_id, group_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+        `INSERT INTO "${this.schema}".group_addresses (app_id, group_id) VALUES ($1,$2) ON CONFLICT ${this.routeConflict}`,
         [appId, groupId],
       );
       await client.query(
@@ -309,7 +334,7 @@ export class PostgresDatabase extends Database implements Persistence {
       `INSERT INTO "${this.schema}".group_members (app_id, group_id, user_id, username, last_active_at)
        VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
-         username = COALESCE(EXCLUDED.username, "${this.schema}".group_members.username),
+        ${this.v3 ? 'removed_at=NULL,' : ''} username = COALESCE(EXCLUDED.username, "${this.schema}".group_members.username),
          last_active_at = GREATEST("${this.schema}".group_members.last_active_at, EXCLUDED.last_active_at)`,
       [appId, groupId, userId, username ?? null, lastActiveAt],
     );
@@ -327,9 +352,9 @@ export class PostgresDatabase extends Database implements Persistence {
     minLastActiveAt: number,
   ): Promise<GroupMember | undefined> {
     const result = await this.query<GroupMemberRow>(
-      `SELECT app_id, group_id, user_id, username, last_active_at
+      `SELECT ${this.memberFields}
        FROM "${this.schema}".group_members
-       WHERE app_id=$1 AND group_id=$2 AND user_id=$3 AND last_active_at>=$4`,
+       WHERE app_id=$1 AND group_id=$2 AND user_id=$3 ${this.v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at>=$4`,
       [appId, groupId, userId, minLastActiveAt],
     );
     const row = result.rows[0];
@@ -343,9 +368,9 @@ export class PostgresDatabase extends Database implements Persistence {
     offset?: number,
   ): Promise<readonly GroupMember[]> {
     const values: unknown[] = [appId, groupId, minLastActiveAt];
-    let sql = `SELECT app_id, group_id, user_id, username, last_active_at
+    let sql = `SELECT ${this.memberFields}
                FROM "${this.schema}".group_members
-               WHERE app_id=$1 AND group_id=$2 AND last_active_at>=$3
+               WHERE app_id=$1 AND group_id=$2 ${this.v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at>=$3
                ORDER BY last_active_at DESC, user_id ASC`;
     if (limit !== undefined) {
       values.push(limit);
@@ -366,7 +391,7 @@ export class PostgresDatabase extends Database implements Persistence {
     const result = await this.query<{ count: number }>(
       `SELECT count(*)::integer AS count
        FROM "${this.schema}".group_members
-       WHERE app_id=$1 AND group_id=$2 AND last_active_at>=$3`,
+       WHERE app_id=$1 AND group_id=$2 ${this.v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at>=$3`,
       [appId, groupId, minLastActiveAt],
     );
     return result.rows[0]?.count ?? 0;
@@ -444,7 +469,7 @@ export async function migratePostgres(options: PostgresDatabaseOptions): Promise
       `SELECT version FROM ${schema}.schema_version WHERE singleton=true`,
     );
     const current = version.rows[0]?.version;
-    if (current !== undefined && current !== 1 && current !== SCHEMA_VERSION)
+    if (current !== undefined && current !== 1 && current !== 2 && current !== SCHEMA_VERSION)
       throw new FrameworkError('DATABASE_SCHEMA', 'Unsupported framework migration version');
     if (current === undefined) {
       await client.query(
@@ -468,6 +493,9 @@ export async function migratePostgres(options: PostgresDatabaseOptions): Promise
       await client.query(
         `CREATE INDEX IF NOT EXISTS idx_group_members_prune ON ${schema}.group_members (last_active_at)`,
       );
+    }
+    if (current !== SCHEMA_VERSION) {
+      await client.query(identitySchema(schema + '.'));
       if (current === undefined) {
         await client.query(`INSERT INTO ${schema}.schema_version (version) VALUES ($1)`, [
           SCHEMA_VERSION,

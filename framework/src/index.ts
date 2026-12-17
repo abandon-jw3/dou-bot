@@ -43,3 +43,6 @@ export { AppFactory } from './core/factory.js';
 export { LOGGER } from './core/logging.js';
 export { text, image, markdown, keyboard, button } from './message/index.js';
 export { migrateDatabase } from './database/index.js';
+
+export { inspectFrameworkSchema, postgresGroupMemberProfiles } from './database/identity-schema.js';
+export { memberDisplayName } from './core/identity.js';

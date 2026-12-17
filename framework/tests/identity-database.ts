@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import {
+  Controller,
+  GroupMembers,
+  GroupRoutes,
+  IdentityService,
+  Module,
+  OnButton,
+  User,
+  Group,
+} from '../src/index.js';
+import type { DatabaseOptions, UserInfo, GroupInfo } from '../src/index.js';
+import { Application } from '../src/core/application.js';
+import { createFixtures } from '../src/testing/fixtures.js';
+
+export async function identityDatabase(database: DatabaseOptions) {
+  const bots = Array.from({ length: 9 }, (_, i) => ({ appId: 'a' + i, secret: 'fixture' }));
+  const seen: { user: UserInfo; group: GroupInfo }[] = [];
+  @Controller()
+  class ControllerFixture {
+    @OnButton('inspect')
+    inspect(@User() user: UserInfo, @Group() group: GroupInfo) {
+      seen.push({ user, group });
+    }
+  }
+  @Module({ controllers: [ControllerFixture] })
+  class Root {}
+  async function open(domain = 'shared', count = 9) {
+    const app = await Application.create(
+      Root,
+      {
+        database,
+        bots: bots.slice(0, count),
+        identity: { enabled: true, domain },
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+      },
+      {
+        fetch: createFixtures({}).fetcher,
+        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      },
+    );
+    try {
+      await app.start();
+    } catch (e) {
+      await app.close();
+      throw e;
+    }
+    return app;
+  }
+  let app = await open();
+  let seq = 0;
+  async function emit(i: number, t: string, d: Record<string, unknown>) {
+    const execution = app.runtime('a' + i).execution;
+    const data = { op: 0, t, d: { id: String(++seq), group_openid: 'g' + i, ...d } };
+    execution.accept(data, Buffer.byteLength(JSON.stringify(data)));
+    await execution.idle();
+  }
+  const start = Date.now() - 30000;
+  function chat(i: number, union = 'U') {
+    return emit(i, 'GROUP_MESSAGE_CREATE', {
+      union_group_openid: 'G',
+      content: 'ordinary',
+      timestamp: start,
+      author: {
+        member_openid: 'u' + i,
+        union_openid: union,
+        username: union === 'U' ? 'QQ' : 'poison',
+        member_nickname: union === 'U' ? 'card' + i : 'fake',
+      },
+    });
+  }
+  const click = () =>
+    emit(0, 'INTERACTION_CREATE', {
+      chat_type: 1,
+      group_member_openid: 'u0',
+      data: { resolved: { button_id: 'inspect' } },
+    });
+  const target = { appId: 'a0', scene: 'group' as const, groupId: 'g0' };
+  try {
+    await Promise.all(bots.map((_, i) => chat(i)));
+    const ids = app.get(IdentityService);
+    const user = await ids.getUser('a0', 'group', 'u0');
+    const group = await ids.getGroup('a0', 'g0');
+    assert.ok(user?.identityId);
+    assert.ok(group?.identityId);
+    assert.equal((await ids.getUserAddresses(user.identityId)).length, 9);
+    assert.equal((await ids.getGroupAddresses(group.identityId)).length, 9);
+    await app.get(GroupRoutes).bind(target);
+    await app.close();
+    await assert.rejects(open('reassigned'), /domain/iu);
+    app = await open('shared', 1);
+    await chat(0, 'conflict');
+    assert.equal(app.snapshot().identity?.conflicts, 1);
+    await click();
+    assert.equal(seen.at(-1)?.user.identityId, user.identityId);
+    assert.equal(seen.at(-1)?.user.displayName, 'card0');
+    assert.equal(seen.at(-1)?.user.username, 'QQ');
+    assert.equal(seen.at(-1)?.group.identityId, group.identityId);
+    assert.equal((await app.get(IdentityService).getUserAddresses(user.identityId)).length, 1);
+    await emit(0, 'GROUP_MEMBER_REMOVE', { member_openid: 'u0', timestamp: start + 2000 });
+    await emit(0, 'GROUP_DEL_ROBOT', { timestamp: start + 2000 });
+    await app.close();
+    app = await open();
+    await chat(0);
+    assert.equal(await app.get(GroupMembers).count(target), 0);
+    assert.equal(await app.get(IdentityService).getGroup('a0', 'g0'), undefined);
+    assert.deepEqual(await app.get(GroupRoutes).list('g0'), []);
+    await emit(0, 'GROUP_ADD_ROBOT', { timestamp: start + 5000 });
+    await emit(0, 'GROUP_DEL_ROBOT', { timestamp: start + 4000 });
+    assert.deepEqual(await app.get(GroupRoutes).resolve('g0'), target);
+    await click();
+    assert.equal(seen.at(-1)?.user.displayName, 'QQ');
+    assert.equal(seen.at(-1)?.group.identityId, group.identityId);
+    await emit(0, 'GROUP_MESSAGE_CREATE', {
+      group_openid: 'expired',
+      content: 'old',
+      timestamp: Date.now() - 31 * 86400000,
+      author: { member_openid: 'u0', member_nickname: 'old' },
+    });
+    assert.equal(await app.get(GroupMembers).count({ ...target, groupId: 'expired' }), 0);
+  } finally {
+    await app.close();
+  }
+}

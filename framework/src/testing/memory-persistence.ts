@@ -5,7 +5,7 @@ import { Database, SqliteDatabase } from '../contracts.js';
 import type { GroupMember } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import type { Persistence } from '../database/postgres.js';
-import { runSqliteTransaction } from '../database/sqlite.js';
+import { runSqliteTransaction, SqlitePersistence, sqliteSettings } from '../database/sqlite.js';
 
 /** Test-only storage; provides both offline PG handle and lazy :memory: SQLite for business tests. */
 export class MemoryPersistence implements Persistence {
@@ -187,4 +187,19 @@ export class MemoryPersistence implements Persistence {
     if (db) db.close();
     await this.database.pool.end();
   }
+}
+
+// Identity tests use the same transactional schema in RAM while retaining the offline PG token.
+class IdentityMemory extends SqlitePersistence {
+  private readonly offline = new MemoryPersistence();
+  readonly database = this.offline.database;
+  override async close() {
+    await super.close();
+    await this.offline.close();
+  }
+}
+export function memoryPersistence(identity = false): Persistence {
+  return identity
+    ? new IdentityMemory(sqliteSettings({ type: 'sqlite', path: ':memory:' }))
+    : new MemoryPersistence();
 }

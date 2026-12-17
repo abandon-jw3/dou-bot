@@ -1,0 +1,502 @@
+import { IdentityService } from '../contracts.js';
+import type { UserAddress, UserInfo, GroupInfo } from '../contracts.js';
+import type { NormalizedEvent } from '../qq/normalize.js';
+import type { ApplicationSettings } from './runtime-config.js';
+import type { Clock } from './clock.js';
+import type { Persistence } from '../database/postgres.js';
+import { IdentityStore, IdentityConflict } from '../database/identity-store.js';
+import type { Observation, UserRecord, GroupRecord } from '../database/identity-store.js';
+import { memberKey } from './group-members.js';
+import type { PersistentGroupMembers, AddressWrites } from './group-members.js';
+import type { PersistentGroupRoutes } from './group-routes.js';
+import { memberDisplayName } from './identity.js';
+import { bounded, isRecord, hasControlCharacters } from './utils.js';
+
+const groupEvents = new Set([
+  'GROUP_ADD_ROBOT',
+  'GROUP_DEL_ROBOT',
+  'GROUP_MEMBER_ADD',
+  'GROUP_MEMBER_REMOVE',
+  'GROUP_BOT_RECV_SCOPE_CHANGE',
+  'GROUP_BOT_PROACTIVE_MSG_CHANGE',
+  'GROUP_BOT_PERMISSION_CHANGE',
+  'GROUP_MEMBER_ROLE_CHANGE',
+]);
+function text(value: unknown) {
+  if (typeof value !== 'string' || value.length > 1024 || hasControlCharacters(value)) return;
+  return value.trim() || undefined;
+}
+function eventTime(value: unknown, now: number) {
+  if (typeof value !== 'string' && typeof value !== 'number') return now;
+  const n = Number(value);
+  const time = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(String(value));
+  return Number.isSafeInteger(time) && time > 0 && time <= now ? time : now;
+}
+function internal(value: number | string) {
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id < 1) throw new RangeError('Invalid internal identity ID');
+  return id;
+}
+function observation(
+  appId: string,
+  domain: string,
+  e: NormalizedEvent,
+  members: boolean,
+): Observation | undefined {
+  if (e.kind === 'button' || !isRecord(e.raw.d)) return;
+  const { t, d } = e.raw;
+  if (e.kind === 'event' && !groupEvents.has(t)) return;
+  const author = e.kind === 'message' && isRecord(d.author) ? d.author : undefined;
+  const member = t === 'GROUP_MEMBER_ADD' || t === 'GROUP_MEMBER_REMOVE';
+  const scene = e.kind === 'message' ? e.target.scene : 'group';
+  const groupId =
+    e.kind === 'message'
+      ? e.target.scene === 'group'
+        ? text(e.target.groupId)
+        : undefined
+      : (text(d.group_id) ?? text(d.group_openid));
+  if (scene === 'group' && !groupId) return;
+  const userId = member
+    ? (text(d.member_openid) ?? text(d.group_member_openid))
+    : e.kind === 'message' && !author?.bot
+      ? text(e.userId)
+      : undefined;
+  return {
+    appId,
+    domain,
+    scene,
+    groupId,
+    userId,
+    at: eventTime(d.timestamp, e.receivedAt),
+    groupUnion: groupId ? text(d.union_group_openid) : undefined,
+    active: t === 'GROUP_ADD_ROBOT' ? true : t === 'GROUP_DEL_ROBOT' ? false : undefined,
+    union: userId ? (text(author?.union_openid) ?? text(d.union_openid)) : undefined,
+    username: userId ? text(author?.username) : undefined,
+    nickname:
+      groupId && userId && typeof author?.member_nickname === 'string'
+        ? (text(author.member_nickname) ?? null)
+        : undefined,
+    member:
+      members && groupId && userId && t !== 'GROUP_MEMBER_ADD'
+        ? t === 'GROUP_MEMBER_REMOVE'
+          ? 'remove'
+          : 'observe'
+        : undefined,
+  };
+}
+
+type Entry<T> = { value: T; expires: number };
+class Cache<T> {
+  private readonly entries = new Map<string, Entry<T>>();
+  constructor(
+    private readonly clock: Clock,
+    private readonly capacity: number,
+    private readonly ttl: number,
+  ) {}
+  get(key: string) {
+    const entry = this.entries.get(key);
+    if (entry && entry.expires <= this.clock.monotonic()) {
+      this.entries.delete(key);
+      return;
+    }
+    return entry;
+  }
+  delete(key: string) {
+    this.entries.delete(key);
+  }
+  set(key: string, value: T, ttl = this.ttl) {
+    this.entries.delete(key);
+    if (this.entries.size >= this.capacity) this.entries.delete(this.entries.keys().next().value!);
+    const synced = this.clock.monotonic();
+    this.entries.set(key, { value, expires: synced + Math.min(this.ttl, ttl) });
+  }
+}
+interface Profile {
+  name: string | undefined;
+  at: number;
+}
+interface Address {
+  id?: number;
+  union?: string;
+  local?: Profile;
+}
+interface GroupAddress {
+  id?: number;
+  union?: string;
+  active: boolean;
+  changedAt: number;
+}
+const userKey = (a: UserAddress) => [a.appId, a.scene, a.openid].join('\0');
+const groupKey = (appId: string, groupId: string) => appId + '\0' + groupId;
+function groupAddress(row: GroupRecord | undefined): GroupAddress {
+  return {
+    changedAt: Number(row?.state_changed_at ?? 0),
+    active: row ? Boolean(row.active) : true,
+    ...(row?.identity_id != null && row.union_group_openid
+      ? { id: internal(row.identity_id), union: row.union_group_openid }
+      : {}),
+  };
+}
+
+export class PersistentIdentity extends IdentityService {
+  private readonly db: IdentityStore;
+  private readonly addresses: Cache<Address>;
+  private readonly profiles: Cache<Profile>;
+  private readonly groups: Cache<GroupAddress>;
+  private readonly reads = new Set<Promise<unknown>>();
+  private readonly stats = { learned: 0, cacheHits: 0, conflicts: 0, timeouts: 0, degraded: 0 };
+  constructor(
+    private readonly settings: ApplicationSettings['identity'],
+    store: Persistence,
+    private readonly members: PersistentGroupMembers,
+    private readonly writes: AddressWrites,
+    private readonly routes: PersistentGroupRoutes,
+    private readonly clock: Clock,
+    private readonly warn: () => void,
+  ) {
+    super();
+    this.db = new IdentityStore(store);
+    const ttl = Math.min(21600000, settings.refreshIntervalMs || 21600000);
+    this.addresses = new Cache(clock, settings.maxCacheEntries, ttl);
+    this.profiles = new Cache(clock, settings.maxCacheEntries, ttl);
+    this.groups = new Cache(clock, settings.maxCacheEntries, ttl);
+  }
+  get enabled() {
+    return this.settings.enabled;
+  }
+  get lookupTimeoutMs() {
+    return this.settings.lookupTimeoutMs;
+  }
+  snapshot() {
+    return Object.freeze({ ...this.stats });
+  }
+  async verify() {
+    if (this.enabled) await this.db.verify(this.settings.domains);
+  }
+  async drain() {
+    await Promise.allSettled([this.writes.drain(), ...this.reads]);
+  }
+
+  private remember(key: string, row: UserRecord | undefined, local?: Profile) {
+    if (!row) {
+      this.addresses.set(key, local ? { local } : {});
+      return;
+    }
+    const id = internal(row.identity_id);
+    const profile = { name: row.username ?? undefined, at: Number(row.username_updated_at) };
+    const previous = this.profiles.get(String(id));
+    if (!previous || profile.at >= previous.value.at) this.profiles.set(String(id), profile);
+    this.addresses.set(key, { id, union: row.union_openid });
+  }
+  private profile(address: Address | undefined) {
+    return address?.id ? this.profiles.get(String(address.id))?.value : address?.local;
+  }
+
+  private keys(o: Observation) {
+    const keys: string[] = [];
+    const m = this.members.key(o);
+    if (m) keys.push('m' + m);
+    if (o.groupId) {
+      const key = groupKey(o.appId, o.groupId);
+      const known = this.groups.get(key)?.value;
+      if (o.active !== undefined || (!known?.id && o.groupUnion)) keys.push('g' + key);
+    }
+    if (o.userId) {
+      const key = userKey({ appId: o.appId, scene: o.scene, openid: o.userId });
+      const known = this.addresses.get(key)?.value;
+      if (
+        !known ||
+        (o.union !== undefined && o.union !== known.union) ||
+        (o.username !== undefined && this.profile(known)?.name !== o.username) ||
+        this.writes.get('u' + key)
+      )
+        keys.push('u' + key);
+    }
+    return keys;
+  }
+
+  // Advance observation times even on the fast path. The synchronization deadline never slides.
+  private plan(o: Observation) {
+    const g = o.groupId ? this.groups.get(groupKey(o.appId, o.groupId))?.value : undefined;
+    const a = o.userId
+      ? this.addresses.get(userKey({ appId: o.appId, scene: o.scene, openid: o.userId }))?.value
+      : undefined;
+    const profile = this.profile(a);
+    if (
+      (a?.union && o.union && a.union !== o.union) ||
+      (g?.union && o.groupUnion && g.union !== o.groupUnion)
+    )
+      throw new IdentityConflict();
+    const refresh = !this.settings.refreshIntervalMs;
+    const changes = { ...o };
+    if (g && o.active === undefined && !refresh && (!o.groupUnion || g.union === o.groupUnion))
+      changes.groupUnion = undefined;
+    changes.readGroup = !!o.groupId && !g && !o.groupUnion && o.active === undefined;
+    if (a && !refresh && a.union === o.union) changes.union = undefined;
+    changes.readUser = !!o.userId && (!a || (!!a.id && !profile)) && !o.union;
+    if (profile && changes.union && a?.local && !changes.username && profile.name) {
+      changes.username = profile.name;
+      changes.usernameAt = profile.at;
+    }
+    if (profile && changes.username && !(changes.union && a?.local)) {
+      if (o.at < profile.at) changes.username = undefined;
+      else if (changes.username === profile.name && !refresh) changes.username = undefined;
+    }
+    this.members.plan(changes, !!a?.id);
+    if (
+      changes.union ||
+      changes.groupUnion ||
+      changes.member ||
+      changes.active !== undefined ||
+      changes.readGroup ||
+      changes.readUser ||
+      changes.username
+    )
+      return changes;
+    if (profile && o.username === profile.name) profile.at = Math.max(profile.at, o.at);
+  }
+  needsObservation(appId: string, e: NormalizedEvent) {
+    const o = observation(appId, this.settings.domains.get(appId)!, e, this.members.enabled);
+    if (!o) return false;
+    if (this.keys(o).some((k) => this.writes.get(k) !== undefined)) return true;
+    try {
+      return !!this.plan(o);
+    } catch {
+      return true;
+    }
+  }
+  private async persist(o: Observation, change: Observation) {
+    const { appId, groupId, userId, scene } = o;
+    const saved = await this.db.save(change, this.members.ttlMs);
+    this.stats.learned++;
+    if (userId) {
+      const key = userKey({ appId, scene, openid: userId });
+      const previous = this.addresses.get(key)?.value;
+      const profile = this.profile(previous);
+      if (saved.user || change.readUser || change.username || change.union) {
+        const at = change.usernameAt ?? o.at;
+        const local =
+          change.username && at >= (previous?.local?.at ?? 0)
+            ? { name: change.username, at }
+            : previous?.local;
+        this.remember(key, saved.user, local);
+      }
+      if (profile && o.username === profile.name) profile.at = Math.max(profile.at, o.at);
+    }
+    if (groupId && (saved.group || change.readGroup)) {
+      const key = groupKey(appId, groupId);
+      const current = groupAddress(saved.group);
+      const previous = this.groups.get(key)?.value;
+      if (!previous || (current.changedAt >= previous.changedAt && (current.id || !previous.id)))
+        this.groups.set(key, current);
+      if (change.active !== undefined) this.routes.confirm(appId, groupId, current.changedAt);
+    }
+    const m = this.members.key(change);
+    if (m && saved.member) this.members.complete(m, saved.member, o.at);
+  }
+  private async write(o: Observation) {
+    // An interrupted removal must clear durable state before the next message can revive membership.
+    const pending = this.members.pendingDeparture(o);
+    if (o.member === 'observe' && pending !== undefined && o.at > pending) {
+      const revoke: Observation = {
+        ...o,
+        member: 'remove',
+        at: pending,
+        union: undefined,
+        groupUnion: undefined,
+        username: undefined,
+        nickname: undefined,
+      };
+      await this.persist(revoke, revoke);
+    }
+    try {
+      const changes = this.plan(o);
+      if (changes) await this.persist(o, changes);
+      else this.stats.cacheHits++;
+    } catch (error) {
+      if (!(error instanceof IdentityConflict)) throw error;
+      this.stats.conflicts++;
+      this.warn();
+      // The platform address can revoke a membership even when the supplied mapping is rejected.
+      if (o.member === 'remove' || o.active === false) {
+        const revoke = {
+          ...o,
+          union: undefined,
+          groupUnion: undefined,
+          username: undefined,
+          nickname: undefined,
+        };
+        this.members.plan(revoke);
+        if (revoke.member || revoke.active === false) await this.persist(revoke, revoke);
+        return;
+      }
+      throw error;
+    }
+  }
+  private enqueue(o: Observation) {
+    this.members.invalidate(o);
+    if (
+      o.groupId &&
+      o.active === false &&
+      o.at >= (this.groups.get(groupKey(o.appId, o.groupId))?.value.changedAt ?? 0)
+    )
+      this.routes.suspend(o.appId, o.groupId, o.at);
+    return this.writes.run(this.keys(o), () => this.write(o));
+  }
+  private async readUser(a: UserAddress) {
+    const key = userKey(a);
+    const old = this.addresses.get(key);
+    if (old && (!old.value.id || this.profile(old.value))) {
+      this.stats.cacheHits++;
+      return;
+    }
+    const row = await this.db.user(a, this.settings.domains.get(a.appId)!);
+    if (this.addresses.get(key) === old) this.remember(key, row);
+  }
+  private async readGroup(appId: string, groupId: string) {
+    const key = groupKey(appId, groupId);
+    if (this.groups.get(key)) {
+      this.stats.cacheHits++;
+      return;
+    }
+    const row = await this.db.group(appId, groupId, this.settings.domains.get(appId)!);
+    if (!this.groups.get(key)) this.groups.set(key, groupAddress(row));
+  }
+  private async lookup(a: UserAddress, groupId: string | undefined, deadline: number) {
+    const jobs: Promise<void>[] = [];
+    const after = async (key: string, read: () => Promise<void>) => {
+      const writing = this.writes.get(key);
+      if (writing) await writing;
+      await read();
+    };
+    jobs.push(after('u' + userKey(a), () => this.readUser(a)));
+    if (groupId) {
+      const g = groupKey(a.appId, groupId);
+      if (!this.routes.suspended(a.appId, groupId))
+        jobs.push(after('g' + g, () => this.readGroup(a.appId, groupId)));
+      if (this.members.enabled)
+        jobs.push(
+          after('m' + memberKey(a.appId, groupId, a.openid), () =>
+            this.members.load(a.appId, groupId, a.openid),
+          ),
+        );
+    }
+    const work = Promise.allSettled(jobs).then((results) => {
+      if (results.some((r) => r.status === 'rejected')) this.stats.degraded++;
+    });
+    this.reads.add(work);
+    const done = () => this.reads.delete(work);
+    work.then(done, done);
+    try {
+      await bounded(work, deadline, undefined, this.clock);
+    } catch {
+      this.stats.timeouts++;
+    }
+  }
+  private user(a: UserAddress): UserInfo {
+    const address = this.addresses.get(userKey(a))?.value;
+    const name = this.profile(address)?.name;
+    return Object.freeze({
+      id: a.openid,
+      ...(address?.id && address.union
+        ? { identityId: address.id, unionOpenId: address.union }
+        : {}),
+      ...(name ? { username: name, displayName: name } : {}),
+    });
+  }
+  private group(appId: string, id: string): GroupInfo {
+    const g = this.groups.get(groupKey(appId, id))?.value;
+    return Object.freeze({
+      id,
+      ...(g?.active && g.id && g.union && !this.routes.suspended(appId, id)
+        ? { identityId: g.id, unionOpenId: g.union }
+        : {}),
+    });
+  }
+  async prepare(appId: string, event: NormalizedEvent, deadline: number) {
+    const o = observation(appId, this.settings.domains.get(appId)!, event, this.members.enabled);
+    let rejected = false;
+    if (o) {
+      try {
+        await this.enqueue(o);
+      } catch (error) {
+        rejected = true;
+        if (!(error instanceof IdentityConflict)) this.stats.degraded++;
+      }
+    }
+    if (event.kind === 'event') return;
+    const a = { appId, scene: event.target.scene, openid: event.userId };
+    const groupId = event.target.scene === 'group' ? event.target.groupId : undefined;
+    if (event.kind === 'button' || rejected)
+      await this.lookup(
+        a,
+        groupId,
+        Math.min(deadline, this.clock.monotonic() + this.lookupTimeoutMs),
+      );
+    const original = event.identity.user;
+    const user = this.user(a);
+    const member =
+      groupId && this.members.enabled
+        ? this.members.cached(memberKey(appId, groupId, event.userId))?.member
+        : undefined;
+    const nickname = this.members.enabled
+      ? member?.memberNickname
+      : rejected
+        ? undefined
+        : o?.nickname;
+    const username = user.username ?? member?.username;
+    const displayName = memberDisplayName({
+      ...(nickname ? { memberNickname: nickname } : {}),
+      ...(username ? { username } : {}),
+    });
+    const cleared = !rejected && o?.nickname === null && !displayName;
+    event.identity = Object.freeze({
+      user: Object.freeze({
+        ...user,
+        ...(original.avatar ? { avatar: original.avatar } : {}),
+        ...(original.bot === undefined ? {} : { bot: original.bot }),
+        ...(original.memberRole === undefined ? {} : { memberRole: original.memberRole }),
+        ...(nickname ? { memberNickname: nickname } : {}),
+        ...(displayName || cleared ? { displayName: displayName ?? '' } : {}),
+      }),
+      ...(groupId ? { group: this.group(appId, groupId) } : {}),
+    });
+  }
+  override async getUser(appId: string, scene: UserAddress['scene'], openid: string) {
+    if (!this.enabled || !this.settings.domains.has(appId)) return;
+    const a = { appId, scene, openid };
+    await this.readUser(a);
+    const user = this.user(a);
+    return user.identityId ? user : undefined;
+  }
+  override async getGroup(appId: string, openid: string) {
+    if (!this.enabled || !this.settings.domains.has(appId)) return;
+    await this.readGroup(appId, openid);
+    const group = this.group(appId, openid);
+    return group.identityId ? group : undefined;
+  }
+  override async getUserAddresses(id: number) {
+    if (!this.enabled) return [];
+    const rows = await this.db.users(internal(id));
+    return Object.freeze(
+      rows
+        .filter((r) => this.settings.domains.get(r.app_id) === r.identity_domain)
+        .map((r) => Object.freeze({ appId: r.app_id, scene: r.scene, openid: r.openid })),
+    );
+  }
+  override async getGroupAddresses(id: number) {
+    if (!this.enabled) return [];
+    const rows = await this.db.groups(internal(id));
+    return Object.freeze(
+      rows
+        .filter(
+          (r) =>
+            this.settings.domains.get(r.app_id) === r.identity_domain &&
+            !this.routes.suspended(r.app_id, r.group_id),
+        )
+        .map((r) =>
+          Object.freeze({ appId: r.app_id, scene: 'group' as const, groupId: r.group_id }),
+        ),
+    );
+  }
+}

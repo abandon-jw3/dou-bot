@@ -5,7 +5,7 @@ import type {
   Type,
 } from '../contracts.js';
 import { Application } from '../core/application.js';
-import { MemoryPersistence } from './memory-persistence.js';
+import { memoryPersistence } from './memory-persistence.js';
 import { createFixtures } from './fixtures.js';
 import type {
   RecordedGroupMute,
@@ -21,7 +21,11 @@ export interface RecordedBotGroupMute extends RecordedGroupMute {
   readonly appId: string;
 }
 export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' | 'webhook'> {
-  bots?: readonly { appId: string; interactions?: { acknowledge?: 'auto' | 'manual' } }[];
+  bots?: readonly {
+    appId: string;
+    identityDomain?: string;
+    interactions?: { acknowledge?: 'auto' | 'manual' };
+  }[];
   respond?: (request: TestRequest) => Response | Promise<Response> | undefined;
 }
 export interface MultiTestHarness {
@@ -62,7 +66,7 @@ export async function createMultiTestApplication(
       },
     },
     {
-      persistence: new MemoryPersistence(),
+      persistence: memoryPersistence(options.identity?.enabled),
       fetch: fixture.fetcher,
       transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
     },

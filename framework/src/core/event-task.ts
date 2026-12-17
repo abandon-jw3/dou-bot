@@ -270,7 +270,10 @@ export class EventTask {
     return Object.freeze(value) as Readonly<T & { readonly client: QQClient }>;
   }
   context(event: NormalizedEvent = this.event): QQEventContext {
-    return this.withClient(this.contextBase(event));
+    return this.withClient({
+      ...this.contextBase(event),
+      ...(event.kind === 'event' ? {} : event.identity),
+    });
   }
 
   messageContext(location?: HandlerLocation, source?: MessageBinding): MessageContext {
@@ -283,6 +286,7 @@ export class EventTask {
       ...(event.msgIdx && { msgIdx: event.msgIdx }),
       ...(event.ark && { ark: event.ark }),
       userId: event.userId,
+      user: event.identity.user,
       content: event.content,
       rawContent: event.rawContent,
       ...(event.messageType === undefined ? {} : { messageType: event.messageType }),
@@ -310,6 +314,7 @@ export class EventTask {
       ? this.withClient({
           ...shared,
           scene: 'group' as const,
+          group: event.identity.group!,
           groupId: event.target.groupId,
           ...(event.memberRole === undefined ? {} : { memberRole: event.memberRole }),
           target: this.target(event) as Extract<BotTarget, { scene: 'group' }>,
@@ -331,6 +336,7 @@ export class EventTask {
       buttonId: event.buttonId,
       data: event.data,
       userId: event.userId,
+      user: event.identity.user,
       ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }),
       ack: (code?: InteractionAckCode) => this.ack(code, location),
       reply: (message: MessageInput) => this.recordManualReply(this.send(message, true, location)),
@@ -340,6 +346,7 @@ export class EventTask {
       ? this.withClient({
           ...shared,
           scene: 'group' as const,
+          group: event.identity.group!,
           groupId: event.target.groupId,
           target: this.target(event) as Extract<BotTarget, { scene: 'group' }>,
         })

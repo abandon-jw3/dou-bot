@@ -66,6 +66,7 @@ function scope(t: TestContext, options: ContextOptions = {}, budget = 32) {
   );
   class Controller {}
   const context: GuardContext = {
+    user: { id: 'user' },
     appId: 'app',
     eventName: 'C2C_MESSAGE_CREATE',
     receivedAt: 0,

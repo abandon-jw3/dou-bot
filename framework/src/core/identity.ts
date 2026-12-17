@@ -53,3 +53,10 @@ export function bindIdentity(
     }
   }
 }
+
+/** A resolved snapshot takes precedence, including an intentional clear. */
+export function memberDisplayName(
+  user: Pick<UserInfo, 'displayName' | 'memberNickname' | 'username'>,
+): string | undefined {
+  return user.displayName ?? (user.memberNickname?.trim() || user.username?.trim() || undefined);
+}

@@ -120,8 +120,8 @@ await test('identity decorators inject current private/group/mentioned senders a
       assert.equal(groupId, ctx.scene === 'group' ? ctx.groupId : undefined);
       assert.equal(role, ctx.scene === 'group' ? ctx.memberRole : undefined);
       assert.equal(user.memberRole, role);
-      assert.equal('user' in ctx, false);
-      assert.equal('group' in ctx, false);
+      assert.equal(ctx.user, user);
+      assert.equal(ctx.group, group);
       seen.push({ user, group, role });
     }
   }

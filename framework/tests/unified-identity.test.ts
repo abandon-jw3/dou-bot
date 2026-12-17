@@ -1,0 +1,562 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  Controller,
+  Module,
+  OnButton,
+  Command,
+  User,
+  Group,
+  Ctx,
+  GroupMembers,
+  IdentityService,
+  GroupRoutes,
+  Injectable,
+  SqliteDatabase,
+} from '../src/index.js';
+import type {
+  ButtonContext,
+  MessageContext,
+  UserInfo,
+  GroupInfo,
+  QQDispatch,
+  MiddlewareContext,
+} from '../src/index.js';
+import { createMultiTestApplication, createTestApplication } from '../src/testing/index.js';
+import { IdentityStore } from '../src/database/identity-store.js';
+
+let seq = 0;
+const seen: { user: UserInfo; group: GroupInfo | undefined }[] = [];
+let prepared: MiddlewareContext;
+@Injectable()
+class Prepare {
+  prepare(ctx: MiddlewareContext) {
+    prepared = ctx;
+  }
+}
+@Controller()
+class Probe {
+  @OnButton('inspect')
+  inspect(
+    @User() user: UserInfo,
+    @Group() group: GroupInfo | undefined,
+    @Ctx() ctx: ButtonContext,
+  ) {
+    assert.equal(ctx.user, user);
+    assert.equal(ctx.group, group);
+    assert.ok(Object.isFrozen(user));
+    assert.ok(Object.isFrozen(group));
+    seen.push({ user, group });
+  }
+  @Command('inspect')
+  message(@Ctx() ctx: MessageContext) {
+    seen.push({ user: ctx.user, group: ctx.group });
+  }
+}
+@Module({ controllers: [Probe], providers: [Prepare] })
+class Root {}
+const target = { appId: 'a', scene: 'group' as const, groupId: 'g' };
+const start = Date.now() - 100000;
+function raw(t: string, d: Record<string, unknown>): QQDispatch {
+  return { op: 0, t, d: { id: String(++seq), ...d } };
+}
+function chat(g = 'g', card = 'A', name = 'QQ', t = start, union = 'U', content = 'hi') {
+  return raw('GROUP_MESSAGE_CREATE', {
+    group_openid: g,
+    union_group_openid: 'G' + g,
+    content,
+    timestamp: new Date(t).toISOString(),
+    author: {
+      member_openid: 'u',
+      member_nickname: card,
+      username: name,
+      union_openid: union,
+      member_role: 'owner',
+    },
+  });
+}
+function click(group = 'g') {
+  return raw('INTERACTION_CREATE', {
+    chat_type: 1,
+    group_openid: group,
+    group_member_openid: 'u',
+    data: {
+      resolved: {
+        button_id: 'inspect',
+        button_data: '{"union_openid":"forged","member_role":"owner"}',
+        user_id: 'other',
+      },
+    },
+  });
+}
+const identity = { enabled: true, domain: 'shared' };
+
+await test('unhandled chat, cross-account domains, private addresses and immutable callback snapshots', async (t) => {
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'a' }, { appId: 'b' }, { appId: 'c', identityDomain: 'other' }],
+    identity,
+    middlewares: [Prepare],
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const ids = h.app.get(IdentityService);
+  await Promise.all(['a', 'b', 'c'].map((app) => h.dispatch(app, chat())));
+  await h.dispatch(
+    'b',
+    raw('C2C_MESSAGE_CREATE', {
+      author: { user_openid: 'private-u', union_openid: 'U' },
+      content: 'hi',
+    }),
+  );
+  await h.flush();
+  const a = await ids.getUser('a', 'group', 'u');
+  assert.ok(a?.identityId);
+  assert.equal(a.memberNickname, undefined);
+  assert.equal((await ids.getUser('b', 'private', 'private-u'))?.identityId, a.identityId);
+  assert.notEqual((await ids.getUser('c', 'group', 'u'))?.identityId, a.identityId);
+  assert.equal((await ids.getUserAddresses(a.identityId)).length, 3);
+  const g = await ids.getGroup('a', 'g');
+  assert.ok(g?.identityId);
+  assert.equal((await ids.getGroupAddresses(g.identityId)).length, 2);
+  await h.dispatch('a', click());
+  assert.deepEqual(h.errors, []);
+  assert.equal(seen.at(-1)?.user, prepared.user);
+  assert.equal(seen.at(-1)?.group, prepared.group);
+  assert.equal(prepared.user.id, 'u');
+  assert.equal(prepared.user.memberRole, undefined);
+  assert.equal(prepared.user.identityId, a.identityId);
+  assert.equal(prepared.user.displayName, 'A');
+  assert.equal(prepared.user.unionOpenId, 'U');
+  assert.equal(prepared.group?.identityId, g.identityId);
+});
+await test('group cards, QQ rename, clearing, conflict rollback, departure and rejoin', async (t) => {
+  const h = await createMultiTestApplication(Root, { bots: [{ appId: 'a' }], identity });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const send = async (e: QQDispatch) => {
+    await h.dispatch('a', e);
+    await h.flush();
+  };
+  const members = h.app.get(GroupMembers);
+  const db = h.app.get(SqliteDatabase).raw;
+  await send(chat());
+  const changes = () => db.prepare('SELECT total_changes() AS n').get()?.n;
+  const initial = changes();
+  await send(chat());
+  await send(click());
+  assert.equal(changes(), initial);
+  await send(chat('b', 'B', 'new', start + 1000));
+  await send(click());
+  assert.equal(seen.at(-1)?.user.displayName, 'A');
+  assert.equal(seen.at(-1)?.user.username, 'new');
+  assert.equal((await members.get(target, 'u'))?.username, 'new');
+  assert.equal((await members.list(target))[0]?.memberNickname, 'A');
+  await send(chat('g', '', 'new', start + 2000));
+  await send(click());
+  assert.equal(seen.at(-1)?.user.displayName, 'new');
+  await send(click('b'));
+  assert.equal(seen.at(-1)?.user.displayName, 'B');
+  await send(chat('g', 'fake', 'fake', start + 3000, 'X', '/inspect'));
+  assert.equal(seen.at(-1)?.user.unionOpenId, 'U');
+  assert.equal(seen.at(-1)?.user.displayName, 'new');
+  assert.equal(h.app.snapshot().identity?.conflicts, 1);
+  await send(
+    raw('GROUP_MEMBER_REMOVE', {
+      group_openid: 'b',
+      member_openid: 'u',
+      timestamp: (start + 4000) / 1000,
+    }),
+  );
+  await send(chat('b', 'old', 'new', start + 4000));
+  assert.equal(await members.count({ ...target, groupId: 'b' }), 0);
+  await send(
+    raw('GROUP_MEMBER_ADD', { group_openid: 'b', member_openid: 'u', timestamp: start + 5000 }),
+  );
+  await send(click('b'));
+  assert.equal(seen.at(-1)?.user.displayName, 'new');
+  assert.equal(seen.at(-1)?.user.memberNickname, undefined);
+  assert.deepEqual(h.errors, []);
+});
+await test('membership alone never learns routes. Removal wins ties and older robot events cannot undo rejoin', async (t) => {
+  const h = await createMultiTestApplication(Root, { identity, bots: [{ appId: 'a' }] });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const routes = h.app.get(GroupRoutes);
+  const ids = h.app.get(IdentityService);
+  const send = async (e: QQDispatch) => {
+    await h.dispatch('a', e);
+    await h.flush();
+  };
+  await send(
+    raw('GROUP_MEMBER_ADD', {
+      group_openid: 'g',
+      union_group_openid: 'Gg',
+      member_openid: 'u',
+      op_member_openid: 'other',
+    }),
+  );
+  const id = (await ids.getGroup('a', 'g'))?.identityId;
+  assert.ok(id);
+  assert.equal(await ids.getUser('a', 'group', 'u'), undefined);
+  assert.deepEqual(await routes.list('g'), []);
+  await send(chat());
+  assert.deepEqual(await routes.list('g'), [target]);
+  const state = (t: string, timestamp: number) => send(raw(t, { group_openid: 'g', timestamp }));
+  await state('GROUP_DEL_ROBOT', start + 1000);
+  await send(chat('g', 'late'));
+  assert.deepEqual(await routes.list('g'), []);
+  assert.deepEqual(await ids.getGroupAddresses(id), []);
+  await state('GROUP_ADD_ROBOT', start + 2000);
+  await state('GROUP_DEL_ROBOT', start + 1000);
+  assert.deepEqual(await routes.resolve('g'), target);
+  assert.equal((await ids.getGroup('a', 'g'))?.identityId, id);
+  assert.deepEqual(h.errors, []);
+});
+await test('single account supports identity without member storage and requires reliable Union IDs', async (t) => {
+  const h = await createTestApplication(Root, {
+    identity,
+    identityDomain: 'single',
+    groupMembers: { enabled: false },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  await h.dispatch(chat('g', 'A', 'QQ', start, '', '/inspect'));
+  assert.equal(seen.at(-1)?.user.identityId, undefined);
+  await h.dispatch(chat());
+  await h.flush();
+  await h.dispatch(click());
+  assert.equal(seen.at(-1)?.user.displayName, 'QQ');
+  assert.ok(seen.at(-1)?.user.identityId);
+  assert.equal(seen.at(-1)?.user.memberNickname, undefined);
+  assert.deepEqual(h.errors, []);
+});
+await test('cold reads share one deadline, do not restore stale cards and retain timely answers', async (t) => {
+  const h = await createMultiTestApplication(Root, { identity, bots: [{ appId: 'a' }] });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const slow = async () => {
+    await sleep(3700);
+    return undefined;
+  };
+  const u = t.mock.method(IdentityStore.prototype, 'user', slow);
+  const g = t.mock.method(IdentityStore.prototype, 'group', slow);
+  const m = t.mock.method(h.app.get(GroupMembers), 'get', slow);
+  const now = performance.now();
+  await h.dispatch('a', click());
+  const elapsed = performance.now() - now;
+  assert.ok(elapsed >= 250 && elapsed < 1600, String(elapsed));
+  assert.deepEqual(
+    [u, g, m].map((mock) => mock.mock.callCount()),
+    [1, 1, 1],
+  );
+  assert.equal(seen.at(-1)?.user.id, 'u');
+  assert.equal(seen.at(-1)?.user.displayName, undefined);
+  assert.equal(h.app.snapshot().identity?.timeouts, 1);
+  g.mock.mockImplementation(() =>
+    Promise.resolve({
+      identity_id: 22,
+      active: true,
+      union_group_openid: 'G',
+      state_changed_at: null,
+    }),
+  );
+  await h.dispatch('a', click('b'));
+  assert.equal(seen.at(-1)?.group?.identityId, 22);
+  u.mock.restore();
+  g.mock.restore();
+  m.mock.restore();
+  await h.dispatch('a', chat());
+  await h.flush();
+  assert.deepEqual(h.errors, []);
+});
+
+await test('first uncommitted group and member observations cannot outrun removals without Union IDs', async (t) => {
+  const h = await createMultiTestApplication(Root, { identity, bots: [{ appId: 'a' }] });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forward the intercepted receiver via apply
+  const original = IdentityStore.prototype.save;
+  t.mock.method(
+    IdentityStore.prototype,
+    'save',
+    async function (this: IdentityStore, ...args: Parameters<typeof original>) {
+      entered.resolve();
+      await release.promise;
+      await original.apply(this, args);
+    },
+    { times: 1 },
+  );
+  h.enqueue('a', chat());
+  try {
+    await entered.promise;
+    h.enqueue(
+      'a',
+      raw('GROUP_MEMBER_REMOVE', {
+        group_openid: 'g',
+        member_openid: 'u',
+        timestamp: start + 2000,
+      }),
+    );
+    h.enqueue('a', raw('GROUP_DEL_ROBOT', { group_openid: 'g', timestamp: start + 2000 }));
+    await sleep(1);
+  } finally {
+    release.resolve();
+  }
+  await h.flush();
+  await h.dispatch('a', click());
+  assert.equal(seen.at(-1)?.user.memberNickname, undefined);
+  assert.equal(seen.at(-1)?.group?.identityId, undefined);
+  assert.equal(await h.app.get(GroupMembers).get(target, 'u'), undefined);
+  assert.deepEqual(await h.app.get(GroupRoutes).list('g'), []);
+  assert.deepEqual(h.errors, []);
+});
+
+await test('account-default domains differ from explicit names, malformed settings fail, database failures degrade', async (t) => {
+  for (const bad of [
+    { domain: ' ' },
+    { maxCacheEntries: 0 },
+    { lookupTimeoutMs: -1 },
+    { refreshIntervalMs: -1 },
+  ])
+    await assert.rejects(createTestApplication(Root, { identity: bad }), { code: 'CONFIG' });
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'a' }, { appId: 'b', identityDomain: 'a' }],
+    identity: { enabled: true },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  for (const a of ['a', 'b']) await h.dispatch(a, chat());
+  await h.flush();
+  const service = h.app.get(IdentityService);
+  assert.notEqual(
+    (await service.getUser('a', 'group', 'u'))?.identityId,
+    (await service.getUser('b', 'group', 'u'))?.identityId,
+  );
+  t.mock.method(IdentityStore.prototype, 'group', () => Promise.reject(new Error('offline')));
+  await h.dispatch('a', click('unseen'));
+  assert.equal(seen.at(-1)?.user.username, 'QQ');
+  assert.equal(seen.at(-1)?.group?.identityId, undefined);
+  assert.equal(h.app.snapshot().identity?.degraded, 1);
+  assert.deepEqual(h.errors, []);
+});
+
+async function fixture(t: import('node:test').TestContext) {
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'a' }],
+    identity: { ...identity, lookupTimeoutMs: 50 },
+  });
+  await h.app.start();
+  t.after(async () => {
+    await h.app.close();
+    assert.deepEqual(h.errors, []);
+  });
+  return {
+    h,
+    members: h.app.get(GroupMembers),
+    db: h.app.get(SqliteDatabase).raw,
+    send: async (e: QQDispatch) => {
+      await h.dispatch('a', e);
+      await h.flush();
+    },
+  };
+}
+
+await test('join confirms identity without speech, and card-only updates touch one member row', async (t) => {
+  const { h, db, members, send } = await fixture(t);
+  await send(
+    raw('GROUP_MEMBER_ADD', {
+      group_openid: 'g',
+      member_openid: 'u',
+      union_openid: 'U',
+      union_group_openid: 'Gg',
+      timestamp: start,
+    }),
+  );
+  assert.ok((await h.app.get(IdentityService).getUser('a', 'group', 'u'))?.identityId);
+  assert.equal(await members.count(target), 0);
+  assert.equal(await members.get(target, 'u'), undefined);
+  assert.deepEqual(await members.list(target), []);
+  await send(chat('g', 'A', 'QQ', start + 1000));
+  const changes = () => Number(db.prepare('SELECT total_changes() AS n').get()?.n);
+  const initial = changes();
+  await send(chat('g', 'B', 'QQ', start + 2000));
+  assert.equal(changes() - initial, 1);
+  assert.equal((await members.get(target, 'u'))?.displayName, 'B');
+  assert.equal((await members.list(target))[0]?.displayName, 'B');
+  await send(
+    raw('GROUP_MEMBER_REMOVE', { group_openid: 'g', member_openid: 'u', timestamp: start + 3000 }),
+  );
+  await send(
+    raw('GROUP_MEMBER_ADD', { group_openid: 'g', member_openid: 'u', timestamp: start + 4000 }),
+  );
+  assert.equal(await members.count(target), 0);
+});
+await test('unchanged observations advance ordering independently of database refresh and missing fields', async (t) => {
+  const { members, send } = await fixture(t);
+  await send(chat());
+  await send(chat('g', 'A', 'QQ', start + 30000));
+  await send(chat('g', 'late', 'late', start + 10000));
+  await send(
+    raw('GROUP_MEMBER_REMOVE', { group_openid: 'g', member_openid: 'u', timestamp: start + 20000 }),
+  );
+  await send(click());
+  assert.equal(seen.at(-1)?.user.displayName, 'A');
+  assert.equal(seen.at(-1)?.user.username, 'QQ');
+  assert.equal(await members.count(target), 1);
+  await send(
+    raw('GROUP_MESSAGE_CREATE', {
+      group_openid: 'g',
+      timestamp: start + 50000,
+      author: { member_openid: 'u', username: 'New' },
+      content: 'hi',
+    }),
+  );
+  await send(chat('g', 'new card', 'stale', start + 40000));
+  await send(click());
+  assert.equal(seen.at(-1)?.user.displayName, 'new card');
+  assert.equal(seen.at(-1)?.user.username, 'New');
+});
+await test('commits publish the returned rows without a second asynchronous member lookup', async (t) => {
+  const { members, send } = await fixture(t);
+  const user = t.mock.method(IdentityStore.prototype, 'user', () =>
+    Promise.reject(new Error('read outage')),
+  );
+  const get = t.mock.method(members, 'get');
+  await send(chat());
+  await send(
+    raw('GROUP_MEMBER_REMOVE', { group_openid: 'g', member_openid: 'u', timestamp: start + 2000 }),
+  );
+  await send(click());
+  assert.equal(seen.at(-1)?.user.displayName, 'QQ');
+  assert.equal(user.mock.callCount(), 0);
+  assert.equal(get.mock.callCount(), 0);
+});
+await test('a timed out member lookup cannot refill a cache after a newer removal', async (t) => {
+  const { h, members, send } = await fixture(t);
+  const gate = Promise.withResolvers<void>();
+  const read = t.mock.method(members, 'get', async () => {
+    await gate.promise;
+    return { appId: 'a', groupId: 'g', userId: 'u', memberNickname: 'stale', lastActiveAt: start };
+  });
+  try {
+    await h.dispatch('a', click());
+    assert.equal(h.app.snapshot().identity?.timeouts, 1);
+    await send(
+      raw('GROUP_MEMBER_REMOVE', {
+        group_openid: 'g',
+        member_openid: 'u',
+        timestamp: start + 2000,
+      }),
+    );
+  } finally {
+    read.mock.restore();
+    gate.resolve();
+  }
+  await sleep(1);
+  await send(click());
+  assert.equal(seen.at(-1)?.user.memberNickname, undefined);
+});
+await test('another member never blocks a warm button, while pending departures immediately hide the affected fields', async (t) => {
+  const { h, send, members } = await fixture(t);
+  await send(chat());
+  const routes = h.app.get(GroupRoutes);
+  for (const mode of ['other', 'user', 'bot']) {
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- forward the intercepted receiver via apply
+    const original = IdentityStore.prototype.save;
+    const mock = t.mock.method(
+      IdentityStore.prototype,
+      'save',
+      async function (this: IdentityStore, ...args: Parameters<typeof original>) {
+        started.resolve();
+        await gate.promise;
+        return original.apply(this, args);
+      },
+    );
+    try {
+      const before = h.app.snapshot().identity!.timeouts;
+      h.enqueue(
+        'a',
+        mode === 'other'
+          ? raw('GROUP_MESSAGE_CREATE', {
+              group_openid: 'g',
+              union_group_openid: 'Gg',
+              author: { member_openid: 'other', union_openid: 'Other' },
+              content: 'hi',
+            })
+          : mode === 'user'
+            ? raw('GROUP_MEMBER_REMOVE', {
+                group_openid: 'g',
+                member_openid: 'u',
+                timestamp: start + 1000,
+              })
+            : raw('GROUP_DEL_ROBOT', { group_openid: 'g', timestamp: start + 2000 }),
+      );
+      await started.promise;
+      await h.dispatch('a', click());
+      if (mode === 'other') {
+        assert.equal(h.app.snapshot().identity!.timeouts, before);
+        assert.equal(seen.at(-1)?.user.displayName, 'A');
+      } else if (mode === 'user') {
+        assert.equal(seen.at(-1)?.user.memberNickname, undefined);
+        assert.equal(await members.get(target, 'u'), undefined);
+      } else {
+        assert.equal(seen.at(-1)?.group?.identityId, undefined);
+        assert.deepEqual(await routes.list('g'), []);
+      }
+    } finally {
+      gate.resolve();
+      mock.mock.restore();
+      await h.flush();
+    }
+  }
+});
+await test('departures survive failed writes and conflicting IDs, with no revival on rejoin', async (t) => {
+  const { h, send, members } = await fixture(t);
+  await send(chat());
+  const failed = t.mock.method(IdentityStore.prototype, 'save', () =>
+    Promise.reject(new Error('offline')),
+  );
+  try {
+    await send(
+      raw('GROUP_MEMBER_REMOVE', {
+        group_openid: 'g',
+        member_openid: 'u',
+        timestamp: start + 1000,
+      }),
+    );
+  } finally {
+    failed.mock.restore();
+  }
+  await send(click());
+  assert.equal(seen.at(-1)?.user.memberNickname, undefined);
+  assert.equal(await members.count(target), 0);
+  await send(
+    raw('GROUP_MESSAGE_CREATE', {
+      group_openid: 'g',
+      author: { member_openid: 'u' },
+      timestamp: start + 2000,
+      content: 'back',
+    }),
+  );
+  assert.equal((await members.get(target, 'u'))?.memberNickname, undefined);
+  await send(
+    raw('GROUP_MEMBER_REMOVE', {
+      group_openid: 'g',
+      member_openid: 'u',
+      union_openid: 'X',
+      timestamp: start + 3000,
+    }),
+  );
+  await send(
+    raw('GROUP_DEL_ROBOT', { group_openid: 'g', union_group_openid: 'X', timestamp: start + 4000 }),
+  );
+  assert.equal(await members.count(target), 0);
+  assert.deepEqual(await h.app.get(GroupRoutes).list('g'), []);
+  assert.equal((await h.app.get(IdentityService).getUser('a', 'group', 'u'))?.unionOpenId, 'U');
+  assert.equal(h.app.snapshot().identity?.conflicts, 2);
+});

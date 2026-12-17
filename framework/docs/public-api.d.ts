@@ -1,4 +1,4 @@
-/** Public API contract 2.1: flat keyboard button layouts. */
+/** Public API contract 2.5 unified identities. */
 import type { RequestListener } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
@@ -86,6 +86,8 @@ export type GuardResult = boolean | { readonly allow: false; readonly message?: 
 export type GroupRole = 'member' | 'admin' | 'owner';
 /** Frozen snapshot of the current sender or button operator; IDs are scene-specific OpenIDs. */
 export interface UserInfo {
+  readonly identityId?: number;
+  readonly displayName?: string;
   readonly id: string;
   readonly username?: string;
   /** Group-specific display name, independent of username. */
@@ -97,6 +99,7 @@ export interface UserInfo {
 }
 /** Frozen group identity from the current event; id is an OpenID, not a displayed group number. */
 export interface GroupInfo {
+  readonly identityId?: number;
   readonly id: string;
   readonly unionOpenId?: string;
 }
@@ -113,6 +116,8 @@ export interface UsersOnlyOptions extends AccessOptions {
 
 /** Read-only request information. Return a decision instead of sending messages from a guard. */
 export type GuardContext = Omit<QQEventContext, 'client'> & {
+  readonly user: UserInfo;
+  readonly group?: GroupInfo;
   readonly state: ContextReader;
   readonly userId: string;
   readonly controller: Type;
@@ -122,6 +127,7 @@ export type GuardContext = Omit<QQEventContext, 'client'> & {
 } & (
     | {
         readonly scene: 'group';
+        readonly group: GroupInfo;
         readonly groupId: string;
         /** Present only for group messages with a recognized author role. */
         readonly memberRole?: GroupRole;
@@ -319,6 +325,7 @@ export interface ExecutionOptions {
 
 /** Credentials and protocol belong to one account. Business services are application-scoped. */
 export interface BotOptions {
+  identityDomain?: string;
   appId: string;
   secret: string;
   transport?:
@@ -405,7 +412,37 @@ export interface GroupMembersOptions {
   /** Maximum in-memory write-throttle entries. Defaults to 50000. */
   maxCacheEntries?: number;
 }
+export interface IdentityOptions {
+  enabled?: boolean;
+  domain?: string;
+  lookupTimeoutMs?: number;
+  maxCacheEntries?: number;
+  refreshIntervalMs?: number;
+}
+export interface UserAddress {
+  readonly appId: string;
+  readonly scene: 'group' | 'private';
+  readonly openid: string;
+}
+export abstract class IdentityService {
+  abstract getUser(
+    appId: string,
+    scene: 'group' | 'private',
+    openid: string,
+  ): Promise<UserInfo | undefined>;
+  abstract getGroup(appId: string, openid: string): Promise<GroupInfo | undefined>;
+  abstract getUserAddresses(identityId: number): Promise<readonly UserAddress[]>;
+  abstract getGroupAddresses(identityId: number): Promise<readonly GroupTarget[]>;
+}
+export interface IdentityDiagnostics {
+  readonly learned: number;
+  readonly cacheHits: number;
+  readonly conflicts: number;
+  readonly timeouts: number;
+  readonly degraded: number;
+}
 export interface AppOptions {
+  identity?: IdentityOptions;
   database: DatabaseOptions;
   bots: readonly BotOptions[];
   commands?: { prefix?: string; invalidInput?: 'report' | 'reply'; ignoreBots?: boolean };
@@ -517,6 +554,7 @@ export interface ActiveOutboundSnapshot {
   readonly bots: readonly ActiveBotQueueSnapshot[];
 }
 export interface ApplicationSnapshot {
+  readonly identity?: IdentityDiagnostics;
   readonly status: ApplicationStatus;
   readonly bots: readonly (BotSnapshot & { readonly appId: string })[];
   readonly inbound: {
@@ -640,7 +678,17 @@ export abstract class GroupRoutes {
   abstract unbind(groupId: string): Promise<void>;
 }
 /** Cached record of a group member who sent a message within the active window. */
+export interface FrameworkSchemaSnapshot {
+  readonly schema: string;
+  readonly version: number;
+  /** Qualified schema.table names, and table.column names from this schema. */
+  readonly tables: readonly string[];
+  readonly columns: readonly string[];
+}
 export interface GroupMember {
+  readonly displayName?: string;
+  readonly memberNickname?: string;
+  readonly nicknameUpdatedAt?: number;
   readonly appId: string;
   readonly groupId: string;
   readonly userId: string;
@@ -735,6 +783,9 @@ export interface MessageReference {
 }
 
 export interface QQEventContext<T = unknown> {
+  /** Present on normalized messages and buttons. The raw protocol object is unchanged. */
+  readonly user?: UserInfo;
+  readonly group?: GroupInfo;
   readonly appId: string;
   readonly eventName: string;
   readonly eventId?: string;
@@ -745,6 +796,8 @@ export interface QQEventContext<T = unknown> {
 }
 
 export interface MessageContextBase extends QQEventContext {
+  readonly user: UserInfo;
+  readonly group?: GroupInfo;
   readonly state: ContextReader;
   readonly messageId: string;
   /** Current message_scene.ext msg_idx, scoped to this account and conversation. */
@@ -789,6 +842,7 @@ export type PromptResult =
   | { readonly status: 'cancelled' };
 
 export interface GroupMessageContext extends MessageContextBase {
+  readonly group: GroupInfo;
   readonly scene: 'group';
   readonly groupId: string;
   readonly memberRole?: GroupRole;
@@ -815,6 +869,8 @@ export type MessageContext = GroupMessageContext | PrivateMessageContext;
 export type InteractionAckCode = 0 | 1 | 2 | 3 | 4 | 5;
 
 export interface ButtonContextBase extends QQEventContext {
+  readonly user: UserInfo;
+  readonly group?: GroupInfo;
   readonly state: ContextReader;
   readonly interactionId: string;
   readonly userId: string;
@@ -827,6 +883,7 @@ export interface ButtonContextBase extends QQEventContext {
 }
 
 export interface GroupButtonContext extends ButtonContextBase {
+  readonly group: GroupInfo;
   readonly scene: 'group';
   readonly groupId: string;
   readonly target: Extract<
@@ -1822,3 +1879,11 @@ export interface DiagnosticsReader {
   /** Consume queued sampled records. Records already in an export batch are excluded. */
   takeSpans(): readonly DiagnosticsSpan[];
 }
+
+export declare function inspectFrameworkSchema(
+  snapshot: FrameworkSchemaSnapshot,
+): 'empty' | 'pending' | 'ready' | 'blocked';
+export declare function postgresGroupMemberProfiles(schema: string): string;
+export declare function memberDisplayName(
+  user: Pick<UserInfo, 'displayName' | 'memberNickname' | 'username'>,
+): string | undefined;

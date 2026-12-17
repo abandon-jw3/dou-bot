@@ -70,7 +70,7 @@ export class Notifications {
 
 处理消息或按钮时，业务可保存完整的 `ctx.target`。它包含 `appId`、场景和该机器人收到的 OpenID。
 
-**同一真实群，在不同机器人下的 groupId 可能不同。** 地址必须按 `(appId, groupId)` 保存；框架不合并真实群，也不跨机器人替换 OpenID。
+**同一真实群，在不同机器人下的 groupId 可能不同。** 地址必须按 `(appId, groupId)` 保存；可选身份域可识别同一群，发送时仍须使用对应账号的 OpenID。
 
 ## 监听群设置变更
 

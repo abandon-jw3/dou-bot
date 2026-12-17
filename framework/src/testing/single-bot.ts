@@ -6,7 +6,7 @@ import type { RequestListener } from 'node:http';
 import { Application } from '../core/application.js';
 import type { RuntimePorts } from '../core/application.js';
 import type { SingleBotOptions } from '../core/single-options.js';
-import { MemoryPersistence } from './memory-persistence.js';
+import { memoryPersistence } from './memory-persistence.js';
 
 /** Single-account view of the same application runtime, used only by offline/regression fixtures. */
 export class SingleTestApplication implements TestApplication {
@@ -16,10 +16,12 @@ export class SingleTestApplication implements TestApplication {
   ) {}
   static async create(
     root: Type,
-    options: SingleBotOptions & Pick<AppOptions, 'outbound' | 'diagnostics' | 'groupMembers'>,
+    options: SingleBotOptions &
+      Pick<BotOptions, 'identityDomain'> &
+      Pick<AppOptions, 'identity' | 'outbound' | 'diagnostics' | 'groupMembers'>,
     ports: RuntimePorts = {},
   ): Promise<SingleTestApplication> {
-    const { appId, secret, transport, api, interactions, ...shared } = options;
+    const { appId, identityDomain, secret, transport, api, interactions, ...shared } = options;
     const webhook =
       transport?.type === 'webhook'
         ? {
@@ -48,6 +50,7 @@ export class SingleTestApplication implements TestApplication {
         bots: [
           {
             appId,
+            ...(identityDomain === undefined ? {} : { identityDomain }),
             secret,
             ...(protocol ? { transport: protocol as NonNullable<BotOptions['transport']> } : {}),
             ...(api ? { api } : {}),
@@ -56,7 +59,7 @@ export class SingleTestApplication implements TestApplication {
         ],
         ...(webhook ? { webhook } : {}),
       },
-      { ...ports, persistence: ports.persistence ?? new MemoryPersistence() },
+      { ...ports, persistence: ports.persistence ?? memoryPersistence(options.identity?.enabled) },
     );
     try {
       await application.initialize();

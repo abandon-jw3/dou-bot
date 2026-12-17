@@ -338,8 +338,11 @@ export class Execution {
         this.passiveWindow.remember(event, now);
         return { status: 'ignored' };
       }
+      // Storage-only observations cannot reply. Reserve a passive reply slot only for handlers.
       const scopeKey =
-        event.kind === 'message' ? `${targetKey(event.target)}\0${event.messageId}` : undefined;
+        event.kind === 'message' && !observationOnly
+          ? `${targetKey(event.target)}\0${event.messageId}`
+          : undefined;
       let scope = scopeKey === undefined ? undefined : this.scopes.get(scopeKey);
       const autoAck = event.kind === 'button' && this.options.acknowledge === 'auto';
       const rejection =

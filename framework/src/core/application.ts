@@ -6,6 +6,7 @@ import {
   BotManager,
   Database,
   GroupMembers,
+  IdentityService,
   GroupRoutes,
   MessageSender,
   SqliteDatabase,
@@ -31,7 +32,8 @@ import type { Clock } from './clock.js';
 import { createPersistence } from '../database/index.js';
 import type { Persistence } from '../database/postgres.js';
 import { PersistentGroupRoutes } from './group-routes.js';
-import { PersistentGroupMembers } from './group-members.js';
+import { PersistentIdentity } from './identity-service.js';
+import { AddressWrites, PersistentGroupMembers } from './group-members.js';
 import { ExecutionPool } from './execution-pool.js';
 import { OutboundQueue } from './outbound.js';
 import { ActiveOutboundScheduler } from './active-scheduler.js';
@@ -60,6 +62,7 @@ export class Application implements ApplicationContract {
   readonly activeOutbound: ActiveOutboundScheduler;
   readonly store: Persistence;
   private readonly routes: PersistentGroupRoutes;
+  private readonly identities: PersistentIdentity;
   private readonly members: PersistentGroupMembers;
   private readonly handles = new Map<string, Handle>();
   private readonly reporter: ErrorReporter;
@@ -113,12 +116,23 @@ export class Application implements ApplicationContract {
       () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
       this.config.groupMembers.maxCacheEntries,
     );
+    const writes = new AddressWrites();
     this.members = new PersistentGroupMembers(
       this.store,
       this.config.groupMembers,
       () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
       (error) => this.reporter.report(error, { phase: 'database' }),
+      writes,
       this.clock,
+    );
+    this.identities = new PersistentIdentity(
+      this.config.identity,
+      this.store,
+      this.members,
+      writes,
+      this.routes,
+      this.clock,
+      () => this.reporter.logger.warn('Identity mapping conflict. Existing addresses retained.'),
     );
     this.incoming = new ExecutionPool(shared.execution);
     this.outgoing = new OutboundQueue(this.config.outbound, this.clock, this.observer);
@@ -175,6 +189,7 @@ export class Application implements ApplicationContract {
       [MessageSender, sender],
       [GroupRoutes, this.routes],
       [GroupMembers, this.members],
+      [IdentityService, this.identities],
       [LOGGER, this.reporter.logger],
       [COMMAND_CATALOG, catalog],
     ]);
@@ -200,6 +215,7 @@ export class Application implements ApplicationContract {
               this.dispatcher,
               this.routes,
               this.members,
+              this.identities,
               this.outgoing,
               this.activeOutbound,
               this.config.outbound.passiveReuse,
@@ -263,11 +279,12 @@ export class Application implements ApplicationContract {
   }
   async initialize(): Promise<void> {
     this.initialized ??= (async () => {
-      await this.store.open();
+      await this.store.open(this.identities.enabled);
       this.startup.signal.throwIfAborted();
       this.databaseReady = true;
       await this.store.registerBots(this.config.bots.map((bot) => bot.appId));
       this.startup.signal.throwIfAborted();
+      await this.identities.verify();
       await this.container.initialize();
       this.dispatcher.validateControls();
     })();
@@ -419,6 +436,7 @@ export class Application implements ApplicationContract {
         (appId) => this.handles.get(appId)?.runtime.passiveWindow.size ?? 0,
       ),
       database: this.store.snapshot(),
+      ...(this.identities.enabled ? { identity: this.identities.snapshot() } : {}),
     });
   }
   close(): Promise<void> {
@@ -475,6 +493,7 @@ export class Application implements ApplicationContract {
     await listener;
     server?.closeAllConnections();
     await this.container.destroy(deadline).catch((error: unknown) => errors.push(error));
+    await settle(() => this.identities.drain());
     await settle(() => this.members.drain());
     this.routes.clear();
     this.members.clear();

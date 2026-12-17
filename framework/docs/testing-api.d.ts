@@ -1,4 +1,4 @@
-/** dou-bot/testing public contract, revision 2.1. */
+/** dou-bot/testing public contract, revision 2.5. */
 import type {
   BotSnapshot,
   BotStatus,
@@ -33,7 +33,7 @@ export interface TestRequest {
 export interface TestOptions
   extends
     Omit<AppOptions, 'database' | 'bots' | 'outbound' | 'webhook'>,
-    Pick<BotOptions, 'api' | 'interactions'> {
+    Pick<BotOptions, 'identityDomain' | 'api' | 'interactions'> {
   appId?: string;
   respond?: (request: TestRequest) => Response | Promise<Response> | undefined;
 }
@@ -73,7 +73,11 @@ export interface RecordedBotGroupMute extends RecordedGroupMute {
   readonly appId: string;
 }
 export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' | 'webhook'> {
-  bots?: readonly { appId: string; interactions?: { acknowledge?: 'auto' | 'manual' } }[];
+  bots?: readonly {
+    appId: string;
+    identityDomain?: string;
+    interactions?: { acknowledge?: 'auto' | 'manual' };
+  }[];
   respond?: (request: TestRequest) => Response | Promise<Response> | undefined;
 }
 export interface MultiTestHarness {

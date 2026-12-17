@@ -14,6 +14,18 @@ export function addressId(value: unknown): asserts value is string {
     throw new FrameworkError('HANDLER_CONTRACT', 'Invalid account or OpenID');
 }
 export class PersistentGroupRoutes extends GroupRoutes {
+  private readonly departures = new Map<string, number>();
+  suspend(appId: string, groupId: string, at: number) {
+    const key = appId + '\0' + groupId;
+    if (at >= (this.departures.get(key) ?? 0)) this.departures.set(key, at);
+  }
+  confirm(appId: string, groupId: string, at: number) {
+    const key = appId + '\0' + groupId;
+    if (at >= (this.departures.get(key) ?? Infinity)) this.departures.delete(key);
+  }
+  suspended(appId: string, groupId: string) {
+    return this.departures.has(appId + '\0' + groupId);
+  }
   private readonly observed = new Map<string, { promise: Promise<void>; ready: boolean }>();
   constructor(
     private readonly store: Persistence,
@@ -65,17 +77,21 @@ export class PersistentGroupRoutes extends GroupRoutes {
   override async list(groupId: string): Promise<readonly GroupTarget[]> {
     this.assertAvailable();
     addressId(groupId);
-    return (await this.store.candidates(groupId)).map((appId) => ({
-      scene: 'group' as const,
-      appId,
-      groupId,
-    }));
+    return (await this.store.candidates(groupId))
+      .filter((app) => !this.suspended(app, groupId))
+      .map((appId) => ({
+        scene: 'group' as const,
+        appId,
+        groupId,
+      }));
   }
   override async resolve(groupId: string): Promise<GroupTarget> {
     this.assertAvailable();
     addressId(groupId);
-    const { explicit: bound, candidates } = await this.store.lookup(groupId);
-    if (bound !== undefined) return { scene: 'group', appId: bound, groupId };
+    const { explicit: bound, candidates: all } = await this.store.lookup(groupId);
+    const candidates = all.filter((app) => !this.suspended(app, groupId));
+    if (bound !== undefined && !this.suspended(bound, groupId))
+      return { scene: 'group', appId: bound, groupId };
     if (!candidates.length)
       throw new FrameworkError('ROUTE_NOT_FOUND', 'No recorded bot address for this group OpenID');
     if (candidates.length !== 1)
@@ -102,6 +118,7 @@ export class PersistentGroupRoutes extends GroupRoutes {
     await this.store.unbind(groupId);
   }
   clear(): void {
+    this.departures.clear();
     this.observed.clear();
   }
 }

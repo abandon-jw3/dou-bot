@@ -78,15 +78,15 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 
 ## 当前用户、群和角色
 
-| 参数         | 注入值                                                              |
-| ------------ | ------------------------------------------------------------------- |
-| `@User()`    | UserInfo 含 id，可选 username、avatar、unionOpenId、bot、memberRole |
-| `@UserId()`  | 当前发送者或按钮操作者的 OpenID                                     |
-| `@Group()`   | GroupInfo 含 id 和可选 unionOpenId，私聊为 undefined                |
-| `@GroupId()` | 群 OpenID；私聊为 undefined                                         |
-| `@Role()`    | member/admin/owner 或 undefined                                     |
+| 参数         | 注入值                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------ |
+| `@User()`    | UserInfo 含 id，可选 identityId、displayName、memberNickname、username、avatar、unionOpenId、bot、memberRole |
+| `@UserId()`  | 当前发送者或按钮操作者的 OpenID                                                                              |
+| `@Group()`   | GroupInfo 含 id 和可选 identityId、unionOpenId，私聊为 undefined                                             |
+| `@GroupId()` | 群 OpenID；私聊为 undefined                                                                                  |
+| `@Role()`    | member/admin/owner 或 undefined                                                                              |
 
-- 可用于 Command、OnButton、OnAttachment；这些数据只来自当前事件，不会查询完整资料。
+- 可用于 Command、OnButton、OnAttachment；未开启统一身份时只使用当前事件，不会查询完整资料。
 - 对象只读，昵称可能缺失或为空；按钮不推断昵称或角色。
 - 身份信息不代替授权，权限用法见 [权限与交互](runtime.md)。
 - 保存用户配置时带上 ctx.appId、场景和 OpenID；群内独立配置还要区分群，不用日常 QQ 号代替。
@@ -101,3 +101,28 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 - `ctx.mentionedBot` 同时涵盖群 @ 事件和普通群消息中的直接提及。群 @ 事件可能没有提及数组。全体提及的 `isYou` 也可能为真，先看 `scope`，不要仅凭 `isYou` 判断。
 - 涉及禁言等写操作时排除全体提及、机器人自身和其他机器人，检查目标唯一、有 `id`、与输入一致且允许操作。身份或角色不明确时先核验或请用户重新选择。见 [群管理模块](../assets/moderation-module.ts)。
 - `ctx.reference` 可只有 `msgIdx`，也可能带正文、摘要、附件、消息类型及首个原始元素。没有标准化的引用作者字段。用当前 `appId`、群 OpenID 和 `msgIdx` 回查可信记录并复核作者。无法确认时要求明确 @ 一名成员。不要把索引、正文、昵称或推测的 `raw.author` 当作目标 OpenID。
+
+## 2.5 统一身份（可选）
+
+先对框架库执行一次 `migrateDatabase(database)`。按应用设置共享域，也可以为特定账号指定独立的 `identityDomain`。
+
+```ts
+const app = await AppFactory.create(Root, {
+  database,
+  identity: { enabled: true, domain: 'team', lookupTimeoutMs: 300 },
+  bots: [
+    { appId: firstId, secret: firstSecret },
+    { appId: secondId, secret: secondSecret },
+    { appId: separateId, secret: separateSecret, identityDomain: 'other' },
+  ],
+});
+```
+
+- `identity.enabled` 默认为 false。开启后依次选择账号域、应用域和自动隔离的 AppID 域。自动域与同名自定义域分开。账号首次建立映射即登记身份域，已有数据的账号改域需显式迁移。关掉功能会保留映射。
+- 只有可靠的 Union ID 才会生成 `identityId`。同一域内用户和群分别编号，内部 ID 为安全整数。群聊和私聊使用不同地址。`id` 始终为当前 OpenID，权限、消息回复与后台发送继续使用当次事件及完整 `ctx.target`。身份冲突会回滚本次写入并保留原绑定。
+- 命令、附件、按钮、中间件与守卫共享冻结的 `ctx.user`、`ctx.group` 和装饰器结果。私聊无群。`@On()` 的 `ctx.raw` 保留原始事件。普通群消息无需业务监听器也能学习身份。按钮仅按操作者地址查询，缺资料仍可执行。
+- `user.displayName` 依次取当前群名片、QQ 昵称、当前群历史显示名。`memberNickname` 只在当前账号和群内可用，显式空字符串清除名片，缺字段则保留。`groupMembers.enabled` 独立控制成员采集，关闭时仅使用当次名片。退群立即隐藏资料，默认 30 天过期。角色和头像不持久化。
+- 注入 `IdentityService`，以 `getUser(appId, scene, openid)` 和 `getGroup(appId, openid)` 查询已确认的身份，未确认返回 `undefined`。群名片另查 `GroupMembers.get(target, userId)`。`getUserAddresses(identityId)` 返回当前应用同域的账号、场景和 OpenID，`getGroupAddresses(identityId)` 返回仍有效的群地址。地址不保证发送权限，也不会改变显式发送归属。
+- `maxCacheEntries` 默认每类 50000，`refreshIntervalMs` 默认 21600000。按钮并行查询共用 `lookupTimeoutMs` 的 300 ms 默认预算，超时使用已取得的信息。`app.snapshot().identity` 提供 learned、cacheHits、conflicts、timeouts、degraded 计数。请勿记录身份标识或原始消息。
+
+通过 `memberDisplayName(user)` 兼容开启和关闭统一身份的应用。成员列表里的 `displayName` 也优先展示本群名片。发言时间、名片与账号昵称独立处理乱序更新。群成员加入事件只学习身份，不计入发言记录。

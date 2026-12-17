@@ -26,6 +26,7 @@ export function guardContext(
     event.target.scene === 'group'
       ? {
           scene: 'group' as const,
+          group: event.identity.group!,
           groupId: event.target.groupId,
           ...(event.kind !== 'message' || event.memberRole === undefined
             ? {}
@@ -41,6 +42,7 @@ export function guardContext(
     state: task.contextReader({ controller: controller.name || '(anonymous)', method }),
     ...scene,
     userId: event.userId,
+    user: event.identity.user,
     controller,
     method,
     route,

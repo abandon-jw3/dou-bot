@@ -19,6 +19,7 @@ export function resolveApplication(options: AppOptions) {
       'outbound',
       'diagnostics',
       'groupMembers',
+      'identity',
       'context',
       'prompts',
       'webhook',
@@ -40,12 +41,33 @@ export function resolveApplication(options: AppOptions) {
   if (webhook.host !== undefined && (typeof webhook.host !== 'string' || !webhook.host.trim()))
     throw new FrameworkError('CONFIG', 'Invalid webhook.host');
   const shared = resolveSharedOptions(options);
+  const identity = options.identity === undefined ? {} : options.identity;
+  keys(
+    identity,
+    ['enabled', 'domain', 'lookupTimeoutMs', 'maxCacheEntries', 'refreshIntervalMs'],
+    'identity',
+  );
+  if (identity.enabled !== undefined && typeof identity.enabled !== 'boolean')
+    throw new FrameworkError('CONFIG', 'Invalid identity.enabled');
+  function validateDomain(value: unknown): asserts value is string | undefined {
+    if (
+      value !== undefined &&
+      (typeof value !== 'string' ||
+        !value.trim() ||
+        value.trim() !== value ||
+        value.length > 1024 ||
+        hasControlCharacters(value, true))
+    )
+      throw new FrameworkError('CONFIG', 'Invalid identity domain');
+  }
+  validateDomain(identity.domain);
+  const domains = new Map<string, string>();
   const appIds = new Set<string>();
   const paths = new Set<string>();
   const rawBots: readonly BotOptions[] = options.bots;
   const bots: ReturnType<typeof resolveBotOptions>[] = [];
   for (const bot of rawBots) {
-    keys(bot, ['appId', 'secret', 'transport', 'api', 'interactions'], 'bot');
+    keys(bot, ['identityDomain', 'appId', 'secret', 'transport', 'api', 'interactions'], 'bot');
     if (
       typeof bot.appId !== 'string' ||
       !bot.appId.trim() ||
@@ -62,6 +84,9 @@ export function resolveApplication(options: AppOptions) {
       throw new FrameworkError('CONFIG', 'Configure the shared listener in application.webhook');
     const config = resolveBotOptions(bot, shared);
     if (appIds.has(config.appId)) throw new FrameworkError('CONFIG', 'Duplicate bot appId');
+    validateDomain(bot.identityDomain);
+    const domain = bot.identityDomain ?? identity.domain;
+    domains.set(config.appId, domain === undefined ? 'app:' + config.appId : 'domain:' + domain);
     appIds.add(config.appId);
     if (config.transport.type === 'webhook') {
       if (paths.has(config.transport.path))
@@ -76,6 +101,18 @@ export function resolveApplication(options: AppOptions) {
     shared,
     outbound: outboundSettings(options.outbound),
     diagnostics: diagnosticsSettings(options.diagnostics),
+    identity: {
+      enabled: identity.enabled ?? false,
+      domains,
+      lookupTimeoutMs: integer(identity.lookupTimeoutMs, 300, 'identity.lookupTimeoutMs'),
+      maxCacheEntries: integer(identity.maxCacheEntries, 50000, 'identity.maxCacheEntries'),
+      refreshIntervalMs: integer(
+        identity.refreshIntervalMs,
+        21600000,
+        'identity.refreshIntervalMs',
+        0,
+      ),
+    },
     groupMembers: groupMembersSettings(options.groupMembers),
     webhook: Object.freeze({
       listen: webhook.listen ?? true,

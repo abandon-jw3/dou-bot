@@ -269,7 +269,7 @@ await test(
 );
 
 await test(
-  'PostgreSQL migrates v1 schema to v2 and persists, removes, expires and prunes GroupMembers',
+  'PostgreSQL migrates v1 schema to v3 and persists, removes, expires and prunes GroupMembers',
   { skip: !present, timeout: 15000 },
   async () => {
     const schema = `dou_bot_test_${randomUUID().replaceAll('-', '')}`;
@@ -286,7 +286,7 @@ await test(
     cleanup.on('error', () => {});
     const apps: Application[] = [];
     try {
-      // Seed a legacy v1 schema before upgrading to v2.
+      // Seed a legacy v1 schema before upgrading to v3.
       await cleanup.query(`CREATE SCHEMA "${schema}"`);
       await cleanup.query(
         `CREATE TABLE "${schema}".schema_version (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), version integer NOT NULL)`,
@@ -311,7 +311,7 @@ await test(
       await assert.rejects(unmigrated.open(), code('DATABASE_SCHEMA'));
       await unmigrated.close(Infinity);
 
-      // Incremental v1 -> v2 migration is idempotent and preserves existing v1 rows.
+      // Incremental v1 -> v3 migration is idempotent and preserves existing v1 rows.
       await migrateDatabase(database);
       await migrateDatabase(database);
 
