@@ -1,5 +1,13 @@
 # 更新日志
 
+## 2.5.0 · 2026-12-17
+
+- 新增[统一身份](./guide/identity.md)、持久群名片与按钮补全。默认关闭跨账号身份采集，显式选择共享域。
+- [框架库 v3](./guide/database.md) 保留已有路由与群成员，支持关闭身份功能的 v2。
+- 区分入群与发言，保护退群期间和乱序事件下的成员资料。合并群成员缓存与写入队列，减少重复写入和提交后回查，按地址隔离按钮等待。
+- 提供 `memberDisplayName`、`GroupMember.displayName`、`inspectFrameworkSchema` 和 `postgresGroupMemberProfiles`。
+- 更新测试应用、应用诊断和上下文类型。应用回退使用同版本关闭身份功能。
+
 ## 2.4.0
 
 - 引用元素类型为 `103` 时，`reference.messageType` 改用摘要类型，缺少摘要类型时为 `undefined`。原始元素类型和摘要类型分别保留在 `elementType` 和 `summaryType`。判断图片请检查 `reference.attachments`。

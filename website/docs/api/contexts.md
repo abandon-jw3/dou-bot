@@ -81,3 +81,5 @@
 - GuardContext 没有 reply/send/ack/client。
 - canActivate 返回 true 放行，false 静默拒绝，或 `{ allow: false, message }` 拒绝并提示；不要返回 `{ allow: true }`。
 - Guard 发生在参数绑定之前，因此没有解析后的 Slot 等参数。
+
+命令、附件、按钮和守卫可通过只读的 `ctx.user` 和 `ctx.group` 访问[统一身份快照](../guide/identity.md)。

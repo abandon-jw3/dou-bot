@@ -128,6 +128,7 @@ export interface Application {
 
 ```ts
 export interface ApplicationSnapshot {
+  readonly identity?: IdentityDiagnostics;
   readonly status: ApplicationStatus;
   readonly bots: readonly (BotSnapshot & {
     readonly appId: string;
@@ -160,6 +161,7 @@ export type ApplicationStatus = Exclude<BotStatus, 'reconnecting'> | 'degraded';
 
 ```ts
 export interface AppOptions {
+  identity?: IdentityOptions;
   database: DatabaseOptions;
   bots: readonly BotOptions[];
   commands?: {
@@ -325,6 +327,7 @@ export declare abstract class BotManager {
 
 ```ts
 export interface BotOptions {
+  identityDomain?: string;
   appId: string;
   secret: string;
   transport?:
@@ -548,6 +551,8 @@ export type ButtonContext = GroupButtonContext | PrivateButtonContext;
 
 ```ts
 export interface ButtonContextBase extends QQEventContext {
+  readonly user: UserInfo;
+  readonly group?: GroupInfo;
   readonly state: ContextReader;
   readonly interactionId: string;
   readonly userId: string;
@@ -1060,6 +1065,18 @@ export type FrameworkErrorCode =
   | 'CLEANUP_FAILED';
 ```
 
+### FrameworkSchemaSnapshot {#root-FrameworkSchemaSnapshot}
+
+```ts
+export interface FrameworkSchemaSnapshot {
+  readonly schema: string;
+  readonly version: number;
+  /** Qualified schema.table names, and table.column names from this schema. */
+  readonly tables: readonly string[];
+  readonly columns: readonly string[];
+}
+```
+
 ### GlobalMuteRule {#root-GlobalMuteRule}
 
 ```ts
@@ -1093,6 +1110,7 @@ export interface GroupBotState {
 
 ```ts
 export interface GroupButtonContext extends ButtonContextBase {
+  readonly group: GroupInfo;
   readonly scene: 'group';
   readonly groupId: string;
   readonly target: Extract<
@@ -1114,6 +1132,7 @@ export declare const GroupId: () => ParameterDecorator;
 
 ```ts
 export interface GroupInfo {
+  readonly identityId?: number;
   readonly id: string;
   readonly unionOpenId?: string;
 }
@@ -1131,6 +1150,9 @@ export declare function GroupManagersOnly(
 
 ```ts
 export interface GroupMember {
+  readonly displayName?: string;
+  readonly memberNickname?: string;
+  readonly nicknameUpdatedAt?: number;
   readonly appId: string;
   readonly groupId: string;
   readonly userId: string;
@@ -1198,6 +1220,7 @@ export interface GroupMembersOptions {
 
 ```ts
 export interface GroupMessageContext extends MessageContextBase {
+  readonly group: GroupInfo;
   readonly scene: 'group';
   readonly groupId: string;
   readonly memberRole?: GroupRole;
@@ -1266,6 +1289,8 @@ export type GroupTarget = Extract<
 
 ```ts
 export type GuardContext = Omit<QQEventContext, 'client'> & {
+  readonly user: UserInfo;
+  readonly group?: GroupInfo;
   readonly state: ContextReader;
   readonly userId: string;
   readonly controller: Type;
@@ -1275,6 +1300,7 @@ export type GuardContext = Omit<QQEventContext, 'client'> & {
 } & (
     | {
         readonly scene: 'group';
+        readonly group: GroupInfo;
         readonly groupId: string;
         /** Present only for group messages with a recognized author role. */
         readonly memberRole?: GroupRole;
@@ -1392,6 +1418,45 @@ export declare class HelpModule {}
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 ```
 
+### IdentityDiagnostics {#root-IdentityDiagnostics}
+
+```ts
+export interface IdentityDiagnostics {
+  readonly learned: number;
+  readonly cacheHits: number;
+  readonly conflicts: number;
+  readonly timeouts: number;
+  readonly degraded: number;
+}
+```
+
+### IdentityOptions {#root-IdentityOptions}
+
+```ts
+export interface IdentityOptions {
+  enabled?: boolean;
+  domain?: string;
+  lookupTimeoutMs?: number;
+  maxCacheEntries?: number;
+  refreshIntervalMs?: number;
+}
+```
+
+### IdentityService {#root-IdentityService}
+
+```ts
+export declare abstract class IdentityService {
+  abstract getUser(
+    appId: string,
+    scene: 'group' | 'private',
+    openid: string,
+  ): Promise<UserInfo | undefined>;
+  abstract getGroup(appId: string, openid: string): Promise<GroupInfo | undefined>;
+  abstract getUserAddresses(identityId: number): Promise<readonly UserAddress[]>;
+  abstract getGroupAddresses(identityId: number): Promise<readonly GroupTarget[]>;
+}
+```
+
 ### image {#root-image}
 
 ```ts
@@ -1441,6 +1506,17 @@ export declare function Injectable(): ClassDecorator;
 
 ```ts
 export type InjectionToken<T = unknown> = Type<T> | AbstractType<T> | string | symbol;
+```
+
+### inspectFrameworkSchema {#root-inspectFrameworkSchema}
+
+```ts
+export declare function inspectFrameworkSchema({
+  schema,
+  version,
+  tables,
+  columns,
+}: FrameworkSchemaSnapshot): 'empty' | 'pending' | 'ready' | 'blocked';
 ```
 
 ### InteractionAckCode {#root-InteractionAckCode}
@@ -1571,6 +1647,14 @@ export interface MarkdownMessage {
 }
 ```
 
+### memberDisplayName {#root-memberDisplayName}
+
+```ts
+export declare function memberDisplayName(
+  user: Pick<UserInfo, 'displayName' | 'memberNickname' | 'username'>,
+): string | undefined;
+```
+
 ### MessageArk {#root-MessageArk}
 
 ```ts
@@ -1592,6 +1676,8 @@ export type MessageContext = GroupMessageContext | PrivateMessageContext;
 
 ```ts
 export interface MessageContextBase extends QQEventContext {
+  readonly user: UserInfo;
+  readonly group?: GroupInfo;
   readonly state: ContextReader;
   readonly messageId: string;
   /** Current message_scene.ext msg_idx, scoped to this account and conversation. */
@@ -1950,6 +2036,12 @@ export interface PostgresDatabaseOptions {
 }
 ```
 
+### postgresGroupMemberProfiles {#root-postgresGroupMemberProfiles}
+
+```ts
+export declare function postgresGroupMemberProfiles(schema: string): string;
+```
+
 ### PrivateButtonContext {#root-PrivateButtonContext}
 
 ```ts
@@ -2187,6 +2279,9 @@ export interface QQDispatch<T = unknown> {
 
 ```ts
 export interface QQEventContext<T = unknown> {
+  /** Present on normalized messages and buttons. The raw protocol object is unchanged. */
+  readonly user?: UserInfo;
+  readonly group?: GroupInfo;
   readonly appId: string;
   readonly eventName: string;
   readonly eventId?: string;
@@ -2839,6 +2934,16 @@ export declare function UseMiddleware(
 export declare const User: () => ParameterDecorator;
 ```
 
+### UserAddress {#root-UserAddress}
+
+```ts
+export interface UserAddress {
+  readonly appId: string;
+  readonly scene: 'group' | 'private';
+  readonly openid: string;
+}
+```
+
 ### UserId {#root-UserId}
 
 ```ts
@@ -2849,6 +2954,8 @@ export declare const UserId: () => ParameterDecorator;
 
 ```ts
 export interface UserInfo {
+  readonly identityId?: number;
+  readonly displayName?: string;
   readonly id: string;
   readonly username?: string;
   /** Group-specific display name, independent of username. */
@@ -2981,6 +3088,7 @@ export interface MultiTestHarness {
 export interface MultiTestOptions extends Omit<AppOptions, 'database' | 'bots' | 'webhook'> {
   bots?: readonly {
     appId: string;
+    identityDomain?: string;
     interactions?: {
       acknowledge?: 'auto' | 'manual';
     };
@@ -3083,7 +3191,7 @@ export interface TestHarness {
 export interface TestOptions
   extends
     Omit<AppOptions, 'database' | 'bots' | 'outbound' | 'webhook'>,
-    Pick<BotOptions, 'api' | 'interactions'> {
+    Pick<BotOptions, 'identityDomain' | 'api' | 'interactions'> {
   appId?: string;
   respond?: (request: TestRequest) => Response | Promise<Response> | undefined;
 }
