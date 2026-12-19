@@ -29,6 +29,18 @@ await test(
           await legacy.close(Infinity);
         }
         await migrateDatabase(options);
+        await control.query(`DROP INDEX ${p}idx_group_members_user`);
+        await migrateDatabase(options);
+        assert.equal(
+          (
+            await control.query(
+              `SELECT 1 FROM pg_indexes WHERE schemaname=$1 AND tablename='group_members'
+           AND indexname='idx_group_members_user' AND indexdef LIKE '%(app_id, user_id, group_id)'`,
+              [options.schema],
+            )
+          ).rowCount,
+          1,
+        );
         await migrateDatabase(options);
         const current = db();
         try {

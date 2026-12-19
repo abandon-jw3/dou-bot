@@ -101,6 +101,23 @@ export async function identityDatabase(database: DatabaseOptions) {
     await emit(0, 'GROUP_DEL_ROBOT', { timestamp: start + 2000 });
     await app.close();
     app = await open();
+    const other = { appId: 'a1', scene: 'group' as const, groupId: 'g1' };
+    const members = app.get(GroupMembers);
+    assert.equal(await members.get(other, 'u1'), undefined);
+    await emit(1, 'GROUP_MESSAGE_CREATE', {
+      content: 'old',
+      timestamp: start + 2000,
+      author: { member_openid: 'u1', member_nickname: 'old card' },
+    });
+    assert.equal(await members.get(other, 'u1'), undefined);
+    await emit(1, 'GROUP_MESSAGE_CREATE', {
+      content: 'returned',
+      timestamp: start + 3000,
+      author: { member_openid: 'u1' },
+    });
+    const returned = await members.get(other, 'u1');
+    assert.equal(returned?.lastActiveAt, start + 3000);
+    assert.equal(returned?.memberNickname, undefined);
     await chat(0);
     assert.equal(await app.get(GroupMembers).count(target), 0);
     assert.equal(await app.get(IdentityService).getGroup('a0', 'g0'), undefined);

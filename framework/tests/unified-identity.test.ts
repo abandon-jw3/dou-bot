@@ -92,6 +92,123 @@ function click(group = 'g') {
 }
 const identity = { enabled: true, domain: 'shared' };
 
+await test('placeholder and contradictory QQ fields never establish a shared identity', async (t) => {
+  const h = await createMultiTestApplication(Root, {
+    identity,
+    bots: [{ appId: 'a' }, { appId: 'b' }],
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const ids = h.app.get(IdentityService);
+  const zero = '0'.repeat(32);
+  for (const appId of ['a', 'b']) {
+    const group = appId.repeat(32);
+    const user = (appId === 'a' ? 'C' : 'D').repeat(32);
+    for (const [u, g] of [
+      [zero, zero],
+      [user.toLowerCase(), group],
+      ['bad', 'bad'],
+    ]) {
+      await h.dispatch(
+        appId,
+        raw('GROUP_MESSAGE_CREATE', {
+          group_openid: group,
+          union_group_openid: g,
+          content: 'hello',
+          author: { member_openid: user, union_openid: u },
+        }),
+      );
+      await h.flush();
+      assert.equal(await ids.getUser(appId, 'group', user), undefined);
+      assert.equal(await ids.getGroup(appId, group), undefined);
+    }
+    const conflicting = raw('GROUP_MESSAGE_CREATE', {
+      group_openid: group,
+      content: 'hello',
+      union_openid: '2'.repeat(32),
+      author: { member_openid: user, union_openid: '1'.repeat(32), username: 'wrong' },
+    });
+    const original = JSON.stringify(conflicting);
+    await h.dispatch(appId, conflicting);
+    await h.flush();
+    assert.equal(JSON.stringify(conflicting), original);
+    assert.equal(await ids.getUser(appId, 'group', user), undefined);
+    await h.dispatch(
+      appId,
+      raw('GROUP_MESSAGE_CREATE', {
+        group_openid: group,
+        union_group_openid: '3'.repeat(32),
+        content: 'hello',
+        author: { member_openid: user, union_openid: '4'.repeat(32) },
+      }),
+    );
+    await h.flush();
+    assert.equal((await ids.getUser(appId, 'group', user))?.unionOpenId, '4'.repeat(32));
+    assert.equal((await ids.getUser(appId, 'group', user))?.username, undefined);
+    assert.equal((await ids.getGroup(appId, group))?.unionOpenId, '3'.repeat(32));
+  }
+});
+
+await test('first Union ID arriving late keeps the newer local nickname and card', async (t) => {
+  const { h, send } = await fixture(t);
+  await send(chat('g', 'current card', 'new', start + 2000, ''));
+  await send(chat('g', 'old card', 'old', start + 1000));
+  await send(click());
+  assert.equal(seen.at(-1)?.user.username, 'new');
+  assert.equal(seen.at(-1)?.user.memberNickname, 'current card');
+  assert.equal((await h.app.get(IdentityService).getUser('a', 'group', 'u'))?.unionOpenId, 'U');
+});
+
+await test('verified peer departure clears cards and the first returning chat bypasses throttling', async (t) => {
+  const h = await createMultiTestApplication(Root, {
+    identity,
+    bots: [{ appId: 'a' }, { appId: 'b' }, { appId: 'c', identityDomain: 'other' }],
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const members = h.app.get(GroupMembers);
+  const member = (appId: string, g = 'g') =>
+    members.get({ scene: 'group', appId, groupId: g + appId }, 'u' + appId);
+  const emit = async (appId: string, ms: number, group = 'g', remove = false) => {
+    await h.dispatch(
+      appId,
+      raw(remove ? 'GROUP_MEMBER_REMOVE' : 'GROUP_MESSAGE_CREATE', {
+        group_openid: group + appId,
+        timestamp: start + ms,
+        ...(remove
+          ? { member_openid: 'u' + appId }
+          : {
+              union_group_openid: 'shared-' + group,
+              content: 'hello',
+              author: { member_openid: 'u' + appId, union_openid: 'same', member_nickname: 'card' },
+            }),
+      }),
+    );
+    await h.flush();
+  };
+  for (const a of ['a', 'b', 'c']) await emit(a, 1000);
+  await emit('b', 1100, 'another');
+  await emit('a', 2000, 'g', true);
+  assert.equal(await member('a'), undefined);
+  assert.equal(await member('b'), undefined);
+  assert.ok(await member('c'));
+  assert.ok(await member('b', 'another'));
+  await emit('b', 2000);
+  assert.equal(await member('b'), undefined);
+  await emit('b', 3000);
+  assert.equal((await member('b'))?.lastActiveAt, start + 3000);
+  await emit('b', 6000);
+  assert.equal((await member('b'))?.lastActiveAt, start + 3000);
+  await emit('a', 5000, 'g', true);
+  assert.equal((await member('b'))?.lastActiveAt, start + 6000);
+  await Promise.all([emit('a', 7000, 'g', true), emit('b', 7000, 'g', true)]);
+  assert.equal(await member('a'), undefined);
+  assert.equal(await member('b'), undefined);
+  await emit('b', 8000);
+  assert.equal((await member('b'))?.lastActiveAt, start + 8000);
+  assert.deepEqual(h.errors, []);
+});
+
 await test('unhandled chat, cross-account domains, private addresses and immutable callback snapshots', async (t) => {
   const h = await createMultiTestApplication(Root, {
     bots: [{ appId: 'a' }, { appId: 'b' }, { appId: 'c', identityDomain: 'other' }],

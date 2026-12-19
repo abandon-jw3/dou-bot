@@ -26,6 +26,21 @@ function text(value: unknown) {
   if (typeof value !== 'string' || value.length > 1024 || hasControlCharacters(value)) return;
   return value.trim() || undefined;
 }
+// QQ uses hex IDs. Keep opaque addresses supported for other transports and fixtures.
+const qqId = /^[0-9a-f]{32}$/iu;
+function unionId(openid: string | undefined, value: unknown) {
+  const union = text(value);
+  if (!openid || !union || /^0+$/u.test(openid) || /^0+$/u.test(union) || union === openid) return;
+  if (qqId.test(openid) && (!qqId.test(union) || openid.toLowerCase() === union.toLowerCase()))
+    return;
+  return union;
+}
+
+function disagree(a: unknown, b: unknown) {
+  const left = text(a);
+  const right = text(b);
+  return !!left && !!right && left !== right;
+}
 function eventTime(value: unknown, now: number) {
   if (typeof value !== 'string' && typeof value !== 'number') return now;
   const n = Number(value);
@@ -49,6 +64,14 @@ function observation(
   const author = e.kind === 'message' && isRecord(d.author) ? d.author : undefined;
   const member = t === 'GROUP_MEMBER_ADD' || t === 'GROUP_MEMBER_REMOVE';
   const scene = e.kind === 'message' ? e.target.scene : 'group';
+  if (scene === 'group' && disagree(d.group_id, d.group_openid)) return;
+  if (member && disagree(d.member_openid, d.group_member_openid)) return;
+  if (
+    author &&
+    (disagree(author.id, scene === 'group' ? author.member_openid : author.user_openid) ||
+      disagree(author.union_openid, d.union_openid))
+  )
+    return;
   const groupId =
     e.kind === 'message'
       ? e.target.scene === 'group'
@@ -68,9 +91,9 @@ function observation(
     groupId,
     userId,
     at: eventTime(d.timestamp, e.receivedAt),
-    groupUnion: groupId ? text(d.union_group_openid) : undefined,
+    groupUnion: unionId(groupId, d.union_group_openid),
     active: t === 'GROUP_ADD_ROBOT' ? true : t === 'GROUP_DEL_ROBOT' ? false : undefined,
-    union: userId ? (text(author?.union_openid) ?? text(d.union_openid)) : undefined,
+    union: unionId(userId, text(author?.union_openid) ?? d.union_openid),
     username: userId ? text(author?.username) : undefined,
     nickname:
       groupId && userId && typeof author?.member_nickname === 'string'
@@ -234,11 +257,12 @@ export class PersistentIdentity extends IdentityService {
     changes.readGroup = !!o.groupId && !g && !o.groupUnion && o.active === undefined;
     if (a && !refresh && a.union === o.union) changes.union = undefined;
     changes.readUser = !!o.userId && (!a || (!!a.id && !profile)) && !o.union;
-    if (profile && changes.union && a?.local && !changes.username && profile.name) {
-      changes.username = profile.name;
-      changes.usernameAt = profile.at;
-    }
-    if (profile && changes.username && !(changes.union && a?.local)) {
+    if (changes.union && a?.local) {
+      if (a.local.name && (!changes.username || a.local.at > o.at)) {
+        changes.username = a.local.name;
+        changes.usernameAt = a.local.at;
+      }
+    } else if (profile && changes.username) {
       if (o.at < profile.at) changes.username = undefined;
       else if (changes.username === profile.name && !refresh) changes.username = undefined;
     }
@@ -343,6 +367,24 @@ export class PersistentIdentity extends IdentityService {
       this.routes.suspend(o.appId, o.groupId, o.at);
     return this.writes.run(this.keys(o), () => this.write(o));
   }
+  private async removePeers(o: Observation) {
+    // Resolve from committed bindings only. Release the source queue before
+    // taking peer queues so simultaneous removals cannot wait on each other.
+    const peers = await this.db.memberPeers(o);
+    const writes = await Promise.allSettled(
+      peers.map(({ app_id, group_id, openid }) =>
+        this.enqueue({
+          ...o,
+          appId: app_id,
+          groupId: group_id,
+          userId: openid,
+          groupUnion: undefined,
+          union: undefined,
+        }),
+      ),
+    );
+    if (writes.some((result) => result.status === 'rejected')) this.stats.degraded++;
+  }
   private async readUser(a: UserAddress) {
     const key = userKey(a);
     const old = this.addresses.get(key);
@@ -419,6 +461,7 @@ export class PersistentIdentity extends IdentityService {
     if (o) {
       try {
         await this.enqueue(o);
+        if (o.member === 'remove') await this.removePeers(o);
       } catch (error) {
         rejected = true;
         if (!(error instanceof IdentityConflict)) this.stats.degraded++;

@@ -230,7 +230,15 @@ export class PersistentGroupMembers extends GroupMembers {
     const entry = this.synced.get(key);
     const removed = this.removing.get(key) ?? entry?.removedAt ?? 0;
     if (o.member === 'remove') {
-      if (o.at < (entry?.activeAt ?? 0) || o.at < removed) o.member = undefined;
+      if (o.at < removed) o.member = undefined;
+      else if (entry?.member && o.at < entry.activeAt) {
+        // A late departure must not hide newer activity that was throttled
+        // only in memory. Publish it before consumers compare peer timestamps.
+        if (entry.activeAt > entry.member.lastActiveAt) {
+          o.member = 'observe';
+          o.activityAt = entry.activeAt;
+        } else o.member = undefined;
+      }
       return;
     }
     if (o.at <= removed) {

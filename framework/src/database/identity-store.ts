@@ -118,6 +118,30 @@ export class IdentityStore {
       id,
     );
   }
+  memberPeers(o: Observation) {
+    const p = this.p;
+    return this.rows<{ app_id: string; group_id: string; openid: string }>(
+      `SELECT other.app_id,other.group_id,dest.openid
+       FROM ${p}group_addresses src
+       JOIN ${p}bots b ON b.app_id=src.app_id AND b.identity_domain=$4
+       JOIN ${p}groups g ON g.id=src.identity_id AND g.identity_domain=b.identity_domain
+       JOIN ${p}user_addresses a ON a.app_id=src.app_id AND a.scene='group' AND a.openid=$3
+       JOIN ${p}users u ON u.id=a.identity_id AND u.identity_domain=b.identity_domain
+       JOIN ${p}group_addresses other ON other.identity_id=g.id
+       JOIN ${p}bots peer ON peer.app_id=other.app_id AND peer.identity_domain=b.identity_domain
+       JOIN ${p}user_addresses dest ON dest.app_id=other.app_id AND dest.scene='group' AND dest.identity_id=u.id
+       WHERE src.app_id=$1 AND src.group_id=$2
+         AND (other.app_id<>$1 OR other.group_id<>$2 OR dest.openid<>$3)
+         AND NOT EXISTS (SELECT 1 FROM ${p}group_members m
+           WHERE m.app_id=other.app_id AND m.group_id=other.group_id AND m.user_id=dest.openid
+           AND m.removed_at >= $5)`,
+      o.appId,
+      o.groupId!,
+      o.userId!,
+      o.domain,
+      o.at,
+    );
+  }
   async save(o: Observation, ttl: number) {
     const { appId, domain, userId, groupId, groupUnion, union, scene, at, active, username } = o;
     const p = this.p;

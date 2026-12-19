@@ -506,6 +506,10 @@ export async function migratePostgres(options: PostgresDatabaseOptions): Promise
         ]);
       }
     }
+    // An existing v3 database can opt in by rerunning the explicit migration.
+    await client.query(
+      `CREATE INDEX IF NOT EXISTS idx_group_members_user ON ${schema}.group_members (app_id, user_id, group_id)`,
+    );
     await client.query('COMMIT');
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});
