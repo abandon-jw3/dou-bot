@@ -262,6 +262,10 @@ try {
   assert.equal(selectAttachments([], { kind: 'image', minCount: 1 }).status, 'invalid');
 
   const botA = h.app.bots.get('a').client;
+  const info = await botA.getGroupInfo('group-smoke');
+  assert.equal(info.groupOpenId, 'group-smoke');
+  assert.equal(info.groupName, 'Offline group');
+  assert.equal((await botA.api.getGroupInfo('group-smoke')).group_member_num, info.memberCount);
   const botState = await botA.getGroupBotState('group-smoke');
   assert.equal(botState.allowProactiveMsg, true);
   assert.equal(botState.recvMsgSetting, 'all');

@@ -2,7 +2,7 @@
 
 面向 QQ 官方群聊和私聊的轻量 TypeScript 机器人框架，支持 WebSocket 与 Webhook。
 
-> 当前版本 **2.5.1**。文档站从 npm 安装同一版本。
+> npm 稳定版为 **2.5.1**。当前源码和文档站使用预发布版 **2.6.0-rc.1**，运行 `npm install --save-exact dou-bot@2.6.0-rc.1` 即可试用[群资料查询](framework/docs/multi-bot.md#查询群基本信息)。
 
 ## 开始使用
 

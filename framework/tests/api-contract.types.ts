@@ -250,6 +250,29 @@ function inspectApplication(app: runtime.Application): void {
       summary.sent = 0;
     })
     .catch(() => {});
+  const client = app.bots.get('a').client;
+  const details: Promise<runtime.GroupBasicInfo> = client.getGroupInfo('g', { timeoutMs: 1000 });
+  const raw: Promise<runtime.QQGroupInfo> = client.api.getGroupInfo('g');
+  details
+    .then((info) => {
+      const name: string = info.groupName;
+      const members: number = info.memberCount;
+      const union: string | undefined = info.unionGroupOpenId;
+      void [name, members, union];
+      // @ts-expect-error The returned group is a read-only snapshot.
+      info.groupName = 'changed';
+      if (info.tags) {
+        // @ts-expect-error Tags are read-only, too.
+        info.tags[0] = 'new';
+      }
+    })
+    .catch(() => {});
+  raw
+    .then((info) => {
+      // @ts-expect-error Raw QQ fields are read-only.
+      info.group_member_num = 0;
+    })
+    .catch(() => {});
   const activeSnapshot = app.snapshot().activeOutbound;
   // @ts-expect-error ActiveOutboundSnapshot fields are readonly.
   activeSnapshot.sentActive = 0;

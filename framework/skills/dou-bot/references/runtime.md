@@ -67,6 +67,7 @@
 - `getGroupMuteState(groupId)` 返回全员规则 `globalRule` 与禁言成员列表 `members`。该接口用于[查询群禁言状态](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.get.html)。
 - `muteGroupMember(groupId, userId, until)` 默认新增禁言。修改已有到期时间传第四参 `{ op: 'update' }`。`until` 支持毫秒数、`'30s'`、`'10m'`、`'2h'`、`'7d'`、Date 或 RFC3339 时间戳，最长 30 天。
 - `unmuteGroupMember(groupId, userId)` 解除禁言。`setGroupMemberMutes(groupId, changes)` 每批处理 1～20 人，支持 add、update、del。[成员禁言接口](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.post.html) 只对普通成员新增或更新禁言，不能修改全员规则。
+- 主动获取群名和人数见 [多机器人](multi-bot.md) 中的 `getGroupInfo`，群资料不会改变事件身份或授权。
 - 用 [群设置变更事件](multi-bot.md#监听群设置变更) 监听接收范围、主动消息开关、机器人管理员权限与角色。`getGroupBotState` 可查询当前接收设置、主动开关和角色，逐项授权见[权限变更与快照](multi-bot.md#机器人管理员权限与角色)。
 
 ## 添加确认按钮

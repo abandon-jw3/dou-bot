@@ -72,6 +72,41 @@ export class Notifications {
 
 **同一真实群，在不同机器人下的 groupId 可能不同。** 地址必须按 `(appId, groupId)` 保存；可选身份域可识别同一群，发送时仍须使用对应账号的 OpenID。
 
+## 查询群基本信息
+
+从 2.6.0-rc.1 起，可在群消息处理器中主动读取群名和人数。传入当前机器人的群 OpenID。后台任务通过 `bots.get(appId).client` 选择账号，再传入同一账号下的 `groupId`。
+
+```ts
+import { QQApiError, type GroupMessageContext } from 'dou-bot';
+
+async function describeGroup(ctx: GroupMessageContext) {
+  try {
+    const info = await ctx.client.getGroupInfo(ctx.groupId, { timeoutMs: 3000 });
+    return `${info.groupName} · ${info.memberCount} 人`;
+  } catch (error) {
+    if (error instanceof QQApiError && String(error.qqCode) === '11253') {
+      return '当前机器人尚未开通群资料查询。';
+    }
+    throw error;
+  }
+}
+```
+
+`client.getGroupInfo()` 返回只读的 `GroupBasicInfo`。`client.api.getGroupInfo()` 返回使用 QQ 字段名的 `QQGroupInfo`。按需要选择其中一种，每次调用都会发送请求。
+
+| 群资料           | GroupBasicInfo                    | QQGroupInfo                                           |
+| ---------------- | --------------------------------- | ----------------------------------------------------- |
+| 当前群 OpenID    | `groupOpenId`                     | `group_openid`                                        |
+| 群名称           | `groupName`                       | `group_name`                                          |
+| 群成员人数       | `memberCount`                     | `group_member_num`                                    |
+| 简介、分类、标签 | `description`、`category`、`tags` | `group_finger_memo`、`group_class_text`、`group_tags` |
+| 跨应用群标识     | `unionGroupOpenId`                | `union_group_openid`                                  |
+| 群主标识         | `ownerOpenId`、`ownerUnionOpenId` | `owner_openid`、`owner_union_openid`                  |
+
+后三行字段可能缺失。返回的群 OpenID 必须匹配请求，群名和人数必须有效，否则抛出 `FrameworkError`（`PROTOCOL`）。查询不更新身份映射、群路由或事件里的 `GroupInfo`。展示时只使用需要的字段，群主标识请留在服务端。
+
+[QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号。批量查询时由应用控制频率和缓存周期。
+
 ## 监听群设置变更
 
 在控制器里用 `@On('事件名')` 监听，参数写作 `@Ctx() ctx: QQEventContext<T>`，返回 `void`。从 `dou-bot` 导入对应的事件体类型作为 `T`，通过 `ctx.raw.d` 读取字段。泛型只提供编译期提示，框架原样传递事件体。

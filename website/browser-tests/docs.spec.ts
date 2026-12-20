@@ -165,6 +165,10 @@ test('新版本导航、多机器人、数据库和诊断索引', async ({ page,
   await page.getByRole('link', { name: '多机器人通知示例', exact: true }).click();
   await expect(page).toHaveURL(/\/examples\/multi-bot\.html$/);
   await expect(page.locator('.vp-doc')).toContainText('NotificationsModule');
+  await page.goto('guide/events.html');
+  await waitForClient(page);
+  await expect(page.locator('.vp-doc')).toContainText('getGroupInfo');
+  await expect(page.locator('.vp-doc')).toContainText('unionGroupOpenId');
   await page.goto('guide/identity.html');
   await waitForClient(page);
   await expect(page.locator('.vp-doc')).toContainText('getUserAddresses');
@@ -176,7 +180,7 @@ test('新版本导航、多机器人、数据库和诊断索引', async ({ page,
   await expect(page.locator('.vp-doc')).toContainText('p95UpperMs');
   await page.getByRole('link', { name: '类型索引', exact: true }).click();
   await expect(page.locator('#root-DiagnosticsOptions')).toBeInViewport();
-  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.5.1');
+  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.6.0-rc.1');
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
   ).toBe(false);

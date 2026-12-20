@@ -7,6 +7,7 @@ import type {
   InteractionAckCode,
   QQFileResult,
   QQGroupBotState,
+  QQGroupInfo,
   QQGroupMuteState,
   QQMessagePayload,
   QQSetGroupMemberMutesPayload,
@@ -23,6 +24,7 @@ import type { Clock } from '../core/clock.js';
 import type { TokenManager } from './token.js';
 import { decodeQQResponse, type HttpRuntime } from './http.js';
 import { lifetimeSeconds } from './lifetime.js';
+import { parseQQGroupInfo } from './group-info.js';
 import { parseQQGroupBotState } from './bot-state.js';
 import { parseQQGroupMuteState, validateSetGroupMemberMutesPayload } from './mute.js';
 import { assertKeyboardScene, linkUrl } from '../message/index.js';
@@ -523,6 +525,10 @@ export class HttpQQApi extends QQApi {
     if (!Number.isSafeInteger(code) || code < 0 || code > 5)
       throw new FrameworkError('HANDLER_CONTRACT', 'Invalid interaction code');
     await this.perform('PUT', `/interactions/${segment(id)}`, { ...options, body: { code } }, true);
+  }
+  override async getGroupInfo(groupId: string, options?: RequestOptions): Promise<QQGroupInfo> {
+    const { data } = await this.request('GET', `/v2/groups/${segment(groupId)}/info`, options);
+    return parseQQGroupInfo(data, groupId);
   }
   override async getGroupBotState(
     groupId: string,

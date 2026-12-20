@@ -80,6 +80,15 @@ export function createFixtures(options: Pick<TestOptions, 'respond'>) {
         recv_msg_setting: 'all',
         member_role: 'member',
       });
+    const groupInfo = /^\/v2\/groups\/([^/]+)\/info$/u.exec(url.pathname);
+    if (request.method === 'GET' && groupInfo) {
+      const groupId = decodeURIComponent(groupInfo[1] ?? '');
+      return Response.json({
+        group_openid: groupId,
+        group_name: 'Offline group',
+        group_member_num: 1,
+      });
+    }
     const restrictChat = /^\/v2\/groups\/([^/]+)\/restrict_chat_setting$/u.exec(url.pathname);
     if (restrictChat && (request.method === 'GET' || request.method === 'POST')) {
       const groupId = decodeURIComponent(restrictChat[1] ?? '');

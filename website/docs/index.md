@@ -28,7 +28,7 @@ features:
 
 ## 创建你的第一个机器人
 
-**本手册适用于 dou-bot 2.5.1。** 在应用目录安装此版本即可开始。
+**稳定版为 dou-bot 2.5.1。** 以下命令安装稳定版。当前文档还包含 2.6.0-rc.1 候选功能 [群资料查询](./guide/events.md#查询群基本信息)，试用时请运行 `npm install --save-exact dou-bot@2.6.0-rc.1`。
 
 ```sh
 npm install --save-exact dou-bot@2.5.1

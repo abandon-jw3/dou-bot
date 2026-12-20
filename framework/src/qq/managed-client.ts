@@ -5,6 +5,7 @@ import type {
   ApiRequestOptions,
   ApiResponse,
   BotUser,
+  GroupBasicInfo,
   GroupBotState,
   GroupMemberMuteChange,
   GroupMuteState,
@@ -16,6 +17,7 @@ import type {
   MuteMemberOptions,
   QQFileResult,
   QQGroupBotState,
+  QQGroupInfo,
   QQGroupMuteState,
   QQMessagePayload,
   QQSetGroupMemberMutesPayload,
@@ -37,6 +39,7 @@ import { isRecord } from '../core/utils.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 import { createClientFacade } from './facade.js';
 import { keys } from '../core/config-validation.js';
+import { toGroupBasicInfo } from './group-info.js';
 import { toGroupBotState } from './bot-state.js';
 import {
   checkGroupId,
@@ -251,32 +254,32 @@ class ManagedQQApi extends QQApi {
         options,
       );
     }, input?.signal);
+  #readGroup<T>(
+    groupId: string,
+    input: RequestOptions | undefined,
+    read: (options: RequestOptions) => Promise<T>,
+  ): Promise<T> {
+    return this.#observe(() => {
+      const options = optionsSnapshot(input);
+      const bytes = (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + 128;
+      return this.#run(bytes, (signal) => read({ ...options, signal }), options);
+    }, input?.signal);
+  }
+  override readonly getGroupInfo = (
+    groupId: string,
+    input?: RequestOptions,
+  ): Promise<QQGroupInfo> =>
+    this.#readGroup(groupId, input, (options) => this.#raw.getGroupInfo(groupId, options));
   override readonly getGroupBotState = (
     groupId: string,
     input?: RequestOptions,
   ): Promise<QQGroupBotState> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const bytes = (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + 128;
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.getGroupBotState(groupId, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
+    this.#readGroup(groupId, input, (options) => this.#raw.getGroupBotState(groupId, options));
   override readonly getGroupMuteState = (
     groupId: string,
     input?: RequestOptions,
   ): Promise<QQGroupMuteState> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const bytes = (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + 128;
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.getGroupMuteState(groupId, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
+    this.#readGroup(groupId, input, (options) => this.#raw.getGroupMuteState(groupId, options));
   override readonly setGroupMemberMutes = (
     groupId: string,
     payload: QQSetGroupMemberMutesPayload,
@@ -557,31 +560,35 @@ export class ManagedQQClient extends QQClient {
       );
     }, options?.signal);
   }
-  override getGroupBotState(groupId: string, options?: RequestOptions): Promise<GroupBotState> {
+  private readGroup<T>(
+    groupId: string,
+    options: RequestOptions | undefined,
+    read: (id: string, options: RequestOptions) => Promise<T>,
+  ): Promise<T> {
     return this.observe(() => {
       const checked = checkGroupId(groupId);
       const copied = optionsSnapshot(options);
-      const bytes = Buffer.byteLength(checked) + 128;
       return this.run(
-        bytes,
-        async (signal) =>
-          toGroupBotState(await this.raw.api.getGroupBotState(checked, { ...copied, signal })),
+        Buffer.byteLength(checked) + 128,
+        (signal) => read(checked, { ...copied, signal }),
         copied,
       );
     }, options?.signal);
   }
+  override getGroupInfo(groupId: string, options?: RequestOptions): Promise<GroupBasicInfo> {
+    return this.readGroup(groupId, options, async (id, request) =>
+      toGroupBasicInfo(await this.raw.api.getGroupInfo(id, request)),
+    );
+  }
+  override getGroupBotState(groupId: string, options?: RequestOptions): Promise<GroupBotState> {
+    return this.readGroup(groupId, options, async (id, request) =>
+      toGroupBotState(await this.raw.api.getGroupBotState(id, request)),
+    );
+  }
   override getGroupMuteState(groupId: string, options?: RequestOptions): Promise<GroupMuteState> {
-    return this.observe(() => {
-      const checked = checkGroupId(groupId);
-      const copied = optionsSnapshot(options);
-      const bytes = Buffer.byteLength(checked) + 128;
-      return this.run(
-        bytes,
-        async (signal) =>
-          toGroupMuteState(await this.raw.api.getGroupMuteState(checked, { ...copied, signal })),
-        copied,
-      );
-    }, options?.signal);
+    return this.readGroup(groupId, options, async (id, request) =>
+      toGroupMuteState(await this.raw.api.getGroupMuteState(id, request)),
+    );
   }
   override setGroupMemberMutes(
     groupId: string,

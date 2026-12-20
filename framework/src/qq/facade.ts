@@ -3,6 +3,7 @@ import type {
   ApiRequestOptions,
   ApiResponse,
   BotUser,
+  GroupBasicInfo,
   GroupBotState,
   GroupMemberMuteChange,
   GroupMuteState,
@@ -14,6 +15,7 @@ import type {
   MuteMemberOptions,
   QQFileResult,
   QQGroupBotState,
+  QQGroupInfo,
   QQGroupMuteState,
   QQMessagePayload,
   QQSetGroupMemberMutesPayload,
@@ -101,6 +103,11 @@ class FacadeQQApi extends QQApi {
       (current) => this.#resolve().acknowledgeInteraction(interactionId, code, current),
       options,
     );
+  override readonly getGroupInfo = (
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<QQGroupInfo> =>
+    this.#run((current) => this.#resolve().getGroupInfo(groupId, current), options);
   override readonly getGroupBotState = (
     groupId: string,
     options?: RequestOptions,
@@ -151,6 +158,11 @@ class FacadeQQClient extends QQClient {
     options?: RequestOptions,
   ): Promise<void> =>
     this.#run((current) => this.#resolve().deleteMessage(target, messageId, current), options);
+  override readonly getGroupInfo = (
+    groupId: string,
+    options?: RequestOptions,
+  ): Promise<GroupBasicInfo> =>
+    this.#run((current) => this.#resolve().getGroupInfo(groupId, current), options);
   override readonly getGroupBotState = (
     groupId: string,
     options?: RequestOptions,

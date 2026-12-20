@@ -1140,6 +1140,8 @@ export abstract class QQApi {
     code?: InteractionAckCode,
     options?: RequestOptions,
   ): Promise<void>;
+  /** Fetch group details using this account’s group OpenID. Requires QQ allowlist access. */
+  abstract getGroupInfo(groupId: string, options?: RequestOptions): Promise<QQGroupInfo>;
   abstract getGroupBotState(groupId: string, options?: RequestOptions): Promise<QQGroupBotState>;
   abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<QQGroupMuteState>;
   abstract setGroupMemberMutes(
@@ -1167,6 +1169,8 @@ export abstract class QQClient {
     messageId: string,
     options?: RequestOptions,
   ): Promise<void>;
+  /** Fetch group details using this account’s group OpenID. Requires QQ allowlist access. */
+  abstract getGroupInfo(groupId: string, options?: RequestOptions): Promise<GroupBasicInfo>;
   abstract getGroupBotState(groupId: string, options?: RequestOptions): Promise<GroupBotState>;
   abstract getGroupMuteState(groupId: string, options?: RequestOptions): Promise<GroupMuteState>;
   abstract muteGroupMember(
@@ -1501,6 +1505,32 @@ export interface QQGroupMemberRoleChangeEvent {
     readonly permission: QQGroupBotPermission;
     readonly group_authorized: boolean;
   }[];
+}
+
+/** Fields returned by GET /v2/groups/{group_openid}/info. */
+export interface QQGroupInfo {
+  readonly group_openid: string;
+  readonly group_name: string;
+  readonly group_member_num: number;
+  readonly group_finger_memo?: string;
+  readonly group_class_text?: string;
+  readonly group_tags?: readonly string[];
+  readonly union_group_openid?: string;
+  readonly owner_openid?: string;
+  readonly owner_union_openid?: string;
+}
+
+/** Read-only result of QQClient.getGroupInfo. GroupInfo remains the event identity. */
+export interface GroupBasicInfo {
+  readonly groupOpenId: string;
+  readonly groupName: string;
+  readonly memberCount: number;
+  readonly description?: string;
+  readonly category?: string;
+  readonly tags?: readonly string[];
+  readonly unionGroupOpenId?: string;
+  readonly ownerOpenId?: string;
+  readonly ownerUnionOpenId?: string;
 }
 
 export interface QQGroupBotState {
