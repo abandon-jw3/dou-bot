@@ -180,7 +180,7 @@ test('新版本导航、多机器人、数据库和诊断索引', async ({ page,
   await expect(page.locator('.vp-doc')).toContainText('p95UpperMs');
   await page.getByRole('link', { name: '类型索引', exact: true }).click();
   await expect(page.locator('#root-DiagnosticsOptions')).toBeInViewport();
-  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.6.0-rc.1');
+  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.6.0-rc.3');
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
   ).toBe(false);

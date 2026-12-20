@@ -37,7 +37,7 @@ export interface ActiveJobSpec {
   readonly ttlMs?: number;
   readonly signal?: AbortSignal;
   readonly sendPassive: (claim: PassiveClaim, signal: AbortSignal) => Promise<SendResult>;
-  readonly sendActive: (signal: AbortSignal) => Promise<SendResult>;
+  readonly sendActive: (signal: AbortSignal, commit: () => void) => Promise<SendResult>;
 }
 
 const PRIORITIES: readonly OutboundPriority[] = ['high', 'normal', 'low'];
@@ -112,7 +112,7 @@ interface ActiveJob {
   readonly expiresAt: number;
   readonly signal: AbortSignal | undefined;
   readonly sendPassive: (claim: PassiveClaim, signal: AbortSignal) => Promise<SendResult>;
-  readonly sendActive: (signal: AbortSignal) => Promise<SendResult>;
+  readonly sendActive: (signal: AbortSignal, commit: () => void) => Promise<SendResult>;
   readonly controller: AbortController;
   readonly resolve: (value: ActiveDispatchResult) => void;
   readonly reject: (error: unknown) => void;
@@ -529,18 +529,23 @@ export class ActiveOutboundScheduler {
   private runJob(lane: BotLane, job: ActiveJob, claim?: PassiveClaim): void {
     // Only paced active sends occupy the bot's rate-limited slot.
     const paced = !claim && this.enabled;
-    if (paced) {
-      lane.lastStartAt = this.clock.monotonic();
-      lane.sentStarts.push(lane.lastStartAt);
-      lane.activeRunning = true;
-    }
+    // Reserve the lane while the check runs. Only the handoff to the transport consumes quota.
+    if (paced) lane.activeRunning = true;
+    let started = false;
+    const commit = () => {
+      started = true;
+      if (paced) {
+        lane.lastStartAt = this.clock.monotonic();
+        lane.sentStarts.push(lane.lastStartAt);
+      }
+    };
     job.inFlight = true;
     lane.inFlightJobs.add(job);
     const { signal } = job.controller;
     let pending: Promise<SendResult>;
     try {
       signal.throwIfAborted();
-      pending = claim ? job.sendPassive(claim, signal) : job.sendActive(signal);
+      pending = claim ? job.sendPassive(claim, signal) : job.sendActive(signal, commit);
     } catch (error) {
       pending = Promise.reject(errorOf(error));
     }
@@ -568,7 +573,8 @@ export class ActiveOutboundScheduler {
       },
       (error: unknown) => {
         release();
-        if (!this.retry(lane, job, error, claim)) this.settleJob(job, false, error);
+        const unspent = claim ? claim.release() : !started;
+        if (unspent || !this.retry(lane, job, error, claim)) this.settleJob(job, false, error);
         resume();
       },
     );

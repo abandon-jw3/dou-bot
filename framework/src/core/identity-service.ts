@@ -1,5 +1,5 @@
 import { IdentityService } from '../contracts.js';
-import type { UserAddress, UserInfo, GroupInfo } from '../contracts.js';
+import type { UserAddress, UserInfo, GroupInfo, GroupTarget } from '../contracts.js';
 import type { NormalizedEvent } from '../qq/normalize.js';
 import type { ApplicationSettings } from './runtime-config.js';
 import type { Clock } from './clock.js';
@@ -222,7 +222,8 @@ export class PersistentIdentity extends IdentityService {
     if (o.groupId) {
       const key = groupKey(o.appId, o.groupId);
       const known = this.groups.get(key)?.value;
-      if (o.active !== undefined || (!known?.id && o.groupUnion)) keys.push('g' + key);
+      if (o.active !== undefined || (!known?.id && o.groupUnion) || this.writes.get('g' + key))
+        keys.push('g' + key);
     }
     if (o.userId) {
       const key = userKey({ appId: o.appId, scene: o.scene, openid: o.userId });
@@ -266,7 +267,7 @@ export class PersistentIdentity extends IdentityService {
       if (o.at < profile.at) changes.username = undefined;
       else if (changes.username === profile.name && !refresh) changes.username = undefined;
     }
-    this.members.plan(changes, !!a?.id);
+    this.members.plan(changes, !!a?.id, g?.active ? g.changedAt : undefined);
     if (
       changes.union ||
       changes.groupUnion ||
@@ -504,6 +505,9 @@ export class PersistentIdentity extends IdentityService {
       }),
       ...(groupId ? { group: this.group(appId, groupId) } : {}),
     });
+  }
+  override invalidateGroupActivity(target: GroupTarget) {
+    if (this.enabled && this.settings.domains.has(target.appId)) this.members.resetActivity(target);
   }
   override async getUser(appId: string, scene: UserAddress['scene'], openid: string) {
     if (!this.enabled || !this.settings.domains.has(appId)) return;

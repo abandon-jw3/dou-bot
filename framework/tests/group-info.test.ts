@@ -17,6 +17,40 @@ class GroupDetails {
 @Module({ controllers: [GroupDetails] })
 class Root {}
 
+await test('group info is paced at HTTP egress after a queue backlog', async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const starts: number[] = [];
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'a' }],
+    outbound: { concurrency: 1, queueCapacity: 64 },
+    respond({ url }) {
+      if (!url.pathname.endsWith('/info')) return;
+      const id = url.pathname.split('/')[3];
+      const reply = Response.json({ group_openid: id, group_name: 'test', group_member_num: 1 });
+      if (id === 'hold') {
+        entered.resolve();
+        return gate.promise.then(() => reply);
+      }
+      starts.push(performance.now());
+      return reply;
+    },
+  });
+  t.after(() => {
+    gate.resolve();
+    return h.app.close();
+  });
+  await h.app.start();
+  const client = h.app.bots.get('a').client;
+  const hold = client.getGroupInfo('hold');
+  await entered.promise;
+  const batch = Promise.all(Array.from({ length: 31 }, (_, i) => client.getGroupInfo('g' + i)));
+  gate.resolve();
+  await Promise.all([hold, batch]);
+  assert.equal(starts.length, 31);
+  assert.ok(starts[30]! - starts[0]! >= 1000);
+});
+
 await test('group info uses the current bot and encoded group address, including inside commands', async (t) => {
   const calls: string[] = [];
   const fields = {

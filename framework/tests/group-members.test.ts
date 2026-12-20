@@ -17,7 +17,11 @@ import {
 } from '../src/index.js';
 import type { GroupTarget, MessageContext, QQDispatch, QQEventContext } from '../src/index.js';
 import { Application } from '../src/core/application.js';
-import { groupMembersSettings } from '../src/core/group-members.js';
+import {
+  groupMembersSettings,
+  AddressWrites,
+  PersistentGroupMembers,
+} from '../src/core/group-members.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { MemoryPersistence } from '../src/testing/memory-persistence.js';
 import { createMultiTestApplication } from '../src/testing/index.js';
@@ -25,6 +29,33 @@ import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+await test('pruning coalesces elapsed periods and drain waits for the latest cutoff', async () => {
+  const clock = new FakeClock();
+  const storage = new MemoryPersistence();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const calls: number[] = [];
+  storage.pruneGroupMembers = async (cutoff) => {
+    calls.push(cutoff);
+    await promise;
+    return 0;
+  };
+  const members = new PersistentGroupMembers(
+    storage,
+    groupMembersSettings({ ttlMs: 300, pruneIntervalMs: 60, refreshIntervalMs: 60 }),
+    () => true,
+    () => assert.fail(),
+    new AddressWrites(),
+    clock,
+  );
+  const initial = clock.wallTime();
+  for (const step of [60, 60, 300]) {
+    await clock.advance(step);
+    await members.observe('app', 'g', 'u');
+  }
+  resolve();
+  await members.drain();
+  assert.deepEqual(calls, [initial - 240, initial + 120]);
+});
 const code = (name: string) => (error: unknown) =>
   error instanceof FrameworkError && error.code === name;
 

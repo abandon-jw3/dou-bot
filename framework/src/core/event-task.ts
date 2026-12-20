@@ -420,11 +420,13 @@ export class EventTask {
         }
         if (event.kind !== 'message' || !scope)
           throw new FrameworkError('INVALID_STATE', 'Interaction IDs cannot be message references');
-        const reference = { messageId: event.messageId, sequence: ++scope.sequence };
+        scope.reserved++;
         const waiting = this.observer?.start('reply.wait', this.diagnosticContext, signal);
         const result = scope.tail.then(() => {
+          scope.reserved--;
           waiting?.end();
           signal.throwIfAborted();
+          const reference = { messageId: event.messageId, sequence: ++scope.sequence };
           return this.client.sendPreparedMessage(target, message, { signal, reply: reference });
         });
         scope.tail = result.then(

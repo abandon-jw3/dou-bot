@@ -93,17 +93,19 @@ export function isPassiveReplyRejection(error: unknown): boolean {
 
 export interface ReplyScope {
   sequence: number;
+  reserved: number;
   tail: Promise<void>;
   references: number;
   expiresAt: number;
 }
 export function createReplyScope(): ReplyScope {
-  return { sequence: 0, tail: Promise.resolve(), references: 0, expiresAt: Infinity };
+  return { sequence: 0, reserved: 0, tail: Promise.resolve(), references: 0, expiresAt: Infinity };
 }
 
 export interface PassiveClaim {
   readonly messageId: string;
-  readonly sequence: number;
+  commit(): number;
+  release(): boolean;
   readonly scope: ReplyScope;
   invalidate(): void;
 }
@@ -200,13 +202,26 @@ export class PassiveWindowStore {
       entry.scope.references > 0
         ? Math.max(0, this.settings.maxRepliesPerMessage - 1)
         : this.settings.maxRepliesPerMessage;
-    if (entry.scope.sequence >= cap) return undefined;
+    if (entry.scope.sequence + entry.scope.reserved >= cap) return undefined;
     this.groups.delete(groupId);
     this.groups.set(groupId, entry);
-    const sequence = ++entry.scope.sequence;
+    entry.scope.reserved++;
+    let pending = true;
     return {
       messageId: entry.messageId,
-      sequence,
+      commit: () => {
+        if (!pending) throw new Error('Reply reservation already settled');
+        pending = false;
+        entry.scope.reserved--;
+        return ++entry.scope.sequence;
+      },
+      release: () => {
+        if (!pending) return false;
+        pending = false;
+        entry.scope.reserved--;
+        if (this.groups.get(groupId) === entry) this.onWindowOpened(groupId);
+        return true;
+      },
       scope: entry.scope,
       invalidate: () => this.invalidate(groupId, entry.messageId),
     };

@@ -1,4 +1,8 @@
 import type {
+  Awaitable,
+  BotTarget,
+  BroadcastDelivery,
+  MessageInput,
   OutboundOptions,
   OutboundPriority,
   PassiveReuseMode,
@@ -30,6 +34,11 @@ export interface ResolvedOutboundSettings {
 }
 
 export interface PreparedSendOptions {
+  readonly beforeSend?: (
+    delivery: BroadcastDelivery,
+    signal: AbortSignal,
+    target: Readonly<BotTarget>,
+  ) => Awaitable<boolean | MessageInput>;
   readonly priority: OutboundPriority;
   readonly lane: OutboundLanePriority;
   readonly reply: ReplyReference | undefined;

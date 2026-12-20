@@ -2,7 +2,7 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
-**当前源码为 2.6.0-rc.1，正式版为 2.5.1。** 可用 `npm install --save-exact dou-bot@2.6.0-rc.1` 试用群资料查询。见[统一身份](docs/command-parameters.md)和[框架库 v3 及成员退群规则](docs/database.md#发言退群与显示名)。
+**当前源码为本地候选版 2.6.0-rc.3，正式版为 2.5.1。** 可用 `npm install --save-exact dou-bot@2.6.0-rc.1` 试用群资料查询。见[统一身份](docs/command-parameters.md)和[框架库 v3 及成员退群规则](docs/database.md#发言退群与显示名)。
 
 ## 功能
 

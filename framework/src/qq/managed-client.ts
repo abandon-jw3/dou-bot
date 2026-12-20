@@ -31,11 +31,12 @@ import type { ResolvedOptions } from '../core/config.js';
 import { OutboundQueue, prepareSendOptions } from '../core/outbound.js';
 import type { OutboundLanePriority, PreparedSendOptions } from '../core/outbound.js';
 import type { ActiveDispatchResult, ActiveOutboundScheduler } from '../core/active-scheduler.js';
+import type { PassiveClaim } from '../core/passive-window.js';
 import type { Clock } from '../core/clock.js';
 import { errorOf, FrameworkError } from '../core/errors.js';
 import { copyTarget, prepareMessage } from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
-import { isRecord } from '../core/utils.js';
+import { bounded, isRecord } from '../core/utils.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 import { createClientFacade } from './facade.js';
 import { keys } from '../core/config-validation.js';
@@ -463,6 +464,54 @@ export class ManagedQQClient extends QQClient {
       }
     };
 
+    const expiresAt = this.clock.monotonic() + (controls.ttlMs ?? Infinity);
+    const deliver = async (signal: AbortSignal, reservation: PassiveClaim | (() => void)) => {
+      let payload = message;
+      if (controls.beforeSend) {
+        signal.throwIfAborted();
+        const now = this.clock.monotonic();
+        if (now >= expiresAt) throw new FrameworkError('BROADCAST_EXPIRED', 'Broadcast expired');
+        const deadline = new AbortController();
+        const checkSignal = AbortSignal.any([signal, deadline.signal]);
+        const address = Object.freeze({ ...target, appId: this.config.appId });
+        const decision = await bounded(
+          Promise.resolve(
+            controls.beforeSend(
+              typeof reservation === 'function' ? 'active' : 'passive',
+              checkSignal,
+              address,
+            ),
+          ),
+          Math.min(expiresAt, now + this.config.api.requestTimeoutMs),
+          signal,
+          this.clock,
+          () => {
+            const error = new FrameworkError('BROADCAST_EXPIRED', 'Broadcast check timed out');
+            deadline.abort(error);
+            return error;
+          },
+        );
+        signal.throwIfAborted();
+        if (decision === false)
+          throw new DOMException('Broadcast cancelled before delivery', 'AbortError');
+        if (decision !== true) {
+          payload = prepareMessage(decision, this.config.api.maxUploadBytes);
+          if (payload.bytes > message.bytes)
+            throw new FrameworkError('RESOURCE_LIMIT', 'Replacement exceeds reserved message size');
+        }
+      }
+      signal.throwIfAborted();
+      const reference =
+        typeof reservation === 'function'
+          ? undefined
+          : { messageId: reservation.messageId, sequence: reservation.commit() };
+      if (typeof reservation === 'function') reservation();
+      return this.raw.sendPreparedMessage(target, payload, {
+        ...requestOptions,
+        ...(reference ? { reply: reference } : {}),
+        signal,
+      });
+    };
     return this.activeScheduler.enqueue({
       appId: this.config.appId,
       ...(target.scene === 'group' ? { groupId: target.groupId } : {}),
@@ -472,18 +521,12 @@ export class ManagedQQClient extends QQClient {
       ...(controls.ttlMs === undefined ? {} : { ttlMs: controls.ttlMs }),
       ...(callerSignal === undefined ? {} : { signal: callerSignal }),
       sendPassive: (claim, signal) => {
-        const reference = { messageId: claim.messageId, sequence: claim.sequence };
         const sent = claim.scope.tail.then(() => {
           signal.throwIfAborted();
           return withObserver(signal, () =>
             this.run(
               message.bytes,
-              (runSignal) =>
-                this.raw.sendPreparedMessage(target, message, {
-                  ...requestOptions,
-                  reply: reference,
-                  signal: runSignal,
-                }),
+              (runSignal) => deliver(runSignal, claim),
               { ...requestOptions, signal },
               controls.priority,
               effectiveAdmitted,
@@ -496,15 +539,11 @@ export class ManagedQQClient extends QQClient {
         );
         return sent;
       },
-      sendActive: (signal) =>
+      sendActive: (signal, commit) =>
         withObserver(signal, () =>
           this.run(
             message.bytes,
-            (runSignal) =>
-              this.raw.sendPreparedMessage(target, message, {
-                ...requestOptions,
-                signal: runSignal,
-              }),
+            (runSignal) => deliver(runSignal, commit),
             { ...requestOptions, signal },
             controls.priority,
             effectiveAdmitted,

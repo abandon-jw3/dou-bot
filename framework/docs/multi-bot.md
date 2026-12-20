@@ -105,7 +105,7 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 后三行字段可能缺失。返回的群 OpenID 必须匹配请求，群名和人数必须有效，否则抛出 `FrameworkError`（`PROTOCOL`）。查询不更新身份映射、群路由或事件里的 `GroupInfo`。展示时只使用需要的字段，群主标识请留在服务端。
 
-[QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号。批量查询时由应用控制频率和缓存周期。
+[QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号。SDK 在 HTTP 请求发起前按账号控制群资料查询间隔，应用负责控制并发、缓存和失败退避。
 
 ## 监听群设置变更
 
@@ -146,6 +146,8 @@ async function describeGroup(ctx: GroupMessageContext) {
 HTTP 失败或正文包含非零业务码时，普通 API 和令牌请求都会抛出 `QQApiError`。框架错误分类是 `error.code === 'QQ_API'`，QQ 平台码从 `error.qqCode` 读取，可能是数字或字符串。当前源码优先采用非零 `err_code`，否则检查 `code`。数值 0 和字符串 `'0'` 都表示该字段未报错。追踪标识 `error.traceId` 优先取 `X-Tps-Trace-Id` 响应头，再取正文 `trace_id`。这些字段均可能缺失。
 
 广播要逐项检查 `onItemResult` 或结果中的 `failures`。收到 `40034105` 时先暂停对应账号和群的发送，核实权限。不要因为一次失败永久删除订阅，也不要自动重放结果不明的写请求。
+
+本地候选版 2.6.0-rc.3 的 `beforeSend(recipient, delivery, signal, target)` 在排队结束、每次实际发送尝试前执行。复核使用已确定账号的只读目标 `target`。可异步核实资格，过期或停止时 `signal` 会取消。复核未通过不会扣除本地额度。返回 `false` 只取消当前收件人，返回 `true` 沿用消息，也可返回不超过原消息预留字节数的新消息。抛错时本次不发。检查占用出站槽位，请使用短查询，避免在回调里等待同一出站队列。已发出的请求无法撤回。
 
 ## 群归属选择
 

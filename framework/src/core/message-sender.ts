@@ -36,7 +36,7 @@ function validateSendTarget(input: unknown): SendTarget {
   if (copied.appId !== undefined) addressId(copied.appId);
   else if (copied.scene !== 'group')
     throw new FrameworkError('HANDLER_CONTRACT', 'Private sending requires appId');
-  return copied;
+  return Object.freeze(copied);
 }
 
 function extractBroadcastTarget(recipient: unknown): SendTarget {
@@ -101,7 +101,7 @@ export class Sender extends MessageSender {
       const { appId } = address;
       onResolvedAppId(appId);
       return this.client(appId)
-        .sendManaged(address, message, send, accepted)
+        .sendManaged(Object.freeze({ ...address }), message, send, accepted)
         .then((dispatched) => ({ ...dispatched, appId }));
     };
     if (target.appId !== undefined) return dispatch(target, admitted);
@@ -207,11 +207,13 @@ export class Sender extends MessageSender {
         throw new FrameworkError('HANDLER_CONTRACT', 'Broadcast options must be an object');
       keys(
         rawOptions,
-        ['priority', 'passive', 'ttlMs', 'signal', 'onItemResult'],
+        ['priority', 'passive', 'ttlMs', 'signal', 'onItemResult', 'beforeSend'],
         'broadcast options',
         'HANDLER_CONTRACT',
       );
-      const { onItemResult, ...delivery } = options;
+      const { onItemResult, beforeSend, ...delivery } = options;
+      if (beforeSend !== undefined && typeof beforeSend !== 'function')
+        throw new FrameworkError('HANDLER_CONTRACT', 'beforeSend must be a function');
       const { signal } = delivery;
       if (signal !== undefined && !(signal instanceof AbortSignal))
         throw new FrameworkError('HANDLER_CONTRACT', 'Broadcast signal must be an AbortSignal');
@@ -266,6 +268,8 @@ export class Sender extends MessageSender {
 
       const tasks = items.map(async (recipient, index) => {
         const target = targets[index]!;
+        const nested = 'target' in recipient;
+        const snapshot = beforeSend ? { ...recipient } : undefined;
         let resolvedAppId: string | undefined = target.appId;
         try {
           signal?.throwIfAborted();
@@ -273,7 +277,17 @@ export class Sender extends MessageSender {
           const dispatched = await this.dispatchPrepared(
             target,
             prepared,
-            sendOptions,
+            beforeSend
+              ? {
+                  ...sendOptions,
+                  beforeSend: (mode, current, resolved) => {
+                    const entry = Object.freeze(
+                      nested ? { ...snapshot, target: resolved } : { ...snapshot, ...resolved },
+                    ) as Readonly<T>;
+                    return beforeSend(entry, mode, current, resolved);
+                  },
+                }
+              : sendOptions,
             admitted,
             (appId) => {
               resolvedAppId = appId;

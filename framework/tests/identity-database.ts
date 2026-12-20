@@ -86,6 +86,26 @@ export async function identityDatabase(database: DatabaseOptions) {
     assert.equal((await ids.getUserAddresses(user.identityId)).length, 9);
     assert.equal((await ids.getGroupAddresses(group.identityId)).length, 9);
     await app.get(GroupRoutes).bind(target);
+    ids.invalidateGroupActivity(target);
+    await emit(0, 'GROUP_MESSAGE_CREATE', {
+      timestamp: start + 100,
+      content: 'observed',
+      author: { member_openid: 'u0' },
+    });
+    assert.equal((await app.get(GroupMembers).get(target, 'u0'))?.lastActiveAt, start + 100);
+    // Do not throttle the first observation after a gap in bot membership.
+    await emit(8, 'GROUP_DEL_ROBOT', { timestamp: start + 200 });
+    await emit(8, 'GROUP_ADD_ROBOT', { timestamp: start + 400 });
+    await emit(8, 'GROUP_MESSAGE_CREATE', {
+      content: 'fresh',
+      timestamp: start + 600,
+      author: { member_openid: 'u8' },
+    });
+    assert.equal(
+      (await app.get(GroupMembers).get({ appId: 'a8', scene: 'group', groupId: 'g8' }, 'u8'))
+        ?.lastActiveAt,
+      start + 600,
+    );
     await app.close();
     await assert.rejects(open('reassigned'), /domain/iu);
     app = await open('shared', 1);

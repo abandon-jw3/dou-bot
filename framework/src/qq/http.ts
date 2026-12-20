@@ -43,6 +43,7 @@ export function decodeQQResponse(response: Response, text: string) {
 
 export type FetchPort = typeof globalThis.fetch;
 export class HttpRuntime {
+  private nextGroupInfo = 0;
   private state: 'open' | 'draining' | 'closed' = 'open';
   private readonly requests = new Set<AbortController>();
   private readonly waiters = new Set<() => void>();
@@ -92,6 +93,27 @@ export class HttpRuntime {
     this.requests.add(controller);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
+      // A backlog or token refresh can bunch up calls admitted at different times.
+      // Pace at the last synchronous boundary before fetch, independently for each account.
+      if (init.method === 'GET' && /^\/v2\/groups\/[^/]+\/info$/u.test(new URL(url).pathname)) {
+        for (;;) {
+          signal.throwIfAborted();
+          const now = this.clock.monotonic();
+          if (now >= deadline) throw httpTimeoutError();
+          const delay = this.nextGroupInfo - now;
+          if (delay <= 0) {
+            this.nextGroupInfo = now + 40;
+            break;
+          }
+          const { promise, resolve } = Promise.withResolvers<void>();
+          const timer = this.clock.timeout(resolve, Math.ceil(delay));
+          try {
+            await bounded(promise, deadline, signal, this.clock, httpTimeoutError);
+          } finally {
+            timer.cancel();
+          }
+        }
+      }
       const response = await bounded(
         this.fetcher(url, { ...init, redirect: 'manual', signal }),
         deadline,

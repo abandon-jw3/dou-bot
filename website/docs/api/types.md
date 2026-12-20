@@ -485,6 +485,13 @@ export type BroadcastMessage<T extends BroadcastTargetInput> =
 
 ```ts
 export interface BroadcastOptions<T extends BroadcastTargetInput = BroadcastTargetInput> {
+  /** After queueing, check each attempt. Return false to cancel, true to keep, or a replacement within the reserved size. */
+  readonly beforeSend?: (
+    recipient: Readonly<T>,
+    delivery: BroadcastDelivery,
+    signal: AbortSignal,
+    target: Readonly<BotTarget>,
+  ) => Awaitable<boolean | MessageInput>;
   readonly priority?: OutboundPriority;
   readonly passive?: PassiveReuseMode;
   readonly ttlMs?: number;
@@ -1462,6 +1469,8 @@ export interface IdentityOptions {
 
 ```ts
 export declare abstract class IdentityService {
+  /** Reset activity write throttling after an externally confirmed gap. Does not create activity. */
+  abstract invalidateGroupActivity(target: GroupTarget): void;
   abstract getUser(
     appId: string,
     scene: 'group' | 'private',

@@ -117,6 +117,7 @@ function resolveListOptions(options?: GroupMemberListOptions): {
 export const memberKey = (app: string, group: string, user: string) =>
   [app, group, user].join('\0');
 interface SyncedEntry {
+  needsRefresh?: boolean;
   member: GroupMember | undefined;
   syncedAt: number;
   activeAt: number;
@@ -150,6 +151,7 @@ export class PersistentGroupMembers extends GroupMembers {
   private readonly removing = new Map<string, number>();
   private nextPruneAt: number;
   private pruning: Promise<void> | undefined;
+  private pendingCutoff: number | undefined;
 
   constructor(
     private readonly store: Persistence,
@@ -209,8 +211,16 @@ export class PersistentGroupMembers extends GroupMembers {
     const key = memberKey(appId, groupId, userId);
     if (this.removing.has(key) || this.cached(key)) return;
     const member = await this.get({ appId, scene: 'group', groupId }, userId);
-    if (!this.writes.get('m' + key) && !this.removing.has(key) && !this.cached(key))
+    if (!this.writes.get('m' + key) && !this.removing.has(key) && !this.cached(key)) {
       this.remember(key, member);
+      // A lookup (including after restart) is not a locally observed message.
+      this.synced.get(key)!.needsRefresh = true;
+    }
+  }
+  resetActivity(target: GroupTarget) {
+    assertGroupTarget(target);
+    const prefix = memberKey(target.appId, target.groupId, '');
+    for (const [key, entry] of this.synced) if (key.startsWith(prefix)) entry.needsRefresh = true;
   }
   pendingDeparture(o: Observation) {
     const key = this.key(o);
@@ -224,7 +234,7 @@ export class PersistentGroupMembers extends GroupMembers {
     this.removing.set(key, o.at);
   }
   /** Last activity and the last explicit card have independent source times. */
-  plan(o: Observation, knownUser = false) {
+  plan(o: Observation, knownUser = false, joinedAt?: number) {
     const key = this.key(o);
     if (!key) return;
     const entry = this.synced.get(key);
@@ -249,6 +259,14 @@ export class PersistentGroupMembers extends GroupMembers {
     if (!fresh?.member) return;
     if (o.at < fresh.cardAt) o.nickname = undefined;
     o.activityAt = Math.max(o.at, fresh.activeAt);
+    // The first fresh activity after a bot rejoins must survive a restart even
+    // when the card is unchanged. A missing group cache entry needs a DB read.
+    if (
+      fresh.needsRefresh ||
+      joinedAt === undefined ||
+      (fresh.member.lastActiveAt <= joinedAt && o.at > joinedAt)
+    )
+      return;
     if (o.nickname !== undefined && o.nickname !== (fresh.member.memberNickname ?? null)) return;
     if (!knownUser && o.username && !o.union && o.username !== fresh.member.username) return;
     if (!this.settings.refreshIntervalMs) return;
@@ -288,23 +306,29 @@ export class PersistentGroupMembers extends GroupMembers {
   private maybePrune(): void {
     if (this.settings.pruneIntervalMs <= 0) return;
     const nowMono = this.clock.monotonic();
-    if (nowMono < this.nextPruneAt || this.pruning) return;
+    if (nowMono < this.nextPruneAt) return;
     this.nextPruneAt = nowMono + this.settings.pruneIntervalMs;
     for (const [key, entry] of this.synced) {
       if (nowMono - entry.syncedAt >= this.settings.ttlMs) this.synced.delete(key);
     }
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
     for (const [key, at] of this.removing) if (at < cutoff) this.removing.delete(key);
-    const task = this.store
-      .pruneGroupMembers(cutoff)
-      .then(
-        () => {},
-        (error: unknown) => this.reportPruneError(error),
-      )
-      .finally(() => {
-        if (this.pruning === task) this.pruning = undefined;
-      });
-    this.pruning = task;
+    this.pendingCutoff = Math.max(cutoff, this.pendingCutoff ?? cutoff);
+    this.pruning ??= this.pruneDue();
+  }
+
+  private async pruneDue() {
+    try {
+      while (this.pendingCutoff !== undefined) {
+        const cutoff = this.pendingCutoff;
+        this.pendingCutoff = undefined;
+        await this.store
+          .pruneGroupMembers(cutoff)
+          .catch((error: unknown) => this.reportPruneError(error));
+      }
+    } finally {
+      this.pruning = undefined;
+    }
   }
 
   // The v2-compatible driver shares the cache, ordering and pruning without accessing identity columns.
@@ -406,6 +430,7 @@ export class PersistentGroupMembers extends GroupMembers {
   clear(): void {
     this.synced.clear();
     this.removing.clear();
+    this.pendingCutoff = undefined;
     this.pruning = undefined;
   }
 }
