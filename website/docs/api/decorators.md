@@ -13,7 +13,7 @@
 | 限制访问   | [UseGuards](#useguards)、[GroupOnly](#grouponly)、[PrivateOnly](#privateonly)、[UsersOnly](#usersonly)、[GroupRoles](#grouproles)、[GroupManagersOnly](#groupmanagersonly) |
 | 限制频率   | [Cooldown](#cooldown)                                                                                                                                                      |
 
-准备业务数据用 [UseMiddleware](#usemiddleware)，读取数据用 [ContextValue](#contextvalue) 或 ctx.state.get。
+准备业务数据用 [UseMiddleware](#usemiddleware)，定义键用 [createContextKey](#createcontextkey)，读取数据用 [ContextValue](#contextvalue) 或 ctx.state.get；代码内手动筛选附件可用 [selectAttachments](#selectattachments)。
 
 处理器参数只能声明一个来源。完整运行示例见 [示例目录](../examples/hello.md)。
 
@@ -95,7 +95,7 @@ Attachments(options?: AttachmentOptions): ParameterDecorator
 - 用于 Command、OnAttachment 参数；分别选择当前消息全部附件或本处理器匹配集合。
 - 选项为 name、description、minCount、maxCount；默认最少 0 个、无上限。
 - 数量边界须为非负安全整数且上限不小于下限；校验失败不占冷却。
-- 每个参数获得浅冻结副本，保留顺序和重复项，不消费文字。
+- 每个参数获得浅冻结副本，保留顺序和重复项，不消费文字；在处理器或 prompt 回复中手动筛选附件可使用 [selectAttachments](#selectattachments)。
 
 [用法与示例](../guide/attachments.md)。
 
@@ -121,8 +121,8 @@ User(): ParameterDecorator
 ```
 
 - 用于 Command、OnButton、OnAttachment 参数，无配置项。
-- 注入冻结的 UserInfo：id，以及当前消息提供的可选 username、bot、memberRole。
-- 不查询额外资料；按钮只提供用户 ID。
+- 注入冻结的 UserInfo：包含 `id`，以及可选的 `identityId`、`displayName`、`username`、`memberNickname`、`avatar`、`unionOpenId`、`bot`、`memberRole`。
+- 不向 QQ 平台查询额外资料：关闭统一身份时仅从当前事件提取（群消息仍可提供 `memberNickname`、`avatar`、`unionOpenId` 等字段，按钮仅提供用户 `id`）；开启统一身份（`identity.enabled: true`）后，按钮事件也会查询本地身份缓存/数据库并补齐 `identityId`、`unionOpenId`、`username`、`memberNickname` 与 `displayName`。
 
 [用法与示例](../guide/identity.md)。
 
@@ -148,7 +148,8 @@ Group(): ParameterDecorator
 ```
 
 - 用于 Command、OnButton、OnAttachment 参数，无配置项。
-- 群聊注入冻结的 GroupInfo（仅 id），私聊为 undefined；不查询群名或成员列表。
+- 群聊注入冻结的 GroupInfo：包含 `id`，以及可用的可选 `unionOpenId` 与 `identityId`；私聊为 undefined。
+- 关闭统一身份时，群消息与按钮携带 `union_group_openid` 仍会提供 `unionOpenId`；开启统一身份后按本地已确认映射补齐 `identityId` 与 `unionOpenId`。不向 QQ 平台查询群名或成员列表。
 
 [用法与示例](../guide/identity.md)。
 
@@ -341,7 +342,7 @@ UseMiddleware(...middlewares: readonly InjectionToken<ContextMiddleware>[]): Cla
 ContextValue<T>(key: ContextKey<T>): ParameterDecorator
 ```
 
-- 用于 Command、OnButton、OnAttachment，直接注入 Key 对应的完整值。
+- 用于 Command、OnButton、OnAttachment，直接注入 Key（由 [createContextKey](#createcontextkey) 创建）对应的完整值。
 - 在其他参数通过后读取，冷却之前完成；同 Key 共享加载结果。
 - 不消费输入、不进入帮助，不处理业务默认值或字段选择。
 
@@ -444,3 +445,29 @@ Cooldown(options: CooldownOptions): MethodDecorator
 - Guard 与参数通过后才占用，业务失败不退还；命令别名共享冷却。
 
 [用法与示例](../guide/guards.md#命令冷却)。
+
+## 配套辅助函数
+
+### createContextKey {#createcontextkey}
+
+创建用于上下文中间件与 `@ContextValue` 的类型安全键。
+
+```ts
+createContextKey<T>(name: string): ContextKey<T>
+```
+
+- `name` 必须为非空单行字符串（不含控制字符及 `\u2028`/`\u2029`），否则抛 `CONFIG`。
+- 返回冻结的不透明键对象，按对象引用区分，同名键不会冲突。
+- 配合中间件 `ctx.state.set` / `ctx.state.provide`、`ctx.state.get` 以及 [@ContextValue](#contextvalue) 使用；详见 [上下文中间件](../guide/context.md)。
+
+### selectAttachments {#selectattachments}
+
+按类别与数量同步筛选归一化后的附件数组（适用于 `ctx.attachments`、`ctx.reference?.attachments` 或 `prompt()` 收到的消息）。
+
+```ts
+selectAttachments(attachments: readonly Attachment[], options?: AttachmentSelectionOptions): AttachmentSelectionResult
+```
+
+- `options` 可配置 `kind`（`'all' | 'image' | 'video' | 'audio' | 'file'`，默认 `'all'`；`'voice'` 归为 `'audio'`，泛化 MIME 如 `image/*` 不匹配具体类别）、`minCount`（默认 `0`）和 `maxCount`（默认无上限）。
+- 不等待网络、不发送消息、不主动上报错误；参数或附件对象不符合规范时抛 `HANDLER_CONTRACT`。
+- 返回冻结的 `{ status: 'valid', attachments }` 或 `{ status: 'invalid', reason: 'too-few' | 'too-many', count, limit }`；详见 [附件指南](../guide/attachments.md)。

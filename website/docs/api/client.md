@@ -8,6 +8,17 @@
 ## MessageSender / GroupRoutes
 
 - `sender.sendMessage(target, message, options?)` 返回 `Promise<SendResult>`。
+- `sender.broadcast<T>(recipients, message, options?)` 批量发送并返回 `Promise<BroadcastResult>`：
+  - `recipients` 为只读数组，元素为 `SendTarget`（`BotTarget` 或 `{ scene: 'group', groupId }`）或包含 `target: SendTarget` 的对象（可附带业务字段）。
+  - `message` 可为固定 `MessageInput` 或 `(recipient: T) => MessageInput` 工厂函数。
+  - `options`（`BroadcastOptions<T>`）支持：
+    - `priority`：`OutboundPriority`（`'high' | 'normal' | 'low'`，默认 `'normal'`）。
+    - `passive`：`PassiveReuseMode`（`'prefer' | 'never' | 'only'`，默认 `'prefer'`，控制群发自动复用被动回复窗口）。
+    - `ttlMs`：正整数毫秒有效期；排队或发送前超时将报 `BROADCAST_EXPIRED` 并计入 `expired`。
+    - `signal`：`AbortSignal`，中止后未发项计入 `cancelled`。
+    - `beforeSend(recipient, delivery, signal, target)`：出队后、真正发送前回调（受 `ttlMs` 与请求超时共同约束，超时报 `BROADCAST_EXPIRED`）；返回 `false` 取消该项（计入 `cancelled`），返回 `true` 原样发送，或返回字节数不超过预留大小的替换 `MessageInput`（超限报 `RESOURCE_LIMIT`）。
+    - `onItemResult(result)`：每项完成时回调 `BroadcastItemResult<T>`（`status: 'sent'` 含 `delivery` 与 `result`，`failed`/`expired`/`cancelled` 含 `error`）；回调自身异常会上报错误通道，不中断整批广播。
+  - 返回 `BroadcastResult`：`{ total, sent, sentPassive, sentActive, failed, expired, cancelled, failures }`，其中 `failures` 按 `index` 升序包含每条失败/过期/取消明细（`BroadcastFailure`）。单项失败不会拒绝 `broadcast()` 返回的 Promise，需检查汇总或 `onItemResult`；参数非法或应用正在关闭时拒绝 Promise。
 - 私聊目标必须包含 appId；群目标可按持久化归属解析。
 - GroupRoutes 提供 list(groupId)、resolve(groupId)、bind(target)、unbind(groupId)。
 - 无归属/归属歧义分别报 ROUTE_NOT_FOUND / ROUTE_AMBIGUOUS；账号不可用报 BOT_UNAVAILABLE。
@@ -21,13 +32,16 @@
 | sendMessage(target, message, options?)            | MessageTarget、MessageInput、SendOptions          | Promise&lt;SendResult&gt;     |
 | uploadImage(target, source, options?)             | 目标、URL 或 Uint8Array、RequestOptions           | Promise&lt;UploadedImage&gt;  |
 | deleteMessage(target, messageId, options?)        | 目标、消息 ID、RequestOptions                     | Promise&lt;void&gt;           |
+| getGroupInfo(groupId, options?)                   | 群 OpenID、RequestOptions                         | Promise&lt;GroupBasicInfo&gt; |
+| getGroupBotState(groupId, options?)               | 群 OpenID、RequestOptions                         | Promise&lt;GroupBotState&gt;  |
 | getGroupMuteState(groupId, options?)              | 群 OpenID、RequestOptions                         | Promise&lt;GroupMuteState&gt; |
 | muteGroupMember(groupId, userId, until, options?) | 群/成员 OpenID、MuteExpiration、MuteMemberOptions | Promise&lt;void&gt;           |
 | unmuteGroupMember(groupId, userId, options?)      | 群/成员 OpenID、RequestOptions                    | Promise&lt;void&gt;           |
 | setGroupMemberMutes(groupId, changes, options?)   | 群 OpenID、GroupMemberMuteChange[]（1～20 项）    | Promise&lt;void&gt;           |
 | api                                               | 只读 QQApi                                        | 底层客户端                    |
 
-- 使用前明确账号、目标和平台权限，主动发送仍受平台限制；群禁言接口要求机器人具备该群管理员身份，`until` 支持毫秒数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳（上限 30 天，仅可操作普通群成员，更新已生效禁言传 `{ op: 'update' }`）。
+- 使用前明确账号、目标和平台权限，主动发送仍受平台限制；`getGroupInfo` 需要开放平台白名单权限，框架底层对该接口按账号独立执行 40ms 间隔的 FIFO 节流（约 25 QPS，等待耗时计入调用方 `timeoutMs` 与 `signal`）；`getGroupBotState` 查询机器人在群内的状态（角色、入群时间、主动消息开关与收消息范围）。
+- 群禁言接口要求机器人具备该群管理员身份，`until` 支持毫秒数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳（上限 30 天，仅可操作普通群成员，更新已生效禁言传 `{ op: 'update' }`）。
 - 以下示例通过 `BotManager` 选择来源账号。群管理员发送 `/mute @成员 15m` 时，请使用 QQ 的提及功能。示例核对 `ctx.mentions`，仅操作可确认身份的一名普通成员。禁言成功后直接反馈，另需统计人数时单独查询 `getGroupMuteState`。
 
 <<< @/../examples/client/app.module.ts
@@ -45,10 +59,12 @@
 | deleteGroupMessage(groupId, messageId, options?)       | 群 OpenID、消息 ID                          | Promise&lt;void&gt;             |
 | deletePrivateMessage(userId, messageId, options?)      | 用户 OpenID、消息 ID                        | Promise&lt;void&gt;             |
 | acknowledgeInteraction(interactionId, code?, options?) | 交互 ID、InteractionAckCode（0～5，默认 0） | Promise&lt;void&gt;             |
+| getGroupInfo(groupId, options?)                        | 群 OpenID                                   | Promise&lt;QQGroupInfo&gt;      |
+| getGroupBotState(groupId, options?)                    | 群 OpenID                                   | Promise&lt;QQGroupBotState&gt;  |
 | getGroupMuteState(groupId, options?)                   | 群 OpenID                                   | Promise&lt;QQGroupMuteState&gt; |
 | setGroupMemberMutes(groupId, payload, options?)        | 群 OpenID、QQSetGroupMemberMutesPayload     | Promise&lt;void&gt;             |
 
-- 未另行说明的 options 均为 RequestOptions。
+- 未另行说明的 options 均为 RequestOptions；`getGroupInfo` 底层与 `QQClient.getGroupInfo` 共用按账号独立的 40ms 间隔 FIFO 节流。
 - 原始 QQ payload 与高层 MessageInput 不同；优先使用消息助手和 QQClient，确有协议需求时再使用具名底层端点。
 
 ## 通用 request

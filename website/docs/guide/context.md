@@ -33,7 +33,7 @@
 - 顺序：应用全局配置 → 模块配置 → 模块类 → 控制器类 → 方法；规则不自动去重。
 - 模块只覆盖自己的 controllers，不传播到 imports。
 - 支持 Command、OnButton、OnAttachment；原始 On 不执行中间件。
-- 中间件只准备数据；权限判断用 Guard，消息回复放在处理器中；统一异常转换使用 `AppOptions.onHandlerError`。
+- 中间件只准备数据；权限判断用 Guard，消息回复放在处理器中；统一异常转换使用 `AppOptions.onHandlerError`（不拦截 `PARAMETER_PARSE` 输入错误与 `@On` 观察者，已通过 `ctx.reply()`/`ctx.prompt()` 回复后不再发送异常回复，回调超时由 `execution.errorHandlerTimeoutMs` 控制，默认 1000 ms，超时报 `CONTEXT_TIMEOUT`）。
 
 ## 数据与生命周期
 
@@ -53,4 +53,4 @@
 - prepare 只能完成准备，不能用 false、消息或 next 控制后续流程。
 - 准备或参数注入失败不占冷却；处理器内加载失败不退还冷却。
 - 错误阶段为 middleware / context，超时为 CONTEXT_TIMEOUT；不会自动回复输入错误提示。
-- 默认准备/加载超时各 10 秒，每次执行最多 64 个 Key；见 [配置](./configuration.md#上下文数据)。
+- 默认准备/加载超时各 10 秒，每次执行最多 64 个 Key；每次首次懒加载（`provide`）还会计入 `execution.maxContextOperations`（默认 32，超过报 `RESOURCE_LIMIT`），缓存命中不重复计数；见 [配置](./configuration.md#上下文数据)。

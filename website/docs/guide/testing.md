@@ -85,6 +85,8 @@ const groupEvent = {
 - dispatch 等待已接纳事件处理完成；仅触发群地址学习、活跃成员记录或无 `@On` 退群清理的观察型事件返回 `ignored`（无 `done`），断言 `GroupRoutes` / `GroupMembers` 前需调用 `await flush()`。
 
 - `respond` 可模拟 QQ 发送失败或限流；覆盖的请求不进入默认 messages 记录。
+- 离线夹具默认将 `outbound.active.maxPerMinute` 设为 `0`（关闭主动发送每分钟限流）；如需测试主动限流与退避，可在 `createMultiTestApplication` 的 `outbound.active` 中显式配置。
+- 默认网络桩还内置了 `getGroupBotState`（允许主动消息、接收范围 `all`、角色 `member`）与 `getGroupInfo`（群名 `Offline group`、1 人）的模拟响应，可通过 `respond` 覆盖。
 - 自己的外部请求需另行替换，可通过 DI 注入测试数据源。
 
 ## 对话测试

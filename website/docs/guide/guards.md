@@ -40,7 +40,7 @@ class AppModule {}
 
 - 支持同步返回或 Promise；不要返回 `{ allow: true }`。
 - 拒绝不调用处理器、不占冷却，也不触发 onError。
-- 抛错或返回非法值会停止执行且默认只上报，不向用户回显内部异常（可通过 `AppOptions.onHandlerError` 统一拦截定制提示）。
+- 抛错或返回非法值会停止执行且默认只上报，不向用户回显内部异常（可通过 `AppOptions.onHandlerError` 统一拦截定制提示；不拦截 `PARAMETER_PARSE` 输入错误与 `@On` 观察者，若处理器已成功调用 `ctx.reply()` 或 `ctx.prompt()` 则不再发送异常回复，回调超时由 `execution.errorHandlerTimeoutMs` 控制，默认 1000 ms，超时报 `CONTEXT_TIMEOUT`）。
 - Guard 默认单例，当前用户数据放在方法局部变量中。
 
 ## 读取请求信息
@@ -112,15 +112,15 @@ export class SettingsController {
 - `durationMs` 为 1～2147483647 的整数。
 - `message` 省略时提示剩余时间，字符串自定义提示，`false` 静默拒绝。
 - 同一账号的命令别名共享冷却；不同账号、不同处理器各自计时。
-- Guard 和参数校验通过后才占用；业务或发送失败不退还。
+- Guard、参数校验与 `@ContextValue` 解析全部通过后才占用；业务或发送失败不退还。
 - 重复触发不延长冷却；冷却到期后可再次调用，即使前一次尚未结束。
-- 冷却保存在进程内，重启重置；记录上限由 `execution.cooldownMaxEntries` 设置，默认 10000。
+- 冷却保存在进程内，重启重置；记录上限由 `execution.cooldownMaxEntries` 设置（默认 10000，所有账号共享），不会驱逐未过期记录，容量耗尽时抛 `RESOURCE_LIMIT`。
 
 ## 按钮与异步操作
 
 - 自动 ACK 只确认收到点击，不表示权限通过或业务成功。
-- 手动确认模式下，Guard/冷却拒绝或检查出错由框架补偿确认；进入处理器后由业务 `await ctx.ack()`。
-- 按钮提示在事件携带 `event_id` 时通过 `event_id` 被动回复，不消耗主动消息配额。
+- 手动确认模式下，进入处理器前的拒绝或失败（含中间件、Guard、`@ContextValue`、冷却）均由框架补偿 `ack(0)`；进入处理器后由业务 `await ctx.ack()`。
+- 按钮的 Guard/冷却提示在事件携带 `event_id` 时通过 `event_id` 被动回复，不消耗主动消息配额；若事件缺少 `event_id`，则自动回退为主动发送。
 - 群角色规则支持命令和附件处理器；按钮点击资格用原生 `permission`。
 - prompt 后续回答不重跑 Guard、不重新扣冷却。
 - 外部异步任务应配合取消信号，关闭后迟到的放行不会继续业务。

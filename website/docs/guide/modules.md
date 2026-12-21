@@ -61,7 +61,7 @@ providers: [
 - 模块可注入自己的 Provider、`imports` 导入模块的导出项、`global: true` 全局模块的导出项、`AppOptions.providers` 应用级依赖及内置令牌。
 - `app.get(QueryService)` 读取根模块可见的服务。
 - `app.get(QueryService, { module: FeatureModule })` 指定所属模块。
-- 内置注入令牌：`BotManager`、`MessageSender`、`GroupRoutes`、`GroupMembers`、`Database`（PostgreSQL）、`SqliteDatabase`（SQLite）、`LOGGER`。
+- 内置注入令牌：`BotManager`、`MessageSender`、`GroupRoutes`、`GroupMembers`、`IdentityService`、`Database`（PostgreSQL）、`SqliteDatabase`（SQLite）、`LOGGER`。
 - 发送时明确账号；不用共享 `QQClient` 或 `QQApi` 注入，见 [多机器人](./multi-bot.md)。
 - 配置、模块图和路由声明在 create 时检查；服务构造、Guard/中间件实例和钩子在 start 时验证。
 - app.start() 完成后再读取业务服务。

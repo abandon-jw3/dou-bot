@@ -98,11 +98,12 @@ report(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): string {
 - 多个处理器依次运行，独立检查权限和冷却；一个失败不阻止其余处理器。
 - 顺序为导入模块在先、控制器按注册顺序、同一控制器内按方法名排序。
 - `await ctx.prompt()` 结束后才继续下一个处理器，回答不会广播给其他处理器。
+- `commands.ignoreBots` 默认为 `true`，会跳过 `author.bot === true` 的机器人消息（同时作用于 `@Command` 与 `@OnAttachment`）。
 - 处理器结束后 Context 失效；不要保存到单例服务中稍后使用。
 
 ## 附件处理边界
 
-- 只读取 QQ 实际投递的顶层附件，不读取引用附件或 ARK 预览图。
+- `@Images()`、`@Attachments()`、`@OnAttachment()` 与 `ctx.attachments` 只读取 QQ 实际投递的当前消息顶层附件；引用消息中的附件解析在 `ctx.reference?.attachments`（可配合 `selectAttachments()` 筛选），ARK 结构化元信息位于 `ctx.ark` 与 `ctx.reference?.ark`（不会把 ARK 预览图解析为附件）。
 - 语音可提供 `voiceWavUrl`、`asrReferText`，ASR 文本不会自动变成命令。
 - 文件名和 MIME 只是元信息；下载、校验内容、解析和保存交给自己的服务。
 - 群聊独立文件是否投递取决于机器人账号权限。

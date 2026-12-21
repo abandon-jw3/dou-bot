@@ -21,12 +21,13 @@ webhook: { host: '127.0.0.1', port: 3000 },
 
 ## 选择发送方式
 
-| 场景                  | 用法                                             |
-| --------------------- | ------------------------------------------------ |
-| 回复收到的命令        | 返回消息或 `await ctx.reply(...)`                |
-| 当前流程调用 QQ API   | `ctx.client`，绑定来源机器人                     |
-| 外部 WS、定时任务通知 | 注入 `MessageSender`，传入完整目标               |
-| 指定账号调用 API      | 注入 `BotManager`，使用 `bots.get(appId).client` |
+| 场景                  | 用法                                                                  |
+| --------------------- | --------------------------------------------------------------------- |
+| 回复收到的命令        | 返回消息或 `await ctx.reply(...)`                                     |
+| 当前流程调用 QQ API   | `ctx.client`，绑定来源机器人                                          |
+| 外部 WS、定时任务通知 | 注入 `MessageSender`，传入完整目标                                    |
+| 批量群发 / 多目标广播 | 注入 `MessageSender`，调用 `broadcast(recipients, message, options?)` |
+| 指定账号调用 API      | 注入 `BotManager`，使用 `bots.get(appId).client`                      |
 
 - 从消息或按钮保存 `ctx.target`，它包含 `appId`、`scene` 和该账号下的 OpenID。
 - 用 `@On` [监听群设置变更](./events.md#监听群设置变更)，按账号和群分别处理消息接收范围、主动消息开关、机器人权限与角色。
@@ -45,6 +46,44 @@ webhook: { host: '127.0.0.1', port: 3000 },
 - 注入 `GroupRoutes`，用 `bind({ appId, scene: 'group', groupId })` 指定归属。
 - `unbind(groupId)` 仅移除偏好，保留已学习地址。
 - 私聊发送必须指定 appId；归属记录不会获得额外的平台发送权限。
+
+## 批量广播与发送限流
+
+对多个目标批量发送时，使用 `MessageSender.broadcast()`，框架会结合按账号主动限流、优先级调度与群被动窗口复用并发投递并汇总结果：
+
+```ts
+const summary = await this.sender.broadcast(
+  subscriptions, // SendTarget[] 或含 { target: SendTarget } 的业务对象数组
+  (item) => `开播提醒：${item.title}`,
+  {
+    priority: 'low',
+    passive: 'prefer',
+    ttlMs: 120_000,
+    beforeSend: async (item, delivery, signal, target) => {
+      const stillEnabled = await this.store.isSubscribed(item.id, target.appId, signal);
+      return stillEnabled ? true : false;
+    },
+    onItemResult: (entry) => {
+      if (entry.status !== 'sent') console.warn('广播未送达', entry.index, entry.status);
+    },
+  },
+);
+```
+
+### `MessageSender.broadcast()` 选项与结果
+
+- `recipients` 可直接传 `SendTarget[]` 或含 `{ target: SendTarget }` 的对象数组；`message` 可为静态消息或 `(recipient) => MessageInput`。单条失败不中断其他目标，最终返回只读 `BroadcastResult`（`total`、`sent`、`sentPassive`、`sentActive`、`failed`、`expired`、`cancelled`、`failures`）。
+- `priority` 支持 `'high' | 'normal' | 'low'`（默认 `'normal'`）。交互式被动回复拥有最高优先级，大批量广播建议设为 `'low'`，避免挤占实时命令回复。
+- `ttlMs` 为单条消息排队与复核前的生存期（正整数 ms），超时报 `BROADCAST_EXPIRED`（汇总计入 `expired`）；`signal` 可取消剩余未发条目（计入 `cancelled`）；`onItemResult` 在每条结束后回调（异常会上报 `onError`，不中断其余条目）。
+- `beforeSend(recipient, delivery, signal, target)` 在每条消息排队轮到真正发送前逐次执行（`delivery` 为 `'passive' | 'active'`，超时为 `min(expiresAt, now + requestTimeoutMs)`，超时报 `BROADCAST_EXPIRED`）。返回 `false` 取消该次发送（计入 `cancelled`），返回 `true` 原样发送，或返回替换消息（编码字节数不得超过原消息预留大小，否则报 `RESOURCE_LIMIT`）。
+- `sendMessage()` 同样支持 `SendOptions` 中的 `priority`、`passive` 和 `ttlMs`。
+
+### 主动限流与群被动窗口复用
+
+- **按账号主动限流（`outbound.active`）**：未携带回复引用的主动发送按账号独立限流，默认每分钟最多 55 条、按 `Math.ceil(60000 / maxPerMinute)` 控制最小启动间隔、每账号队列上限 5000。命中 QQ 限流错误（HTTP `429` 或 `40054` / `22009` / `40034100`）时，仅暂停该账号并按指数退避（基准 `rateLimitBackoffMs` 默认 5000 ms，上限 60000 ms），默认自动重试 1 次（`maxRateLimitRetries`）。将 `maxPerMinute` 设为 `0` 可禁用主动限流。
+- **群被动窗口自动复用（`outbound.passiveReuse`）**：默认开启。账号收到群内非机器人消息时缓存该群最新 `msg_id`（默认有效 59 分钟 `3540000` ms，单条最多复用 5 次，交互处理器运行期间为当次回复预留最后 1 个名额）。向群主动发送且 `passive: 'prefer'`（默认）时，有可用窗口直接走被动快车道且不消耗每分钟主动配额；排队期间若该群收到新消息，会自动把等待中的任务升级为被动发送；若被动复用被 QQ 拒绝且 `fallbackToActive: true`（默认），会自动失效该窗口并回退一次到主动队列。
+- `passive: 'only'` 仅使用被动窗口（无可用窗口时，未设 `ttlMs` 立即报 `BROADCAST_EXPIRED`，设置了 `ttlMs` 则在有效期内等待新群消息唤醒）；`passive: 'never'` 强制走主动队列。
+- 完整限流与复用参数见 [完整配置](./configuration.md#出站队列)，运行期指标见 [容量与运行监测](./capacity.md)。
 
 ## 单独停止与恢复
 

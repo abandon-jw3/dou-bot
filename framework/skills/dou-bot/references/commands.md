@@ -89,4 +89,4 @@ list(
 - 模块 imports 加入 `HelpModule`，用户可发送 `/help 查询` 查看单个命令用法；命令名必填且不带前缀（不带参数不会列出全部命令）。
 - 用 `name`、`description`、`choices` 写清含义；继承后覆写处理器时重新声明路由。
 - 设置 `commands.invalidInput: 'reply'` 自动回复输入错误；默认 report 只上报。
-- 业务异常与兜底回复推荐统一配置 `AppOptions.onHandlerError(error, context)`（返回消息或 `{ reply?, report? }`），不在每个控制器方法里重复写 `try/catch`；它覆盖中间件、Guard、`ContextValue`、冷却及处理器异常（参数解析错误 `PARAMETER_PARSE` 独立由 `invalidInput` 控制，不进入 `onHandlerError`），未知异常同时交给 `onError` 或日志。
+- 业务异常与兜底回复推荐统一配置 `AppOptions.onHandlerError(error, context)`（`context` 含 `phase`、`appId`、`scene`、`userId`、`groupId?`、`controller`、`method`、`route`、`replied`），返回消息或 `{ reply?, report? }`，不在每个控制器方法里重复写 `try/catch`；它覆盖中间件、Guard、`ContextValue`、冷却及处理器异常（参数解析错误 `PARAMETER_PARSE` 独立由 `invalidInput` 控制，不进入 `onHandlerError`），受 `execution.errorHandlerTimeoutMs`（默认 `1000` ms，超时抛 `CONTEXT_TIMEOUT`）限制，未知异常同时交给 `onError` 或日志。

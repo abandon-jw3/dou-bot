@@ -27,7 +27,7 @@
 
 ## 运行第一个机器人
 
-准备 Node.js **24.21.0**、PostgreSQL、QQ AppID 和 AppSecret。在新的 ESM TypeScript 项目中安装 SDK：
+准备 Node.js **24.21.0**、QQ AppID 和 AppSecret，以及数据库（单机部署可用内置 SQLite，多实例共享使用 PostgreSQL）。在新的 ESM TypeScript 项目中安装 SDK：
 
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
@@ -35,7 +35,7 @@ npm init -y
 npm install --save-exact dou-bot@2.6.0
 ```
 
-在项目根目录创建 `.env`，填写 QQ 与数据库配置：
+在项目根目录创建 `.env`，填写 QQ 与数据库配置（使用 SQLite 时可省略 PostgreSQL 项，直接传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }`）：
 
 ```dotenv
 QQ_APP_ID=your-qq-app-id
@@ -47,7 +47,7 @@ DATABASE_NAME=bot
 DATABASE_PASSWORD=your-database-password
 ```
 
-- 首次运行前先调用 `migrateDatabase(database)` 初始化框架表；普通启动不自动迁移。
+- PostgreSQL 首次运行或升级框架表前需先调用 `migrateDatabase(database)`，普通启动不自动迁移；SQLite 默认 `autoMigrate: true`，启动时自动初始化并迁移框架表。
 - 私聊发送 `/hello 小明`，机器人回复“你好，小明！”。群聊先 @机器人。
 - 生产环境用 `npm run build`、`npm start`。SDK 最低支持 Node 24.0.0，推荐 24.21.0。
 
@@ -94,15 +94,24 @@ observe(@Ctx() ctx: QQEventContext): void {
 
 ## Webhook
 
-在应用配置或 `.env` 中启用 Webhook：
+在 `AppFactory.create()` 中为账号配置 `transport: { type: 'webhook' }`，并在应用级 `webhook` 中设置共享监听地址（框架不自动读取环境变量）：
 
-```dotenv
-QQ_TRANSPORT=webhook
-PORT=3000
+```ts
+const app = await AppFactory.create(AppModule, {
+  database,
+  bots: [
+    {
+      appId: process.env.QQ_APP_ID!,
+      secret: process.env.QQ_APP_SECRET!,
+      transport: { type: 'webhook' },
+    },
+  ],
+  webhook: { host: '127.0.0.1', port: 3000 },
+});
 ```
 
 - 默认回调路径为 `/qq/<AppID>`，公网 HTTPS 由部署环境提供。
-- 自有 HTTP 服务使用 `webhook.listen: false` 和 `app.webhookHandler()`。
+- 自有 HTTP 服务使用 `webhook: { listen: false }` 和 `app.webhookHandler()`。
 - 代理需保留原始请求体与签名头；先完成 `app.start()` 再接入流量。
 
 ## 离线测试
@@ -126,9 +135,9 @@ try {
 ```
 
 - 测试入口模拟 QQ 网络和框架持久化；业务 SQL、外部请求由自己的测试依赖替换。
-- 群地址持久化到 PostgreSQL；消息任务、去重、冷却和 prompt 仍在内存中。
+- 账号、群地址与绑定、近 30 天群活跃成员（`GroupMembers`）及开启统一身份后的跨账号映射持久化到 SQLite 或 PostgreSQL；消息任务、去重、冷却和 prompt 仍在内存中。
 - 重要业务自行保证持久化与幂等，异步操作配合取消信号。
 
 完整指南、API 参考与可运行示例见 [在线用户文档](https://abandon-jw3.github.io/dou-bot/)。
 
-SDK、示例、文档和技能采用 [MIT](LICENSE)，上游声明见 [NOTICE](NOTICE)。
+SDK 和技能采用 [MIT](LICENSE)，上游声明见 [NOTICE](NOTICE)。

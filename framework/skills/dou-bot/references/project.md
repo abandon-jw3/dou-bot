@@ -27,7 +27,7 @@
 - 注入类用值导入，接口和其他类型用 `import type`。
 - 基础设施模块标记 `@Module({ global: true })` 并在根模块导入一次后，其导出项对全部业务模块可见，无需重复 `imports`。
 - Provider、Guard、中间件通常是共享单例；不要在字段上保存当前用户、群或 ctx。
-- 可注入 `BotManager`、`MessageSender`、`GroupRoutes`、`GroupMembers`、`SqliteDatabase`（SQLite 模式）、`Database`（PostgreSQL 模式）、`LOGGER`。
+- 可注入 `BotManager`、`MessageSender`、`GroupRoutes`、`GroupMembers`、`IdentityService`、`SqliteDatabase`（SQLite 模式）、`Database`（PostgreSQL 模式）、`LOGGER`。
 - 当前账号 API 用 `ctx.client`；后台选择账号用 `BotManager`，不直接注入 `QQClient/QQApi`。
 
 可复制 [命令模块](../assets/minimal-module.ts) 和 [对应测试](../assets/minimal-module.test.ts)。它演示服务、配置注入、权限、参数和帮助。

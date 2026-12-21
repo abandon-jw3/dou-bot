@@ -4,7 +4,7 @@
 
 ## 公共事件信息
 
-- QQEventContext 提供 appId、eventName、可选 eventId、receivedAt、raw、signal、client。
+- QQEventContext 提供 appId、eventName、可选 eventId、receivedAt、raw、signal、client，以及在归一化消息与按钮事件上自动附带的可选 `user?: UserInfo` 和 `group?: GroupInfo`（原始协议对象 `raw` 保持不变）。
 - `QQEventContext<T>` 的 `raw` 是 `QQDispatch<T>`，包含 `op=0`、事件名 `t`、事件体 `d` 和可选的 `id`、`s`。`T` 默认是 `unknown`，用法见[监听群设置变更](../guide/events.md#监听群设置变更)。
 - 把 raw 和 attachments 作为只读数据使用。
 - MessageContext、ButtonContext、GuardContext 的 target 为 BotTarget，包含 appId。保存地址时保留账号和场景。
@@ -14,7 +14,7 @@
 ## state
 
 - MessageContext、ButtonContext、GuardContext 提供只读的 ContextReader。
-- `await ctx.state.get(KEY)` 读取本次执行的数据；没有 set/provide。
+- `await ctx.state.get(KEY)` 读取本次执行的数据；没有 set/provide。上下文键通过 [createContextKey](./decorators.md#createcontextkey) 创建。
 - 原始 QQEventContext 不提供 state。
 
 ## MiddlewareContext
@@ -37,13 +37,13 @@
 - 通过 ctx.scene 区分 group/private。
 - 群消息上下文额外包含 groupId 和可能缺失的 memberRole；groupId 是群 OpenID，不是显示用群号。
 - `content` 是用于命令路由的标准化正文：会先剥离 QQ 内联 `<attachmentType=...>` 与 `<faceType=...>` 富文本标签（表情信息保留在只读 `faces` 数组中），再移除明确指向本机器人的开头提及（不包含 `@全体成员`）；原始文本完整保留在 `rawContent` 与 `raw.d.content`。
-- `mentions` 结构化保留群聊 `@` 记录（`scope: 'single' | 'all'`、`isYou`、`id`、`username`、`bot`、`memberRole`）；`mentionedBot` 仅在 `GROUP_AT_MESSAGE_CREATE` 或 `GROUP_MESSAGE_CREATE` 中存在单点（非 `scope: 'all'`）`is_you: true` 提及时为 `true`。
+- `mentions` 结构化保留群聊 `@` 记录（`scope: 'single' | 'all'`、`isYou`、`id`、`username`、`bot`、`memberRole`）；`mentionedBot` 在 `GROUP_AT_MESSAGE_CREATE` 下恒为 `true`（即使原始 `d.mentions` 缺失或为空），在 `GROUP_MESSAGE_CREATE` 下仅当存在单点（非 `scope: 'all'`）`is_you: true` 提及时为 `true`（`@全体成员` 不触发；私聊恒为 `false`）。
 - `reference` 在收到引用回复（`ref_msg_idx`、`msg_elements` 或 `parallel_message`）时提供被引用消息的 `msgIdx`、`messageType`、`content`、`summary` 与 `attachments`（独立于当前消息的 `ctx.attachments`）。
 - 从 2.4.0 起，`ctx.msgIdx` 读取当前消息索引。按账号、会话和 `reference.msgIdx` 查询已保存的原消息。回复仍用 `messageId`。
 - `reference.elementType` 保留引用元素类型，`summaryType` 保留摘要类型。元素类型缺失或为 `103` 时，`reference.messageType` 取摘要类型，缺失则为 `undefined`。该值只用于展示，判断引用中是否有图片请检查 `reference.attachments`。
 - `ctx.ark` 和 `ctx.reference?.ark` 分别提供当前卡片和引用中的首张卡片，包含可选的 `name`、`type`、`prompt` 和字符串字段表 `fields`。
-- 附件列表自动跳过空 URL 异常条目（不整条拒收消息）并保留非空 `content` 描述（如表情包文案）；`UserInfo` 支持可选 `avatar` 与 `unionOpenId`，`GroupInfo` 支持可选 `unionOpenId`。
-- 默认配置 `commands.ignoreBots: true`：来自 `author.bot === true` 的消息不会触发 `@Command` / `@OnAttachment`，也不会写入 `GroupMembers` 活跃成员表（`@On` 原始观察器仍正常接收）。
+- 附件列表自动跳过空 URL 异常条目（不整条拒收消息）并保留非空 `content` 描述（如表情包文案）；`UserInfo` 提供 `id` 及可选 `identityId`、`displayName`、`username`、`memberNickname`、`avatar`、`unionOpenId`、`bot`、`memberRole`，`GroupInfo` 提供 `id` 及可选 `identityId`、`unionOpenId`。
+- 默认配置 `commands.ignoreBots: true`：来自 `author.bot === true` 的消息不会触发 `@Command` / `@OnAttachment`（`@On` 原始观察器仍正常接收）。无论 `commands.ignoreBots` 如何配置，`author.bot === true` 的消息均无条件不写入 `GroupMembers` 活跃成员表。
 
 ## PromptResult 与选项
 
@@ -75,11 +75,21 @@
 
 - 提供请求与路由信息，包括 appId、eventName、raw、signal、userId、scene、target、controller、method、route。
 - route 为规范命令名、按钮 ID 或 `attachment:控制器名.方法名`；命令别名不改变 route。
-- kind=command 时有 messageId、content、rawContent、attachments、mentions、mentionedBot、faces 及可选的 msgIdx、ark、reference。kind=attachment 还提供本处理器的 matchedAttachments。
+- kind=command 时必有 messageId、content、attachments，并提供可选类型字段 rawContent、mentions、mentionedBot、faces（运行时由归一化消息填充）以及可选的 msgIdx、ark、reference。kind=attachment 还提供本处理器的 matchedAttachments。
 - kind=button 时有 interactionId、buttonId、data。
 - 群上下文有 groupId，群消息可能有 memberRole。
 - GuardContext 没有 reply/send/ack/client。
 - canActivate 返回 true 放行，false 静默拒绝，或 `{ allow: false, message }` 拒绝并提示；不要返回 `{ allow: true }`。
 - Guard 发生在参数绑定之前，因此没有解析后的 Slot 等参数。
 
-命令、附件、按钮和守卫可通过只读的 `ctx.user` 和 `ctx.group` 访问[统一身份快照](../guide/identity.md)。
+## 上下文身份与能力总览
+
+各类上下文均可按场景通过只读的 `ctx.user` 和 `ctx.group` 访问[统一身份快照](../guide/identity.md)：
+
+| 上下文            | 适用阶段/处理器            | `user` / `group`                            | `state`       | 回复/发送/客户端                 |
+| ----------------- | -------------------------- | ------------------------------------------- | ------------- | -------------------------------- |
+| MessageContext    | `@Command`/`@OnAttachment` | 必有 `user`，群聊必有 `group`               | ContextReader | `reply`/`send`/`prompt`/`client` |
+| ButtonContext     | `@OnButton`                | 必有 `user`，群聊必有 `group`               | ContextReader | `ack`/`reply`/`send`/`client`    |
+| GuardContext      | Guard `canActivate`        | 必有 `user`，群聊必有 `group`               | ContextReader | 无                               |
+| MiddlewareContext | 中间件 `prepare`           | 必有 `user`，群聊必有 `group`               | ContextWriter | 无                               |
+| QQEventContext    | `@On` 原始事件观察器       | 归一化消息与按钮事件提供可选 `user`/`group` | 无            | 仅 `client`                      |

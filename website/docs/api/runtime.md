@@ -15,17 +15,39 @@
 - schema 是框架表所在 schema；业务表由自己的迁移管理。
 - `migrateDatabase(options)` 显式初始化或升级框架结构（同时支持 PostgreSQL 与 SQLite）；见 [数据库指南](../guide/database.md)。
 
+## 框架结构检查与报表辅助
+
+从 `dou-bot` 导入，供外部迁移工具和 PostgreSQL 报表查询使用：
+
+- `inspectFrameworkSchema(snapshot: FrameworkSchemaSnapshot): 'empty' | 'pending' | 'ready' | 'blocked'`：仅根据元数据快照（`{ schema, version, tables, columns }`，其中 `tables` 为 `<schema>.<table>`、`columns` 为 `<table>.<column>`）判断框架库状态，不改动表数据也不执行迁移。空库返回 `'empty'`，可升级的 v1/v2 返回 `'pending'`，符合当前 v3 结构返回 `'ready'`，未知版本或缺列/冲突返回 `'blocked'`。
+- `postgresGroupMemberProfiles(schema: string): string`：校验 PostgreSQL schema 名称（非法时抛 `CONFIG`）并返回只读 SQL `SELECT` 投影（自动过滤 `removed_at IS NULL` 并合并统一身份昵称），包含 `app_id`、`group_id`、`user_id`、`last_active_at` 与 `display_name`。作为子查询使用时由调用方按 `app_id`、`group_id`、`last_active_at` 过滤活跃范围。
+
 ## GroupMembers {#groupmembers}
 
-| 方法                  | 返回                                    |
-| --------------------- | --------------------------------------- |
-| list(target, options) | Promise&lt;readonly GroupMember[]&gt;   |
-| get(target, userId)   | Promise&lt;GroupMember \| undefined&gt; |
-| count(target)         | Promise&lt;number&gt;                   |
+| 方法                   | 返回                                    |
+| ---------------------- | --------------------------------------- |
+| list(target, options?) | Promise&lt;readonly GroupMember[]&gt;   |
+| get(target, userId)    | Promise&lt;GroupMember \| undefined&gt; |
+| count(target)          | Promise&lt;number&gt;                   |
 
 - 注入只读令牌 `GroupMembers`，查询指定 `(appId, groupId)`（`GroupTarget`）下未超过 `ttlMs`（默认 30 天）的活跃发言成员。
-- `list` 按 `lastActiveAt` 降序、`userId` 升序排列；`options` 支持正安全整数 `limit` 与非负安全整数 `offset`。
-- 仅记录发送过群消息的成员 `(appId, groupId, userId, username?, lastActiveAt)`，不存角色或私聊用户；收到 `GROUP_MEMBER_REMOVE` 时框架在执行业务 `@On` 之前自动删除对应成员缓存。
+- `list` 按 `lastActiveAt` 降序、`userId` 升序排列；`options` 可选，支持整数 `limit`（`1～2147483647`）与整数 `offset`（`0～2147483647`）。
+- 仅记录发送过群消息的非机器人成员 `(appId, groupId, userId, username?, memberNickname?, nicknameUpdatedAt?, displayName?, lastActiveAt)`，其中 `displayName` 按 `memberDisplayName` 规则派生（优先群名片，其次 QQ 昵称），不存角色或私聊用户。
+- 收到 `GROUP_MEMBER_REMOVE` 时，框架在执行业务 `@On` 之前自动删除对应成员缓存；启用统一身份（`identity.enabled: true`）后，还会写入 `removed_at` 墓碑防止乱序覆盖，并在同一身份域内已确认同群同人的其他机器人账号下同步移除该成员记录。
+
+## IdentityService {#identityservice}
+
+内置只读服务令牌 `IdentityService` 与辅助函数 `memberDisplayName`，用于查询[统一身份](../guide/identity.md)映射和统一显示名：
+
+| 方法                            | 返回                                  | 行为                                                                                   |
+| ------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
+| getUser(appId, scene, openid)   | Promise&lt;UserInfo \| undefined&gt;  | 查询已确认的统一用户快照；关闭统一身份或未确认时返回 `undefined`                       |
+| getGroup(appId, openid)         | Promise&lt;GroupInfo \| undefined&gt; | 查询已确认且未停用的统一群快照；关闭统一身份或未确认时返回 `undefined`                 |
+| getUserAddresses(identityId)    | Promise&lt;readonly UserAddress[]&gt; | 返回同域下当前应用已登记的用户地址（`appId`、`scene`、`openid`）；关闭时返回 `[]`      |
+| getGroupAddresses(identityId)   | Promise&lt;readonly GroupTarget[]&gt; | 返回同域下当前应用仍活跃且未挂起的群地址；关闭时返回 `[]`                              |
+| invalidateGroupActivity(target) | void                                  | 在外部确认活跃记录存在空洞后重置该群活动写节流缓存（仅开启统一身份时生效，不写新记录） |
+
+- `memberDisplayName(user: Pick<UserInfo, 'displayName' | 'memberNickname' | 'username'>): string | undefined`：返回展示用名称；若已存在 `displayName`（含显式清空得到的 `''`）则直接返回，否则依次取非空 `memberNickname`、`username`，均缺失时返回 `undefined`，兼容开启与关闭统一身份的场景。
 
 ## DiagnosticsReader
 

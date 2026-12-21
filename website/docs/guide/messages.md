@@ -7,14 +7,15 @@
 
 ## 选择发送方式
 
-| 方式                                                 | 用途                                                   |
-| ---------------------------------------------------- | ------------------------------------------------------ |
-| 处理器返回消息                                       | 消息路由引用当前消息，按钮路由通过 `event_id` 被动回复 |
-| ctx.reply(message)                                   | 被动回复当前消息或按钮事件，自动管理引用与回复序号     |
-| ctx.send(message)                                    | 无引用主动发送，受账号主动发送权限与配额限制           |
-| MessageSender.sendMessage(target, message, options?) | 从服务向明确 `BotTarget` 或已学习归属的群目标发送      |
+| 方式                                                 | 用途                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| 处理器返回消息                                       | 消息路由引用当前消息，按钮路由通过 `event_id` 被动回复                    |
+| ctx.reply(message)                                   | 被动回复当前消息（自动管理引用与 `msg_seq`）或按钮事件（仅传 `event_id`） |
+| ctx.send(message)                                    | 无引用主动发送，受账号主动发送权限与配额限制                              |
+| MessageSender.sendMessage(target, message, options?) | 从服务向明确 `BotTarget` 或已学习归属的群目标发送                         |
 
-上下文方法要在处理器内 await；定时任务注入 MessageSender 并传入完整 BotTarget，不保存旧 Context。
+- 按钮被动回复仅携带 `event_id`、不使用 `msg_seq`；若按钮事件缺少 `event_id`，处理器返回消息或调用 `ctx.reply()` 会抛 `INVALID_STATE`，需改用 `ctx.send()` 主动发送。
+- 上下文方法要在处理器内 await；定时任务注入 MessageSender 并传入完整 BotTarget，不保存旧 Context。
 
 ## 图片来源
 

@@ -38,7 +38,7 @@ export class EventLogger {
 
 ## 查询群基本信息
 
-从 2.6.0-rc.1 起，可在群消息处理器中主动读取群名和人数。传入当前机器人的群 OpenID。后台任务通过 `bots.get(appId).client` 选择账号，再传入同一账号下的 `groupId`。
+从 2.6.0 起，可在群消息处理器中主动读取群名和人数。传入当前机器人的群 OpenID。后台任务通过 `bots.get(appId).client` 选择账号，再传入同一账号下的 `groupId`。
 
 ```ts
 import { QQApiError, type GroupMessageContext } from 'dou-bot';
@@ -69,7 +69,7 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 后三行字段可能缺失。返回的群 OpenID 必须匹配请求，群名和人数必须有效，否则抛出 `FrameworkError`（`PROTOCOL`）。查询不更新身份映射、群路由或事件里的 `GroupInfo`。展示时只使用需要的字段，群主标识请留在服务端。
 
-[QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号。批量查询时由应用控制频率和缓存周期。
+[QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号，并在真正发起 HTTP 请求前按账号自动执行 **40 ms 间隔的 FIFO 串行节流**（上限约 25 QPS）；排队等待计入调用方的 `timeoutMs` 预算（超时报 `TRANSPORT`）。批量查询时仍应由应用控制并发与缓存周期。
 
 ## 监听群设置变更
 
@@ -112,7 +112,7 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 ## 原始数据与类型
 
-- 通过 `@Ctx()` 注入 `QQEventContext`，可读 appId、eventName、可选 eventId、raw、receivedAt、signal、client。
+- 通过 `@Ctx()` 注入 `QQEventContext`，可读 appId、eventName、可选 eventId、raw、receivedAt、signal、client，以及在已规范化的消息和按钮事件上提供的可选 `user`、`group`。
 - `QQEventContext<T>` 中的 `T` 描述 `raw.d`，默认是 `unknown`。`@On` 按事件名匹配，泛型只提供编译期提示。根据事件修改业务状态前，先核对所需字段。
 - 群普通消息为 GROUP_MESSAGE_CREATE，群 @ 消息为 GROUP_AT_MESSAGE_CREATE，私聊为 C2C_MESSAGE_CREATE。
 - 注册观察器不会增加 QQ 账号的事件权限。

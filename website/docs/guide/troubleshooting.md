@@ -18,7 +18,7 @@
 
 - HANDLER_CONTRACT：检查是否在 `ctx.reply()` / `ctx.prompt()` 后又返回了消息值、`@On` 是否返回了非 `undefined`、`@Slot` 的 `match`/`normalize` 是否抛错或返回非同步值、`SqliteDatabase.transaction` 是否传入了 `async` 回调，或是否在私聊发送了 `managers` 权限按钮。
 - onHandlerError：仅拦截 `@Command`、`@OnButton`、`@OnAttachment` 在中间件、Guard、非输入绑定契约、`@ContextValue`、冷却和业务执行阶段的异常；不拦截 `PARAMETER_PARSE` 输入错误（由 `invalidInput` 控制）与 `@On` 原始观察器，且已调用 `reply()`/`prompt()` 后不再自动发送兜底回复。
-- DATABASE_SCHEMA：PostgreSQL（或 `autoMigrate: false` 的 SQLite）先显式执行 `migrateDatabase`，从 `1.2.x` 升 `1.3.0` 时需重新迁移至 v2。
+- DATABASE_SCHEMA：PostgreSQL（或 `autoMigrate: false` 的 SQLite）首次运行或从旧版 v1 / v2 升级时需先显式执行 `migrateDatabase` 升级至 v3；在未升级的 v2 库上开启 `identity.enabled: true`、v3 缺列，或账号的 `identityDomain` / `identity.domain` 与库中已登记的 `bots.identity_domain` 冲突也会报此错误。
 - DATABASE：检查连接、文件目录权限、SQL 超时与连接池等待。
 - GroupMembers 未自动移除退群成员：确认开放平台已开通成员事件权限，且 WS 已显式配置 `intents: (1 << 24) | (1 << 25) | (1 << 26)`（或使用 Webhook）。
 - ROUTE_NOT_FOUND / ROUTE_AMBIGUOUS：保存完整 BotTarget 或显式绑定群归属。

@@ -65,35 +65,39 @@ await test('查询命令解析参数', async (t) => {
 ## 测试多账号和追问
 
 - 多账号用 `createMultiTestApplication(root, { bots: [{ appId: 'a' }, { appId: 'b' }] })`。
-- `createTestApplication` 与 `createMultiTestApplication` 同样支持 `providers`、`middlewares`、`onHandlerError` 和 `groupMembers`（与生产入口一致）。
+- `createTestApplication` 与 `createMultiTestApplication` 同样支持 `providers`、`middlewares`、`onHandlerError`、`groupMembers` 以及统一身份配置（`identity`，单账号顶层或 `bots[]` 中的 `identityDomain`；开启 `identity.enabled` 时持久化自动切为内存 v3 SQLite）。
 - 单账号用 `bot.dispatch(payload)` 或 `bot.enqueue(payload)`，多账号用 `h.dispatch(appId, payload)` 或 `h.enqueue(appId, payload)`。多账号的 messages 和 mutes 在记录顶层带 appId。只有多账号夹具接受 `outbound` 配置。
 - 两种测试夹具都默认关闭主动发送限速。模拟生产时在多账号夹具中按实际配置传入 `outbound: { active: { maxPerMinute: 55 } }`。通过 `payload.msg_id` 或广播结果的 `delivery` 区分群被动复用与主动发送。
 - 验证同事件 ID 按账号隔离，以及停止一个账号后另一个仍工作；见 [通知测试](../assets/notifications-module.test.ts)。
-- `createTestApplication` 是单账号测试视图；其中 app.client 是测试便利入口，不是生产 Application 的成员。
+- `createTestApplication` 是单账号测试视图；其中 `app.client` 是测试便利入口，不是生产 `Application` 的成员，且 `app.snapshot()` 返回 `BotSnapshot`（不含 `identity`/`outbound`/`activeOutbound`），需检查完整 `ApplicationSnapshot` 时使用 `createMultiTestApplication`。
 - 追问用 enqueue 发起 → 等问题出现在 messages → enqueue 回答 → 等 done/flush → 关闭应用。
 - 不要先 await 发起命令的 dispatch，否则它还在等尚未发送的回答；见 [附件测试](../assets/attachments-module.test.ts)。
-- 仅触发框架内部观察的事件（未命中命令/附件的普通群消息学习群路由与活跃成员、无业务 `@On` 的 `GROUP_MEMBER_REMOVE`）`dispatch` 返回 `'ignored'` 且不等待后台落库，断言 `GroupMembers` 或 `GroupRoutes` 前需 `await bot.flush()`（多账号为 `await h.flush()`）。
+- 仅触发框架内部观察的事件（未命中命令/附件的普通群消息学习群路由、活跃成员或统一身份，以及无业务 `@On` 的 `GROUP_MEMBER_REMOVE` / 成员加入等身份事件）`dispatch` 返回 `'ignored'` 且不等待后台落库，断言 `GroupMembers`、`GroupRoutes` 或 `IdentityService` 前需 `await bot.flush()`（多账号为 `await h.flush()`）。
 
 ## 处理 QQ 接口错误
 
+- 框架自身错误统一抛出 `FrameworkError`（`QQApiError` 是其子类），可通过 `error instanceof FrameworkError` 与 `error.code` 分类处理。
 - HTTP 成功仍可能有 QQ 业务错误。捕获 `QQApiError` 时区分框架分类 `error.code === 'QQ_API'`、平台码 `error.qqCode`、HTTP 状态 `error.httpStatus` 和链路标识 `error.traceId`。后三者可能缺失，平台码可以是数字或字符串。
 - [QQ 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 使用 `err_code` 和 `trace_id`，[凭证接口](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/access-token.html) 也可能返回 `code`。从 2.2.1 起，SDK 优先采用非零 `err_code`，否则检查 `code`。追踪 ID 优先取响应头 `X-Tps-Trace-Id`，缺失时读正文。核对应用实际安装包，尤其是返回 void 的写操作。
 - 测试只用 `err_code` 的 HTTP 200 时，断言写操作拒绝并保留平台码。广播同时检查 `onItemResult` 与 `failures`。不能根据错误文案或缺失的错误码自动重试写入、永久退订。
 
 ## 按症状排查
 
-| 症状                        | 优先检查                                                                           |
-| --------------------------- | ---------------------------------------------------------------------------------- |
-| 装饰器或注入失败            | 编译配置、值导入、providers/imports/exports                                        |
-| 命令没有回复                | Controller 注册、前缀、实际事件类型、Guard 和 onError                              |
-| 加 Slot/Option 后旧输入报错 | 旧输入是否含 `-x`/`--foo` 选项形态（需引号或放 `--` 后），是否命中 Slot 歧义或重复 |
-| 管理员操作被拒绝            | 当前事件是否有角色；按钮权限不能当作角色资料                                       |
-| prompt 一直等待             | 账号、会话、用户是否一致，QQ 是否投递了回答                                        |
-| 按钮已确认但没有结果        | OnButton 模式/ID、Guard/冷却、事件 `id`（`event_id`）、`onHandlerError` 和 QQ 错误 |
-| HANDLER_CONTRACT            | 调用 `ctx.prompt()`/`ctx.reply()` 后又 `return` 消息，或回调/事务返回了非法类型    |
-| INVALID_STATE               | 重复等待、应用关闭、复用了已结束上下文，或按钮缺少 `event_id` 却调用 `reply()`     |
-| RESOURCE_LIMIT 或排队增长   | 请求是否迟迟未结束、等待数量与配置容量                                             |
-| 导出或配置类型不存在        | `npm ls dou-bot`、锁文件与实际安装包声明                                           |
+| 症状                        | 优先检查                                                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 装饰器或注入失败            | 编译配置、值导入、providers/imports/exports（`DEPENDENCY` / `CONFIG` / `ROUTE_CONFLICT`）                                                                                                   |
+| 数据库连接或结构失败        | `DATABASE`（连接/查询失败）与 `DATABASE_SCHEMA`（未迁移至 v3 或身份域冲突，可先用 `inspectFrameworkSchema` 检查）                                                                           |
+| 命令没有回复                | Controller 注册、前缀、实际事件类型、Guard 和 onError                                                                                                                                       |
+| 加 Slot/Option 后旧输入报错 | 旧输入是否含 `-x`/`--foo` 选项形态（需引号或放 `--` 后），是否命中 Slot 歧义或重复（`PARAMETER_PARSE`）                                                                                     |
+| 管理员操作被拒绝            | 当前事件是否有角色；按钮权限不能当作角色资料                                                                                                                                                |
+| prompt 一直等待             | 账号、会话、用户是否一致，QQ 是否投递了回答                                                                                                                                                 |
+| 按钮已确认但没有结果        | OnButton 模式/ID、Guard/冷却、事件 `id`（`event_id`）、`onHandlerError` 和 QQ 错误                                                                                                          |
+| HANDLER_CONTRACT            | 调用 `ctx.prompt()`/`ctx.reply()` 后又 `return` 消息，或回调/事务返回了非法类型                                                                                                             |
+| INVALID_STATE               | 重复等待、应用关闭、复用了已结束上下文，或按钮缺少 `event_id` 却调用 `reply()` / 返回消息                                                                                                   |
+| 超时、网络或广播过期        | `CONTEXT_TIMEOUT`（中间件/上下文加载/`onHandlerError` 超时）、`TRANSPORT`（WS/HTTP 传输超时或监听失败）、`PROTOCOL`（非预期协议负载）、`BROADCAST_EXPIRED`（广播 TTL 或 `beforeSend` 超时） |
+| RESOURCE_LIMIT 或排队增长   | 请求是否迟迟未结束、等待数量、字节预算或 `QUEUE_FULL` 与配置容量                                                                                                                            |
+| 关闭超时或清理异常          | `SHUTDOWN_TIMEOUT`（超出 `execution.shutdownTimeoutMs`）与 `CLEANUP_FAILED`（停止/销毁钩子抛错）                                                                                            |
+| 导出或配置类型不存在        | `npm ls dou-bot`、锁文件与实际安装包声明                                                                                                                                                    |
 
 记录错误阶段、错误码和必要的 QQ trace。不要输出原始事件、请求凭证、`message_scene.ext` 中的 `auth_token` 或堆栈。
 

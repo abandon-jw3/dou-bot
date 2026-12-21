@@ -6,11 +6,11 @@
 
 | 装饰器                          | 允许范围                              |
 | ------------------------------- | ------------------------------------- |
-| `@GroupOnly()`                  | 群聊                                  |
-| `@PrivateOnly()`                | 私聊                                  |
+| `@GroupOnly(options?)`          | 群聊                                  |
+| `@PrivateOnly(options?)`        | 私聊                                  |
 | `@UsersOnly(userIds, options?)` | 名单中的当前用户 OpenID               |
 | `@GroupRoles(...roles)`         | member、admin、owner 中指定的任一角色 |
-| `@GroupManagersOnly()`          | 群主或管理员                          |
+| `@GroupManagersOnly(options?)`  | 群主或管理员                          |
 
 - `message` 可省略（默认提示）、设置非空字符串或 `false`（静默拒绝）。
 - `GroupRoles` 只接收角色列表；自定义管理者提示用 `GroupManagersOnly`。
@@ -95,7 +95,7 @@ const card = markdown('**群管理**', {
 - callback、command、link 均可设置，点击资格由 QQ 检查。
 - 没有单独的“仅群主”按钮权限选项。
 - 命令按钮的文字可被手动输入，对应命令仍需自己的 Guard。
-- ACK 只确认收到点击；按钮业务结果可直接返回消息或调用 `ctx.reply()`（通过 `event_id` 被动回复），也可使用 `ctx.send()` 主动发送。
+- ACK 只确认收到点击；按钮业务结果可直接返回消息或调用 `ctx.reply()`（通过 `event_id` 被动回复，事件缺少 `event_id` 时会抛 `INVALID_STATE`），也可使用 `ctx.send()` 主动发送。
 
 ## 可运行示例
 

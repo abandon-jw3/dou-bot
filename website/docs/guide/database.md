@@ -76,17 +76,17 @@ CREATE TABLE bot_profiles (
 
 ## 群活跃成员缓存（`GroupMembers`）
 
-- 默认开启，自动记录近 30 天内发送过群消息的成员 `(appId, groupId, userId, username, lastActiveAt)`，不存储 `memberRole` 或私聊用户。
+- 默认开启，自动记录近 30 天内发送过群消息的成员，查询返回 `GroupMember`（含 `appId`、`groupId`、`userId`、`lastActiveAt` 及可选 `username`、`displayName`，v3 启用统一身份后还包含 `memberNickname`、`nicknameUpdatedAt`），不存储 `memberRole` 或私聊用户。
 - 业务通过注入只读令牌 `GroupMembers` 查询：`list(target, { limit?, offset? })`、`get(target, userId)`、`count(target)`；查询始终按 `ttlMs` 过滤过期记录。
 - 收到 QQ `GROUP_MEMBER_REMOVE` 事件时，框架在调用业务 `@On('GROUP_MEMBER_REMOVE')` 之前自动删除对应成员缓存并同步失效进程内写节流缓存；WS 模式默认 `intents` 不含退群事件，如需接收须具备开放平台权限并显式配置 `intents: (1 << 24) | (1 << 25) | (1 << 26)`（或使用 Webhook）。
 - 可通过 `AppOptions.groupMembers` 调整配置（见 [完整配置](./configuration.md#群活跃成员缓存)）：`enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
-- 存量 PostgreSQL 从 `1.2.x` 升级至 `1.3.0` 时，启动新版前重新执行一次 `migrateDatabase(database)` 即可平滑升级至 v2（SQLite 默认 `autoMigrate: true` 自动完成升级）。
+- 存量 PostgreSQL 从旧版（v1 / v2）升级到当前版本时，启动前重新执行一次 `migrateDatabase(database)` 即可平滑升级至 v3（SQLite 默认 `autoMigrate: true` 自动完成升级，详见下方 [框架库 v3 迁移](#框架库-v3-迁移)）。
 
 ## 保存与关闭边界
 
 - 基础数据包括机器人账号、路由、绑定与活跃群成员。启用统一身份后还会保存已确认的群聊和私聊地址及 QQ 昵称。凭据、角色和消息正文不进入身份表。
 - 消息队列、去重、冷却和 prompt 仍在内存中；重启不会恢复未完成任务。
-- 连接/打开失败报 `DATABASE`；结构版本不兼容报 `DATABASE_SCHEMA`。
+- 连接/打开失败报 `DATABASE`；未迁移、结构版本不兼容（含在 v2 库上开启 `identity.enabled: true`）、v3 缺列，或账号的 `identityDomain` / `identity.domain` 与库中已登记的 `bots.identity_domain` 冲突时均报 `DATABASE_SCHEMA`。
 - 连接池等待数见 [容量监测](./capacity.md)。
 
 ## 框架库 v3 迁移
@@ -106,4 +106,5 @@ CREATE TABLE bot_profiles (
 - `GROUP_MEMBER_ADD` 可以建立身份映射。只有群消息才计入近 30 天的发言记录，重新入群需重新发言才恢复活跃资格。按钮不会更新活跃时间。
 - `memberDisplayName(ctx.user)` 同时支持已补全快照和关闭统一身份时的当前事件。`GroupMembers.get/list` 也提供 `displayName`。明确清空群名片且没有可用账号昵称时，消息快照的展示名为空字符串。资料缺失时可为 `undefined`。同步网页会话时应保留两者的区别。
 - 同内容的观察会更新进程内的顺序判断，仍按刷新间隔节流。用户昵称、群名片和发言时间独立比较。提交后使用事务返回的记录更新缓存。退群在写入期间立即隐藏相关资料或路由，失败时维持隐藏状态，后续发言会先补记尚未成功的成员退出。
+- 若机器人离群后重新加群且由外部确认了活跃间隔，可调用 `IdentityService.invalidateGroupActivity(target)` 重置该群的进程内活跃写入节流缓存（仅在开启统一身份且账号已登记时生效，本身不创建活跃记录）。
 - `inspectFrameworkSchema({schema, version, tables, columns})` 对外部管理工具返回 `empty`、`pending`、`ready` 或 `blocked`。传入带 schema 前缀的表名，以及当前 schema 内的 `表名.列名`。PostgreSQL 报表可把 `postgresGroupMemberProfiles(schema)` 作为子查询，按 app_id、group_id 和 last_active_at 限定活跃范围后读取 display_name。

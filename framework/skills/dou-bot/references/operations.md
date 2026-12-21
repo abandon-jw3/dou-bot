@@ -43,15 +43,16 @@ export class Profiles {
 
 ## 群活跃成员缓存（`GroupMembers`）
 
-- 默认按账号、群和用户记录近 30 天有群消息的非机器人成员，提供 `appId`、`groupId`、`userId`、可选 `username` 和 `lastActiveAt`。资料未变化时默认 6 小时内抑制重复写入，`lastActiveAt` 可能早于最近一条消息。成员缓存不包含全量名单或角色，不能代替授权。
-- 收到可识别的 `GROUP_MEMBER_REMOVE` 后，框架在调用业务 `@On` 前尝试移除记录。关闭同步、事件缺少群或成员 ID、数据库操作失败时，不能保证记录已删除。关注 `onError` 的 database 阶段。
+- 默认按账号、群和用户记录近 30 天有群消息的非机器人成员，提供 `appId`、`groupId`、`userId`、`lastActiveAt` 及可选 `username`、`displayName`（开启统一身份时另含可选 `memberNickname` 与 `nicknameUpdatedAt`）。资料未变化时默认 6 小时内抑制重复写入，`lastActiveAt` 可能早于最近一条消息。成员缓存不包含全量名单或角色，不能代替授权。
+- 收到可识别的 `GROUP_MEMBER_REMOVE` 后，框架在调用业务 `@On` 前尝试移除记录。关闭同步、事件缺少群或成员 ID、数据库操作失败时，不能保证记录已删除。未开启统一身份时落库失败经 `onError` 的 `database` 阶段上报；开启统一身份后进程内立即隐藏该成员，落库失败计入 `app.snapshot().identity.degraded` 而不调用 `onError`。
 - 确认账号已开通群成员事件权限。WS 默认 intents 不含退群事件，保留原有订阅并加入 `1 << 24`，例如 `transport: { type: 'ws', intents: (1 << 24) | (1 << 25) | (1 << 26) }`。Webhook 需在平台配置相应事件。
 - 业务注入只读令牌 `GroupMembers`，传入群目标 `GroupTarget`（如 `ctx.target`）：
   - `list(target, { limit?, offset? })`：按最近活跃倒序分页返回有效成员；
   - `get(target, userId)`：查单个有效成员（超时或退群返回 `undefined`）；
   - `count(target)`：查有效成员数。
 - 可在 `AppOptions.groupMembers` 调整 `enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
-- PostgreSQL 从旧版升级结构（如 v1/v2 升级至 v3）时，启动新版前重新运行一次 `migrateDatabase(database)` 即可平滑升级（SQLite 默认 `autoMigrate: true` 自动升级）。
+- PostgreSQL 从旧版升级结构（如 v1/v2 升级至 v3）时，启动新版前重新运行一次 `migrateDatabase(database)` 即可平滑升级（SQLite 默认 `autoMigrate: true` 自动升级）；未满足版本要求（如 v2 开启统一身份）或身份域冲突时启动报 `DATABASE_SCHEMA`，常规连接/SQL 故障报 `DATABASE`。
+- 顶层辅助函数：`inspectFrameworkSchema(snapshot)` 可在不触碰业务行和迁移的前提下根据目录快照判断框架结构状态（`'empty' | 'pending' | 'ready' | 'blocked'`）；PostgreSQL 自定义查询可用 `postgresGroupMemberProfiles(schema)` 生成只读成员资料投影 SQL（返回 `app_id`、`group_id`、`user_id`、`last_active_at`、`display_name`，由调用方过滤条件，非法 schema 名报 `CONFIG`）。
 
 ## 排查延迟与排队
 

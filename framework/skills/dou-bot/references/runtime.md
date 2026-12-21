@@ -95,12 +95,12 @@ export class ConfirmationController {
 
 - 注册到模块的 controllers。示例只回显点击。真实订单或群管理操作使用有时效的一次性令牌，在服务端绑定账号、会话、操作者、操作目标与业务状态。点击时重新核验当前权限并防止重放。
 - `@OnButton` 支持单个 ID、ID 数组或 `RegExp`（先匹配精确 ID；正则跨控制器按模块导入与控制器注册顺序、同一控制器内按方法名字典序匹配，避免重叠正则），可用 `@Route()` 读取实际 `buttonId`；`ctx.data` 是业务字符串，不自动解析 JSON，也不是权限凭证。
-- 入站 `d.id` 是 `ctx.interactionId`，用于 ACK。顶层 `id` 是 `ctx.eventId`，被动回复时发送为 `event_id`。缺少顶层 ID 时，返回消息、`ctx.reply()` 和错误钩子的被动回复都会报 `INVALID_STATE`。需要主动发送时显式调用 `await ctx.send(...)` 并返回 void。
-- Guard 拒绝和冷却提示有顶层 ID 时走被动回复，缺少时可能主动发送。需要静默拒绝时返回 false 或配置 `message: false`。
+- 入站 `d.id` 是 `ctx.interactionId`，用于 ACK。顶层 `id` 是 `ctx.eventId`，被动回复时发送为 `event_id`。缺少顶层 ID 时，处理器返回消息和 `ctx.reply()` 会报 `INVALID_STATE`；需要主动发送时显式调用 `await ctx.send(...)` 并返回 void。
+- Guard 拒绝、冷却提示和 `onHandlerError` 的错误回复有顶层 ID 时走被动回复，缺少时回退为主动发送。需要静默拒绝时返回 false 或配置 `message: false`。
 - link 打开 HTTP(S) 或客户端/小程序识别的 scheme（拒绝 `javascript:`/`data:`/`file:` 等危险协议）；command 发送包含应用前缀的命令（支持 `enter`、`reply` 引用本消息、`modal` 手机端二次确认框、`anchor: 1 | 'image-picker'` 手机端单聊唤起选图器），不进入 OnButton。
 - callback 支持 `groupId` 互斥分组（同一键盘内同组任一按钮被点击后其余变灰不可点）；按钮 `style` 支持 `'secondary'`（0 灰线框）、`'primary'`（1 蓝线框）、`2`（PC 紫色图标）、`'danger'`（3 白底红字）、`'filled'`（4 蓝底白字），以及 `unsupportTips` 降级提示；`keyboard(..., { style: { fontSize: 'small' } })` 可设为小号按钮。
 - 群管理者按钮用 `permission: { type: 'managers' }`，仅发到群聊；不据此推断操作者的 Role。
-- 默认自动确认只表示“收到点击”（`code = 0`）。manual 模式进入处理器后调用 `await ctx.ack(code?)`（`InteractionAckCode`：`0` 成功、`1` 操作失败、`2` 操作频繁、`3` 重复操作、`4` 没有权限、`5` 仅管理员操作）；Guard/冷却拒绝时框架会补偿确认。
+- 默认自动确认只表示“收到点击”（`code = 0`）。manual 模式进入处理器后调用 `await ctx.ack(code?)`（`InteractionAckCode`：`0` 成功、`1` 操作失败、`2` 操作频繁、`3` 重复操作、`4` 没有权限、`5` 仅管理员操作）；在进入处理器前的任一阶段被拒绝或失败时（中间件、Guard、`@ContextValue`、冷却），框架都会以 `code = 0` 补偿确认。
 - `ButtonContext` 有 `reply`、`send`、`ack` 与可选 `timestamp`（`GroupButtonContext` 另有顶层 `groupId`），没有 `prompt`；需要追问时用 command 按钮引导进入命令。
 - 点击没有携带 `button_data` 时 `ctx.data` 为空字符串。自动 ACK 成功与后续业务结果分开判断。
 
@@ -126,5 +126,5 @@ QQ 自定义键盘限制为 **1～5 行**、每行 **1～5 个按钮**。`keyboa
 - `MessageContext` 可读取 `rawContent`、`mentions`、`mentionedBot`、`faces` 和可选的 `messageType`、`reference`。指令匹配使用移除内联附件、表情标签和已确认的前导自身提及后的 `content`。需要精确原文时用 `rawContent`。
 - `GuardContext` 与 `MiddlewareContext` 先按 `kind` 收窄到 command 或 attachment，`rawContent`、`mentions`、`mentionedBot`、`faces`、`reference` 均为可选字段，例如 `ctx.mentions ?? []`。这两个上下文没有顶层 `messageType`。
 - 外部请求传入 `ctx.signal` 并等待完成；执行结束后不再使用旧 Context。
-- 异常处理推荐在应用入口配置 `AppOptions.onHandlerError(error, context)`：返回消息或 `{ reply?, report? }` 统一映射业务提示（`report: false`）与通用兜底文案（同时覆盖 `middleware`/`guard`/`context`/`cooldown` 阶段故障，参数解析错误由 `invalidInput` 独立控制）；未知异常仍交给 `onError` 或日志，不将凭证、完整响应或堆栈发到聊天中。
+- 异常处理推荐在应用入口配置 `AppOptions.onHandlerError(error, context)`（`context` 提供 `phase`、`appId`、`scene`、`userId`、`groupId?`、`controller`、`method`、`route`、`replied`）：返回消息或 `{ reply?, report? }` 统一映射业务提示（`report: false`）与通用兜底文案（同时覆盖 `middleware`/`guard`/`context`/`cooldown` 阶段故障，参数解析错误由 `invalidInput` 独立控制）；回调受 `execution.errorHandlerTimeoutMs`（默认 `1000` ms，超时抛 `CONTEXT_TIMEOUT`）约束，未知异常仍交给 `onError` 或日志，不将凭证、完整响应或堆栈发到聊天中。
 - 手工回复或发出追问后，处理器通常返回 void。框架在手工回复已成功或仍在发送时抑制重复的错误提示。若发送已失败且没有其他手工回复，`onHandlerError` 仍可提供兜底回复。

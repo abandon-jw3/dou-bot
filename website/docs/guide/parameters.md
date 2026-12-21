@@ -4,16 +4,16 @@
 
 ## 参数 API
 
-| 装饰器                    | 用途                                           | 注入值                 |
-| ------------------------- | ---------------------------------------------- | ---------------------- |
-| `@Arg(index)`             | 按位置取值，下标从 0 开始（Slot 之后）         | `string \| undefined`  |
-| `@Arg(index, options)`    | 按位置取值并校验                               | 指定类型或 `undefined` |
-| `@Option(name, options?)` | 读取 `--page 2`、`-p 2`                        | 指定类型或 `undefined` |
-| `@Slot(name, options)`    | 从任意位置匹配一个词（先于 Arg）               | `string \| undefined`  |
-| `@Rest(options?)`         | 收集剩余普通参数                               | `string[]`             |
-| `@Args()`                 | 获取全部分词，不参与消费                       | `string[]`             |
-| `@Route()`                | 注入本次命中的规范命令名、按钮 ID 或附件路由名 | `string`               |
-| `@Ctx()`                  | 回复、提问或读取消息信息                       | `MessageContext`       |
+| 装饰器                    | 用途                                                                                 | 注入值                 |
+| ------------------------- | ------------------------------------------------------------------------------------ | ---------------------- |
+| `@Arg(index)`             | 按位置取值，下标从 0 开始（Slot 之后）                                               | `string \| undefined`  |
+| `@Arg(index, options)`    | 按位置取值并校验                                                                     | 指定类型或 `undefined` |
+| `@Option(name, options?)` | 读取 `--page 2`、`-p 2`                                                              | 指定类型或 `undefined` |
+| `@Slot(name, options)`    | 从任意位置匹配一个词（先于 Arg）                                                     | `string \| undefined`  |
+| `@Rest(options?)`         | 收集剩余普通参数                                                                     | `string[]`             |
+| `@Args()`                 | 获取全部分词，不参与消费                                                             | `string[]`             |
+| `@Route()`                | 注入本次命中的规范命令名、按钮 ID 或附件路由名（`attachment:<Controller>.<method>`） | `string`               |
+| `@Ctx()`                  | 回复、提问或读取消息信息                                                             | `MessageContext`       |
 
 ## 可运行示例
 
@@ -59,7 +59,7 @@
 
 - 至少提供 `choices` 或 `match`；同时提供时，两项都要通过。
 - 每个 Slot 只接收一个分词，不做中文分词或模糊匹配。
-- `match` 必须同步返回布尔值且无副作用；默认值也会接受匹配校验。
+- 支持 `name`、`description`、`required`、`default`（`default` 同样不能与 `required: true` 共用）；`match` 必须同步返回布尔值且无副作用，默认值也会接受匹配校验。
 - 一个词命中多个 Slot 会报歧义；多个词命中同一 Slot 会报重复。
 - 包含空格的单个参数使用引号，例如 `"未来 三天"`。
 
@@ -77,7 +77,7 @@ server: string
 ```
 
 - 先匹配并校验全部文字参数，再同步归一化；不配置则保留原词。
-- 默认值在启动时归一化一次；无默认值的可选参数缺省为 undefined。
+- 默认值在 `AppFactory.create()` 创建应用时归一化一次；无默认值的可选参数缺省为 undefined。
 - 结果不重新匹配，允许空字符串；Args、Rest 和原始消息不变。
 - 同时输入两个别名仍算重复，不能靠归一化合并。
 - 抛错或返回非字符串/Promise 报 HANDLER_CONTRACT，不自动回复输入提示。
@@ -97,8 +97,8 @@ server: string
 - Args 保留完整分词，包括选项和 `--`；它不消费参数，也不能代替 Rest。
 - 未被参数装饰器接收的普通文字默认忽略；需要读取它们时才声明 Rest。
 - 只声明服务器 Slot 时，“诛恶 梦江南 121”仍匹配“梦江南”，无需增加空用的 Rest。
-- 缺参、类型或范围错误、Slot 重复或歧义、未知或重复选项仍会报错。
-- 只用 `Arg(index)` / Args / Ctx 时，多余参数不报错，缺参为 `undefined`，可用 JS 默认参数。
+- 声明了 `@Slot`、`@Option`、`@Rest`，或为 `@Arg(index, options)` 传入任意 `options` 对象后，命令会进入**结构化解析模式**：不允许重复声明同一 `@Arg` 位置，独立的 `--` 会作为选项终止符被剥离，未加引号的 `--foo`、`-x` 形状词会按未知选项拒绝；缺参、类型或范围错误、Slot 重复或歧义、未知或重复选项均会报错。
+- 仅使用无选项的 `@Arg(index)` / `@Args()` / `@Ctx()` 等非结构化参数时，不启用选项解析：`--foo`、`-x` 和 `--` 原样保留为普通文本，允许重复声明同一 `@Arg(index)`，多余参数不报错，缺参为 `undefined`，可用 JS 默认参数。
 
 ## 选项语法
 
