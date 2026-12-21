@@ -1,19 +1,12 @@
 import { readFile, readdir, access } from 'node:fs/promises';
-import { resolve, relative, dirname } from 'node:path';
+import { resolve, relative } from 'node:path';
 
 const root = resolve('docs/.vitepress/dist');
 const base = '/dou-bot/';
-async function htmlFiles(dir) {
-  const result = [];
-  for (const item of await readdir(dir, { withFileTypes: true })) {
-    const path = resolve(dir, item.name);
-    if (item.isDirectory()) result.push(...(await htmlFiles(path)));
-    else if (path.endsWith('.html')) result.push(path);
-  }
-  return result;
-}
-const files = await htmlFiles(root),
-  cache = new Map();
+const files = (await readdir(root, { recursive: true, withFileTypes: true }))
+  .filter((item) => item.isFile() && item.name.endsWith('.html'))
+  .map((item) => resolve(item.parentPath, item.name));
+const cache = new Map();
 const decode = (text) =>
   text.replaceAll('&amp;', '&').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
 let checked = 0;

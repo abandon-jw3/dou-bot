@@ -677,3 +677,211 @@ await test('departures survive failed writes and conflicting IDs, with no reviva
   assert.equal((await h.app.get(IdentityService).getUser('a', 'group', 'u'))?.unionOpenId, 'U');
   assert.equal(h.app.snapshot().identity?.conflicts, 2);
 });
+
+await test('local names survive card updates, explicit clears and renames across groups', async (t) => {
+  const { members, send } = await fixture(t);
+  await send(chat('g', 'old', 'Alice', start, ''));
+  await send(
+    raw('GROUP_MESSAGE_CREATE', {
+      group_openid: 'g',
+      timestamp: start + 100,
+      author: { member_openid: 'u', member_nickname: 'new' },
+      content: 'hi',
+    }),
+  );
+  assert.equal((await members.get(target, 'u'))?.username, 'Alice');
+  await send(chat('g', '', 'Alice', start + 200, ''));
+  assert.equal((await members.get(target, 'u'))?.displayName, 'Alice');
+  await send(chat('other', '', 'Alice', start + 300, ''));
+  await send(chat('other', '', 'Ann', start + 400, ''));
+  await send(chat('g', '', 'Ann', start + 500, ''));
+  for (const groupId of ['g', 'other'])
+    assert.equal((await members.get({ ...target, groupId }, 'u'))?.username, 'Ann');
+});
+
+for (const enabled of [false, true]) {
+  await test(
+    'a message queued immediately after removal revives only fresh fields, identity=' + enabled,
+    async (t) => {
+      const h = await createMultiTestApplication(Root, {
+        bots: [{ appId: 'a' }],
+        identity: { ...identity, enabled },
+      });
+      t.after(() => h.app.close());
+      await h.app.start();
+      await h.dispatch('a', chat());
+      await h.flush();
+      h.enqueue(
+        'a',
+        raw('GROUP_MEMBER_REMOVE', {
+          group_openid: 'g',
+          member_openid: 'u',
+          timestamp: start + 100,
+        }),
+      );
+      h.enqueue(
+        'a',
+        raw('GROUP_MESSAGE_CREATE', {
+          group_openid: 'g',
+          timestamp: start + 200,
+          content: 'back',
+          author: { member_openid: 'u', username: 'QQ' },
+        }),
+      );
+      await h.flush();
+      const member = await h.app.get(GroupMembers).get(target, 'u');
+      assert.ok(member);
+      assert.equal(member.memberNickname, undefined);
+      assert.deepEqual(h.errors, []);
+    },
+  );
+}
+
+await test('a failed binding cannot advance card or activity time', async (t) => {
+  const { members, send, h } = await fixture(t);
+  await send(chat('g', 'A', 'Alice', start, ''));
+  const failed = t.mock.method(IdentityStore.prototype, 'save', () =>
+    Promise.reject(new Error('database unavailable')),
+  );
+  await send(chat('g', 'A', 'Alice', start + 5000, 'U'));
+  failed.mock.restore();
+  assert.equal(h.app.snapshot().identity?.degraded, 1);
+  await send(chat('g', 'B', 'Alice', start + 3000, ''));
+  assert.equal((await members.get(target, 'u'))?.memberNickname, 'B');
+  await send(
+    raw('GROUP_MEMBER_REMOVE', { group_openid: 'g', member_openid: 'u', timestamp: start + 4000 }),
+  );
+  assert.equal(await members.get(target, 'u'), undefined);
+});
+
+await test('an older Go timestamp with a monotonic suffix cannot revive a departed member', async (t) => {
+  const { members, send } = await fixture(t);
+  await send(chat());
+  await send(
+    raw('GROUP_MEMBER_REMOVE', { group_openid: 'g', member_openid: 'u', timestamp: start + 2000 }),
+  );
+  const stamp = new Date(start + 1000 + 8 * 3600000)
+    .toISOString()
+    .replace('T', ' ')
+    .replace('Z', ' +0800 CST m=+10.000');
+  await send(
+    raw('GROUP_MESSAGE_CREATE', {
+      group_openid: 'g',
+      timestamp: stamp,
+      author: { member_openid: 'u' },
+      content: 'late',
+    }),
+  );
+  assert.equal(await members.get(target, 'u'), undefined);
+});
+
+await test('an evicted profile is reloaded even when a cached address still matches the Union ID', async (t) => {
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'a' }],
+    identity: { ...identity, maxCacheEntries: 2 },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const post = (id: string, union: string, ms: number, name?: string) =>
+    h.dispatch(
+      'a',
+      raw('GROUP_MESSAGE_CREATE', {
+        group_openid: 'g',
+        content: '/inspect',
+        timestamp: start + ms,
+        author: { member_openid: id, union_openid: union, username: name },
+      }),
+    );
+  await post('u', 'U', 1, 'Alice');
+  await post('u', 'U', 2, 'Alice');
+  await post('v', 'V', 3, 'B');
+  await post('alias', 'U', 4);
+  await post('w', 'W', 5, 'C');
+  await post('alias', 'U', 6);
+  assert.equal(seen.at(-1)?.user.id, 'alias');
+  assert.equal(seen.at(-1)?.user.displayName, 'Alice');
+});
+
+await test('bot and contradictory payloads retain event labels without learning a mapping', async (t) => {
+  const h = await createMultiTestApplication(Root, {
+    bots: [{ appId: 'a' }],
+    identity,
+    commands: { ignoreBots: false },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  for (const author of [
+    { member_openid: 'b', bot: true },
+    { id: 'v', member_openid: 'other' },
+  ]) {
+    await h.dispatch(
+      'a',
+      raw('GROUP_MESSAGE_CREATE', {
+        group_openid: 'g',
+        content: '/inspect',
+        author: { ...author, username: 'label', member_nickname: 'card', union_openid: 'U' },
+      }),
+    );
+    assert.equal(seen.at(-1)?.user.username, 'label');
+    assert.equal(seen.at(-1)?.user.displayName, 'card');
+    assert.equal(seen.at(-1)?.user.identityId, undefined);
+  }
+  await h.dispatch(
+    'a',
+    raw('GROUP_MEMBER_REMOVE', { group_openid: 'g', member_openid: 'u', group_member_openid: 'v' }),
+  );
+  assert.equal(h.app.snapshot().bots[0]?.events.skippedMemberRemovals, 1);
+  assert.equal(await h.app.get(GroupMembers).count(target), 0);
+});
+
+await test('invalidating one group does not affect another, closed identity reads consistently reject', async (t) => {
+  const { h, send, members } = await fixture(t);
+  const ids = h.app.get(IdentityService);
+  await send(chat());
+  await send(chat('other'));
+  assert.throws(() => ids.invalidateGroupActivity(null as never), { code: 'HANDLER_CONTRACT' });
+  ids.invalidateGroupActivity(target);
+  await send(chat('other', 'A', 'QQ', start + 50));
+  await send(chat('g', 'A', 'QQ', start + 100));
+  assert.equal((await members.get(target, 'u'))?.lastActiveAt, start + 100);
+  assert.equal((await members.get({ ...target, groupId: 'other' }, 'u'))?.lastActiveAt, start);
+  await h.app.close();
+  for (const id of ['u', 'unknown'])
+    await assert.rejects(ids.getUser('a', 'group', id), { code: 'INVALID_STATE' });
+  await assert.rejects(ids.getGroup('a', 'g'), { code: 'INVALID_STATE' });
+});
+
+await test('a claimed prompt answer has the same identity enrichment as a command', async (t) => {
+  const question = Promise.withResolvers<void>();
+  const answers: { user: UserInfo; group: GroupInfo | undefined }[] = [];
+  @Controller()
+  class Conversation {
+    @Command('ask') async ask(@Ctx() ctx: MessageContext) {
+      answers.push({ user: ctx.user, group: ctx.group });
+      const pending = ctx.prompt('name?');
+      question.resolve();
+      const answer = await pending;
+      if (answer.status === 'received')
+        answers.push({ user: answer.message.user, group: answer.message.group });
+    }
+  }
+  @Module({ controllers: [Conversation] })
+  class AskRoot {}
+  const h = await createMultiTestApplication(AskRoot, {
+    identity,
+    bots: [{ appId: 'a' }],
+    execution: { concurrency: 1 },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const startTask = h.dispatch('a', chat('g', 'A', 'QQ', start, 'U', '/ask'));
+  await question.promise;
+  await h.dispatch('a', chat('g', 'New card', 'QQ', start + 100, 'U', 'answer'));
+  await startTask;
+  assert.equal(answers.length, 2);
+  assert.ok(answers[0]?.user.identityId);
+  assert.equal(answers[1]?.user.identityId, answers[0].user.identityId);
+  assert.equal(answers[1]?.group?.identityId, answers[0].group?.identityId);
+  assert.equal(answers[1]?.user.displayName, 'New card');
+  assert.deepEqual(h.errors, []);
+});

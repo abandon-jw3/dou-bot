@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile, access } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { root, repositoryRoot, runNode } from './paths.mjs';
 import { checkDocumentLinks } from './document-links.mjs';
 
+execFileSync('git', ['check-ignore', '--quiet', 'website/docs/.vitepress/cache/probe.js'], {
+  cwd: repositoryRoot,
+});
 const manifest = JSON.parse(await readFile(resolve(repositoryRoot, 'package.json'), 'utf8'));
 assert.equal(manifest.name, 'dou-bot-repository');
 assert.equal(manifest.private, true);
@@ -49,16 +53,20 @@ for (const name of ['LICENSE', 'NOTICE'])
     await readFile(resolve(root, name), 'utf8'),
     await readFile(resolve(repositoryRoot, name), 'utf8'),
   );
-const readme = resolve(repositoryRoot, 'README.md');
-const links = await checkDocumentLinks(readme, await readFile(readme, 'utf8'));
+let links = 0;
+for (const name of ['README.md', 'CONTRIBUTING.md']) {
+  const file = resolve(repositoryRoot, name);
+  links += await checkDocumentLinks(file, await readFile(file, 'utf8'));
+}
 await runNode(
   [
     resolve(root, 'node_modules/prettier/bin/prettier.cjs'),
     '--check',
     'README.md',
+    'CONTRIBUTING.md',
     'package.json',
     '.prettierrc.json',
-    '.github',
+    '.github/workflows',
   ],
   { cwd: repositoryRoot },
 );

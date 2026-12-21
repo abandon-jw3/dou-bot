@@ -17,8 +17,8 @@ import { everyDense, keys } from '../core/config-validation.js';
 import { FrameworkError } from '../core/errors.js';
 import { hasControlCharacters, isRecord } from '../core/utils.js';
 
-export const MAX_MUTE_MEMBERS = 20;
-export const MAX_MUTE_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_MUTE_MEMBERS = 20;
+const MAX_MUTE_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const RFC3339_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/iu;
@@ -52,7 +52,12 @@ function parseRfc3339(
   if (typeof value !== 'string' || !RFC3339_PATTERN.test(value))
     throw new FrameworkError(code, `Invalid ${label} RFC3339 timestamp`);
   const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed))
+  const date = new Date(value.slice(0, 10) + 'T00:00:00Z');
+  if (
+    !Number.isFinite(parsed) ||
+    date.getUTCDate() !== Number(value.slice(8, 10)) ||
+    Number(value.slice(11, 13)) > 23
+  )
     throw new FrameworkError(code, `Invalid ${label} RFC3339 timestamp`);
   return { text: value, timestamp: parsed };
 }
@@ -108,7 +113,26 @@ export function resolveMuteExpireAt(until: unknown, nowMs: number): string {
   throw new FrameworkError('HANDLER_CONTRACT', 'Invalid mute expiration');
 }
 
-export interface PreparedGroupMemberMutes {
+function assertMuteBatch(
+  items: unknown,
+  message: string,
+): asserts items is readonly Record<string, unknown>[] {
+  if (
+    !Array.isArray(items) ||
+    items.length < 1 ||
+    items.length > MAX_MUTE_MEMBERS ||
+    !everyDense(items, isRecord)
+  )
+    throw new FrameworkError('HANDLER_CONTRACT', message);
+}
+
+function assertMuteOp(value: unknown, message: string): 'add' | 'update' | 'del' {
+  if (value !== 'add' && value !== 'update' && value !== 'del')
+    throw new FrameworkError('HANDLER_CONTRACT', message);
+  return value;
+}
+
+interface PreparedGroupMemberMutes {
   readonly groupId: string;
   readonly payload: QQSetGroupMemberMutesPayload;
   readonly bytes: number;
@@ -120,22 +144,17 @@ export function prepareGroupMemberMutes(
   nowMs: number,
 ): PreparedGroupMemberMutes {
   const groupId = validOpenId(groupIdInput, 'groupId', 'HANDLER_CONTRACT');
-  if (
-    !Array.isArray(changes) ||
-    changes.length < 1 ||
-    changes.length > MAX_MUTE_MEMBERS ||
-    !everyDense(changes, isRecord)
-  )
-    throw new FrameworkError(
-      'HANDLER_CONTRACT',
-      `Group mute changes must be a dense array of 1 to ${MAX_MUTE_MEMBERS} items`,
-    );
+  assertMuteBatch(
+    changes,
+    `Group mute changes must be a dense array of 1 to ${MAX_MUTE_MEMBERS} items`,
+  );
   let bytes = Buffer.byteLength(groupId) + 128;
   const members: QQSetMemberMuteItem[] = changes.map((change) => {
     keys(change, ['op', 'userId', 'until'], 'mute change', 'HANDLER_CONTRACT');
-    const rawOp = change.op === undefined ? 'add' : change.op;
-    if (rawOp !== 'add' && rawOp !== 'update' && rawOp !== 'del')
-      throw new FrameworkError('HANDLER_CONTRACT', 'Invalid mute operation');
+    const rawOp = assertMuteOp(
+      change.op === undefined ? 'add' : change.op,
+      'Invalid mute operation',
+    );
     const member_openid = validOpenId(change.userId, 'userId', 'HANDLER_CONTRACT');
     bytes += Buffer.byteLength(member_openid) + 48;
     if (rawOp === 'del') {
@@ -157,21 +176,10 @@ export function validateSetGroupMemberMutesPayload(
 ): QQSetGroupMemberMutesPayload {
   keys(payload, ['members'], 'mute payload', 'HANDLER_CONTRACT');
   const rawMembers: unknown = payload.members;
-  if (
-    !Array.isArray(rawMembers) ||
-    rawMembers.length < 1 ||
-    rawMembers.length > MAX_MUTE_MEMBERS ||
-    !everyDense(rawMembers, isRecord)
-  )
-    throw new FrameworkError(
-      'HANDLER_CONTRACT',
-      `QQ mute payload requires 1 to ${MAX_MUTE_MEMBERS} member entries`,
-    );
-  const members: QQSetMemberMuteItem[] = rawMembers.map((item: unknown) => {
+  assertMuteBatch(rawMembers, `QQ mute payload requires 1 to ${MAX_MUTE_MEMBERS} member entries`);
+  const members: QQSetMemberMuteItem[] = rawMembers.map((item) => {
     keys(item, ['op', 'member_openid', 'mute_expire_at'], 'mute member', 'HANDLER_CONTRACT');
-    const op = item.op;
-    if (op !== 'add' && op !== 'update' && op !== 'del')
-      throw new FrameworkError('HANDLER_CONTRACT', 'Invalid QQ mute op');
+    const op = assertMuteOp(item.op, 'Invalid QQ mute op');
     const member_openid = validOpenId(item.member_openid, 'member_openid', 'HANDLER_CONTRACT');
     if (op === 'del') {
       if (item.mute_expire_at === undefined) return { op, member_openid };
@@ -243,8 +251,8 @@ export function parseQQGroupMuteState(data: unknown): QQGroupMuteState {
       !isRecord(entry) ||
       typeof entry.member_openid !== 'string' ||
       !entry.member_openid ||
-      (entry.username !== undefined && typeof entry.username !== 'string') ||
-      (entry.union_openid !== undefined && typeof entry.union_openid !== 'string')
+      (entry.username != null && typeof entry.username !== 'string') ||
+      (entry.union_openid != null && typeof entry.union_openid !== 'string')
     )
       throw new FrameworkError('PROTOCOL', 'Invalid QQ muted member record');
     const { text: mute_expire_at } = parseRfc3339(
@@ -255,8 +263,8 @@ export function parseQQGroupMuteState(data: unknown): QQGroupMuteState {
     return {
       member_openid: entry.member_openid,
       mute_expire_at,
-      ...(entry.username === undefined ? {} : { username: entry.username }),
-      ...(entry.union_openid === undefined ? {} : { union_openid: entry.union_openid }),
+      ...(entry.username == null ? {} : { username: entry.username }),
+      ...(entry.union_openid == null ? {} : { union_openid: entry.union_openid }),
     };
   });
 
@@ -280,7 +288,7 @@ export function toGroupMuteState(raw: QQGroupMuteState): GroupMuteState {
   const recurringRules: MuteRecurringRule[] = raw.global_rule.recurring_rules.map((item) =>
     Object.freeze({
       taskId: item.task_id,
-      weekdays: Object.freeze([...item.weekdays]),
+      weekdays: item.weekdays,
       startTime: item.start_time,
       endTime: item.end_time,
       enabled: item.enabled,

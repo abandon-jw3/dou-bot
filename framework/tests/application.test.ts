@@ -28,6 +28,7 @@ import { createTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { RuntimePorts } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
+import { messageEvent, silentLogger } from './helpers.js';
 
 function lifecycleApp(root: Type, ports: RuntimePorts) {
   return Application.create(
@@ -35,7 +36,7 @@ function lifecycleApp(root: Type, ports: RuntimePorts) {
     {
       appId: 'fixture-app',
       secret: 'fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
     },
     {
       fetch: () =>
@@ -73,18 +74,13 @@ await test('a synchronous transport stop failure cannot skip the remaining clean
   assert.ok(result instanceof FrameworkError && result.code === 'CLEANUP_FAILED');
 });
 
-function privateMessage(id: string, content: string, user = 'u', index?: string): QQDispatch {
-  return {
-    op: 0,
-    t: 'C2C_MESSAGE_CREATE',
-    d: {
-      id,
-      author: { user_openid: user },
-      content,
-      ...(index === undefined ? {} : { message_scene: { ext: [`msg_idx=${index}`] } }),
-    },
-  };
-}
+const privateMessage = (id: string, content: string, user = 'u', index?: string): QQDispatch =>
+  messageEvent(content, {
+    id,
+    scene: 'private',
+    user,
+    ...(index === undefined ? {} : { extra: { message_scene: { ext: [`msg_idx=${index}`] } } }),
+  });
 
 await test('one application runs decorated private and group commands through real DI and message encoding', async () => {
   const lifecycle: string[] = [];

@@ -23,6 +23,7 @@ import type {
 } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
+import { noopTransport, silentLogger } from './helpers.js';
 
 let next = 0;
 async function fixture(t: TestContext, root: Type, options: Partial<BotOptions> = {}) {
@@ -34,7 +35,7 @@ async function fixture(t: TestContext, root: Type, options: Partial<BotOptions> 
     {
       appId: 'fixture-app',
       secret: 'fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
       onError(error, context) {
         errors.push({ error, context });
       },
@@ -44,7 +45,7 @@ async function fixture(t: TestContext, root: Type, options: Partial<BotOptions> 
     },
     {
       clock,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
       fetch: async (input) => {
         await Promise.resolve();
         const url =

@@ -5,9 +5,7 @@ import { FrameworkError, QQApiError } from '../src/core/errors.js';
 import { HttpRuntime } from '../src/qq/http.js';
 import { TokenManager } from '../src/qq/token.js';
 import { FakeClock } from './fake-clock.js';
-import { resolveOptions } from './helpers.js';
-
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
+import { resolveOptions, silentLogger as silent } from './helpers.js';
 function fixture(respond: (request: number) => Response | Promise<Response>) {
   const clock = new FakeClock();
   const options = resolveOptions({ appId: 'fixture-app', secret: 'fixture-secret' });
@@ -219,5 +217,30 @@ await test('non-JSON 502 from tokenEndpoint preserves QQApiError httpStatus', as
     );
   } finally {
     f.close();
+  }
+});
+
+await test('invalidated credentials remain redaction inputs through refresh, cancelled refreshes stay quiet', async () => {
+  for (const close of [false, true]) {
+    const wait = Promise.withResolvers<Response>();
+    const f = fixture((n) => (n === 2 ? wait.promise : token('fixture-' + n, 45)));
+    try {
+      const previous = await f.tokens.getToken();
+      await f.clock.advance(5000);
+      assert.equal(f.requests, 2);
+      if (close) f.tokens.close();
+      else f.tokens.invalidate(previous);
+      assert.ok(f.tokens.sensitive().includes(previous));
+      wait.resolve(token('discarded'));
+      await f.clock.flush();
+      assert.deepEqual(f.errors, []);
+      if (!close) {
+        assert.equal(await f.tokens.getToken(), 'fixture-3');
+        assert.ok(f.tokens.sensitive().includes(previous));
+      }
+    } finally {
+      f.close();
+    }
+    assert.equal(f.clock.pending, 0);
   }
 });

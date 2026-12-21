@@ -10,12 +10,14 @@ import { HttpRuntime } from '../src/qq/http.js';
 import type { FetchPort } from '../src/qq/http.js';
 import { TokenManager } from '../src/qq/token.js';
 import { HttpQQApi } from '../src/qq/api.js';
-import { resolveOptions } from './helpers.js';
+import {
+  noopTransport as memoryTransport,
+  resolveOptions,
+  silentLogger as silent,
+} from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
 const credentials = { appId: 'fixture-app', secret: 'fixture-secret', logger: silent };
-const memoryTransport = () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() });
 
 await test('an elapsed deadline rejects late Promise settlement even before the timer callback gets CPU time', async () => {
   const clock = new FakeClock();

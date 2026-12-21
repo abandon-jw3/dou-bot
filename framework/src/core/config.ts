@@ -10,7 +10,7 @@ import type {
   WsTransportOptions,
 } from '../contracts.js';
 import { FrameworkError } from './errors.js';
-import { integer, keys } from './config-validation.js';
+import { boolean, integer, keys } from './config-validation.js';
 import { callable, isRecord, nonempty } from './utils.js';
 import { resolvePrompts } from './prompts.js';
 
@@ -58,27 +58,27 @@ const executionDefaults: Required<ExecutionOptions> = {
   cooldownMaxEntries: 10000,
 };
 
-function boolean(value: unknown, fallback: boolean, label: string): boolean {
-  if (value === undefined) return fallback;
-  if (typeof value !== 'boolean') throw new FrameworkError('CONFIG', `${label} must be boolean`);
-  return value;
-}
-function address(value: string, originOnly = false): string {
+function parseEndpoint(
+  value: string,
+  protocols: readonly string[],
+  message: string,
+  originOnly = false,
+): URL {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new FrameworkError('CONFIG', 'Invalid endpoint URL');
+    throw new FrameworkError('CONFIG', message);
   }
   if (
-    !['https:', 'http:'].includes(url.protocol) ||
+    !protocols.includes(url.protocol) ||
     url.username ||
     url.password ||
     url.hash ||
     (originOnly && (url.pathname !== '/' || url.search))
   )
-    throw new FrameworkError('CONFIG', 'Invalid endpoint origin or credentials');
-  return originOnly ? url.origin : url.href;
+    throw new FrameworkError('CONFIG', message);
+  return url;
 }
 
 export function resolveSharedOptions(raw: SharedOptions) {
@@ -202,27 +202,16 @@ export function resolveBotOptions(
     const maxDelayMs = integer(retry.maxDelayMs, 30000, 'retry.maxDelayMs');
     if (maxDelayMs < baseDelayMs)
       throw new FrameworkError('CONFIG', 'Maximum retry delay is less than its base delay');
-    if (ws.gatewayUrl !== undefined) {
-      let gateway: URL;
-      try {
-        gateway = new URL(ws.gatewayUrl);
-      } catch {
-        throw new FrameworkError('CONFIG', 'Invalid gatewayUrl');
-      }
-      if (
-        !['ws:', 'wss:'].includes(gateway.protocol) ||
-        gateway.username ||
-        gateway.password ||
-        gateway.hash
-      )
-        throw new FrameworkError('CONFIG', 'Invalid gatewayUrl');
-    }
+    const gatewayUrl =
+      ws.gatewayUrl === undefined
+        ? undefined
+        : parseEndpoint(ws.gatewayUrl, ['ws:', 'wss:'], 'Invalid gatewayUrl').href;
     const heartbeatSequenceField = ws.heartbeatSequenceField ?? 's';
     if (heartbeatSequenceField !== 's' && heartbeatSequenceField !== 'd')
       throw new FrameworkError('CONFIG', 'Invalid heartbeat sequence field');
     resolvedTransport = {
       type: 'ws',
-      ...(ws.gatewayUrl === undefined ? {} : { gatewayUrl: ws.gatewayUrl }),
+      ...(gatewayUrl === undefined ? {} : { gatewayUrl }),
       intents: integer(ws.intents, (1 << 25) | (1 << 26), 'intents', 0),
       heartbeatSequenceField,
       connectTimeoutMs: integer(ws.connectTimeoutMs, 15000, 'connectTimeoutMs'),
@@ -270,8 +259,17 @@ export function resolveBotOptions(
     transport: Object.freeze(resolvedTransport),
     api: Object.freeze({
       sandbox,
-      baseUrl: address(baseUrl, true),
-      tokenEndpoint: address(tokenEndpoint),
+      baseUrl: parseEndpoint(
+        baseUrl,
+        ['https:', 'http:'],
+        'Invalid endpoint origin or credentials',
+        true,
+      ).origin,
+      tokenEndpoint: parseEndpoint(
+        tokenEndpoint,
+        ['https:', 'http:'],
+        'Invalid endpoint origin or credentials',
+      ).href,
       requestTimeoutMs: integer(api.requestTimeoutMs, 10000, 'requestTimeoutMs'),
       maxUploadBytes: integer(api.maxUploadBytes, 10485760, 'maxUploadBytes'),
       maxResponseBytes: integer(api.maxResponseBytes, 1048576, 'maxResponseBytes'),

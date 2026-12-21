@@ -5,6 +5,7 @@ import {
   Controller,
   Ctx,
   FrameworkError,
+  image,
   MessageSender,
   Module,
   QQApiError,
@@ -21,48 +22,26 @@ import { Application } from '../src/core/application.js';
 import { MemoryPersistence } from '../src/testing/memory-persistence.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { FakeClock } from './fake-clock.js';
+import { messageEvent, noopTransport, silentLogger } from './helpers.js';
 
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
-const memoryTransport = () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() });
-
-function groupPlainMessage(
+const groupPlainMessage = (
   groupId: string,
   id: string,
   content = 'chat',
   timestamp?: string,
   authorExtra?: Readonly<Record<string, unknown>>,
-): QQDispatch {
-  return {
-    op: 0,
-    t: 'GROUP_MESSAGE_CREATE',
-    d: {
-      id,
-      group_openid: groupId,
-      author: { member_openid: 'u1', ...authorExtra },
-      content,
-      ...(timestamp === undefined ? {} : { timestamp }),
-    },
-  };
-}
+): QQDispatch =>
+  messageEvent(content, {
+    id,
+    scene: 'group',
+    group: groupId,
+    user: 'u1',
+    timestamp,
+    ...(authorExtra ? { author: { ...authorExtra } } : {}),
+  });
 
-function groupAtMessage(
-  groupId: string,
-  id: string,
-  content: string,
-  timestamp?: string,
-): QQDispatch {
-  return {
-    op: 0,
-    t: 'GROUP_AT_MESSAGE_CREATE',
-    d: {
-      id,
-      group_openid: groupId,
-      author: { member_openid: 'u1' },
-      content,
-      ...(timestamp === undefined ? {} : { timestamp }),
-    },
-  };
-}
+const groupAtMessage = (groupId: string, id: string, content: string): QQDispatch =>
+  messageEvent(content, { id, scene: 'group', at: true, group: groupId, user: 'u1' });
 
 function enqueue(app: Application, appId: string, payload: QQDispatch) {
   const raw = JSON.stringify(payload);
@@ -83,23 +62,22 @@ async function createVirtualApp(
   },
 ) {
   const clock = new FakeClock();
+  const { respond, ...rest } = options;
   const fixture = createFixtures({
-    ...(options.respond ? { respond: options.respond } : {}),
+    ...(respond ? { respond } : {}),
   });
-  const { respond: _respond, ...rest } = options;
-  void _respond;
   const app = await Application.create(
     root,
     {
       ...rest,
       database: { host: '127.0.0.1', user: 'offline', database: 'offline', password: '' },
-      logger: silent,
+      logger: silentLogger,
     },
     {
       clock,
       persistence: new MemoryPersistence(),
       fetch: fixture.fetcher,
-      transport: memoryTransport,
+      transport: noopTransport,
     },
   );
   await app.start();
@@ -716,7 +694,7 @@ await test('outbound.active and outbound.passiveReuse validate config and enforc
   const base: AppOptions = {
     database: { host: '127.0.0.1', user: 'offline', database: 'offline', password: '' },
     bots: [{ appId: 'b1', secret: 's' }],
-    logger: silent,
+    logger: silentLogger,
   };
   await assert.rejects(
     Application.create(Root, {
@@ -1277,4 +1255,166 @@ await test('passive reply errors fall back once while content and permission err
     await app.close();
     assert.equal(clock.pending, 0);
   }
+});
+
+await test('large passive and routed broadcasts leave capacity for interactive replies', async () => {
+  @Controller()
+  class Ping {
+    @Command('ping') ping() {
+      return 'pong';
+    }
+  }
+  @Module({ controllers: [Ping] })
+  class Root {}
+  const bots = Array.from({ length: 20 }, (_, i) => ({ appId: 'bot' + i, secret: 'fixture' }));
+  const gate = Promise.withResolvers<void>();
+  const { app, clock, fixture } = await createVirtualApp(Root, {
+    bots,
+    groupMembers: { enabled: false },
+    respond: ({ body }) =>
+      (body as { content?: string } | undefined)?.content === 'bulk'
+        ? gate.promise.then(() => Response.json({ id: 'batch' }))
+        : undefined,
+  });
+  try {
+    const targets = Array.from({ length: 2500 }, (_, i) => ({
+      scene: 'group' as const,
+      appId: 'bot' + (i % 20),
+      groupId: 'group' + i,
+    }));
+    for (const { appId, groupId } of targets) {
+      enqueue(app, appId, groupPlainMessage(groupId, groupId));
+      if (app.snapshot().inbound.pending >= 500) await clock.flush();
+    }
+    await clock.flush();
+    const sender = app.get(MessageSender);
+    const direct = sender.broadcast(targets, 'bulk', { priority: 'low', passive: 'only' });
+    await clock.flush();
+    assert.ok(app.snapshot().outbound.active < 64);
+    assert.equal(await dispatch(app, 'bot0', groupAtMessage('live', 'live', '/ping')), 'accepted');
+    assert.equal(fixture.messages.at(-1)?.payload.content, 'pong');
+    gate.resolve();
+    assert.equal((await direct).sentPassive, targets.length);
+    const routed = await sender.broadcast(
+      targets.map(({ scene, groupId }) => ({ scene, groupId })),
+      'bulk',
+      { priority: 'low', passive: 'only' },
+    );
+    assert.equal(routed.sentPassive, targets.length);
+    assert.equal(app.snapshot().outbound.rejections.queueFull, 0);
+  } finally {
+    gate.resolve();
+    await app.close();
+  }
+});
+
+await test('deferred promotion lets replies go first and releases the last idle slot', async () => {
+  @Controller()
+  class Commands {
+    @Command('ping') ping() {
+      return 'pong';
+    }
+    @Command('silent') silent() {}
+  }
+  @Module({ controllers: [Commands] })
+  class Root {}
+  for (const cap of [1, 2]) {
+    const { app, fixture, clock } = await createVirtualApp(Root, {
+      bots: [{ appId: 'a', secret: 'fixture' }],
+      outbound: { passiveReuse: { maxRepliesPerMessage: cap } },
+    });
+    try {
+      const waiting = app
+        .get(MessageSender)
+        .broadcast([{ scene: 'group', appId: 'a', groupId: 'g' }], 'notice', {
+          passive: 'only',
+          ttlMs: 100,
+          priority: 'low',
+        });
+      await dispatch(app, 'a', groupAtMessage('g', 'm', cap === 1 ? '/silent' : '/ping'));
+      await clock.advance(100);
+      assert.equal((await waiting).sentPassive, 1);
+      assert.deepEqual(
+        fixture.messages.map((m) => m.payload.content),
+        cap === 1 ? ['notice'] : ['pong', 'notice'],
+      );
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+await test('long TTLs are scheduled in safe chunks and private targets never wait for a group window', async (t) => {
+  @Module({})
+  class Root {}
+  const { app, clock } = await createVirtualApp(Root, {
+    bots: [{ appId: 'a', secret: 'fixture' }],
+  });
+  t.after(() => app.close());
+  const sender = app.get(MessageSender);
+  const timer = t.mock.method(clock, 'timeout');
+  const options = { passive: 'only' as const, ttlMs: 2592000000 };
+  const privateJob = sender.broadcast(
+    [{ appId: 'a', scene: 'private', userId: 'p' }],
+    'private',
+    options,
+  );
+  assert.equal(app.snapshot().activeOutbound.pending, 0);
+  assert.equal((await privateJob).expired, 1);
+  const group = sender.broadcast([{ appId: 'a', scene: 'group', groupId: 'g' }], 'group', options);
+  assert.equal(timer.mock.calls.at(-1)?.arguments[1], 2147483647);
+  await clock.advance(2147483647);
+  assert.equal(app.snapshot().activeOutbound.pending, 1);
+  await clock.advance(options.ttlMs - 2147483647);
+  assert.equal((await group).expired, 1);
+});
+
+await test('local validation and invalid replacements consume neither active quota nor passive sequence', async (t) => {
+  @Module({})
+  class Root {}
+  const { app, fixture, clock } = await createVirtualApp(Root, {
+    bots: [{ appId: 'a', secret: 'fixture' }],
+    outbound: { active: { maxPerMinute: 1 }, passiveReuse: { maxRepliesPerMessage: 1 } },
+  });
+  t.after(() => app.close());
+  const sender = app.get(MessageSender);
+  const target = { appId: 'a', scene: 'group' as const, groupId: 'g' };
+  await dispatch(app, 'a', groupPlainMessage('g', 'm'));
+  for (const passive of ['only', 'never'] as const)
+    await assert.rejects(sender.sendMessage(target, 'bad', { timeoutMs: 0, passive }), {
+      code: 'CONFIG',
+    });
+  const upload = await app.bots
+    .get('a')
+    .client.uploadImage({ scene: 'group', groupId: 'other' }, 'https://example.invalid/image');
+  const result = await sender.broadcast([target], 'x'.repeat(1500), {
+    passive: 'only',
+    beforeSend: () => image(upload),
+  });
+  assert.equal(result.failed, 1);
+  assert.match(result.failures[0]!.error.message, /different bot, origin or target/);
+  await sender.sendMessage(target, 'p', { passive: 'only' });
+  const sent = sender.sendMessage(target, 'a', { passive: 'never' });
+  await clock.flush();
+  assert.equal(app.snapshot().activeOutbound.pending, 0);
+  await sent;
+  assert.deepEqual(
+    fixture.messages.map((m) => [m.payload.content, m.payload.msg_seq]),
+    [
+      ['p', 1],
+      ['a', undefined],
+    ],
+  );
+});
+
+await test('drain finishes an admitted passive claim even before its scope tail has run', async () => {
+  @Module({})
+  class Root {}
+  const { app } = await createVirtualApp(Root, { bots: [{ appId: 'a', secret: 'fixture' }] });
+  await dispatch(app, 'a', groupPlainMessage('g', 'm'));
+  const work = app
+    .get(MessageSender)
+    .broadcast([{ scene: 'group', appId: 'a', groupId: 'g' }], 'accepted', { passive: 'only' });
+  await app.close();
+  assert.equal((await work).sentPassive, 1);
 });

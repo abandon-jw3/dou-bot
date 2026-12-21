@@ -1,26 +1,20 @@
 import type { HttpQQApi } from './api.js';
-import type { DefaultQQClient } from './client.js';
 import { QQApi, QQClient } from '../contracts.js';
 import type {
   ApiRequestOptions,
-  ApiResponse,
   BotUser,
   GroupBasicInfo,
   GroupBotState,
   GroupMemberMuteChange,
   GroupMuteState,
   HttpMethod,
-  InteractionAckCode,
   MessageInput,
   MessageTarget,
   MuteExpiration,
   MuteMemberOptions,
   QQFileResult,
-  QQGroupBotState,
-  QQGroupInfo,
-  QQGroupMuteState,
   QQMessagePayload,
-  QQSetGroupMemberMutesPayload,
+  QQReplyFields,
   QQUploadImagePayload,
   RequestOptions,
   SendOptions,
@@ -34,12 +28,18 @@ import type { ActiveDispatchResult, ActiveOutboundScheduler } from '../core/acti
 import type { PassiveClaim } from '../core/passive-window.js';
 import type { Clock } from '../core/clock.js';
 import { errorOf, FrameworkError } from '../core/errors.js';
-import { copyTarget, prepareMessage } from '../message/index.js';
+import {
+  assertKeyboardScene,
+  copyTarget,
+  prepareMessage,
+  snapshotImageSource,
+  targetKey,
+} from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import { bounded, isRecord } from '../core/utils.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 import { createClientFacade } from './facade.js';
-import { keys } from '../core/config-validation.js';
+import { integer, keys } from '../core/config-validation.js';
 import { toGroupBasicInfo } from './group-info.js';
 import { toGroupBotState } from './bot-state.js';
 import {
@@ -48,6 +48,9 @@ import {
   toGroupMuteState,
   validateSetGroupMemberMutesPayload,
 } from './mute.js';
+
+const strBytes = (value: unknown): number =>
+  typeof value === 'string' ? Buffer.byteLength(value) : 0;
 
 function optionsSnapshot<T extends RequestOptions>(input: unknown): T {
   if (input === undefined) return {} as T;
@@ -77,32 +80,46 @@ function jsonSnapshot<T>(value: T): { cloned: T; bytes: number } {
   return { cloned: JSON.parse(text) as T, bytes: Buffer.byteLength(text) };
 }
 
+function withSignalScope<T>(
+  parent: AbortSignal | undefined,
+  child: AbortSignal,
+  operation: () => Promise<T>,
+  observer?: Diagnostics,
+  signals?: Set<AbortSignal>,
+): Promise<T> {
+  const trackSignal = signals !== undefined;
+  const inheritObserver = parent !== undefined && observer !== undefined;
+  if (!trackSignal && !inheritObserver) return operation();
+  if (trackSignal) signals.add(child);
+  if (inheritObserver) observer.inherit(parent, child);
+  const cleanup = () => {
+    if (trackSignal) signals.delete(child);
+    if (inheritObserver) observer.unbind(child);
+  };
+  try {
+    return operation().finally(cleanup);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+type LaneScheduler = <T>(
+  bytes: number,
+  run: (signal: AbortSignal) => Promise<T>,
+  options: RequestOptions,
+) => Promise<T>;
+
 class ManagedQQApi extends QQApi {
   readonly #raw: HttpQQApi;
   readonly #observe: <T>(operation: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
-  readonly #run: <T>(
-    bytes: number,
-    run: (signal: AbortSignal) => Promise<T>,
-    options: RequestOptions,
-  ) => Promise<T>;
-  readonly #control: <T>(
-    bytes: number,
-    run: (signal: AbortSignal) => Promise<T>,
-    options: RequestOptions,
-  ) => Promise<T>;
+  readonly #run: LaneScheduler;
+  readonly #control: LaneScheduler;
   constructor(
     raw: HttpQQApi,
     observe: <T>(operation: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
-    run: <T>(
-      bytes: number,
-      run: (signal: AbortSignal) => Promise<T>,
-      options: RequestOptions,
-    ) => Promise<T>,
-    control: <T>(
-      bytes: number,
-      run: (signal: AbortSignal) => Promise<T>,
-      options: RequestOptions,
-    ) => Promise<T>,
+    run: LaneScheduler,
+    control: LaneScheduler,
   ) {
     super();
     this.#raw = raw;
@@ -110,11 +127,72 @@ class ManagedQQApi extends QQApi {
     this.#run = run;
     this.#control = control;
   }
-  override readonly request = <T = unknown>(
+  #call<T>(
+    input: RequestOptions | undefined,
+    prepare: () => { bytes: number; invoke: (options: RequestOptions) => Promise<T> },
+    schedule: LaneScheduler = this.#run,
+  ): Promise<T> {
+    return this.#observe(() => {
+      const options = optionsSnapshot(input);
+      const { bytes, invoke } = prepare();
+      return schedule(bytes, (signal) => invoke({ ...options, signal }), options);
+    }, input?.signal);
+  }
+  #send(
+    id: string,
+    payload: QQMessagePayload,
+    input: RequestOptions | undefined,
+    send: (id: string, payload: QQMessagePayload, options: RequestOptions) => Promise<SendResult>,
+  ): Promise<SendResult> {
+    return this.#call(input, () => {
+      const { cloned, bytes: bodyBytes } = jsonSnapshot(payload);
+      return {
+        bytes: strBytes(id) + bodyBytes + 128,
+        invoke: (options) => send(id, cloned, options),
+      };
+    });
+  }
+  #upload(
+    id: string,
+    payload: QQUploadImagePayload,
+    input: RequestOptions | undefined,
+    upload: (
+      id: string,
+      payload: QQUploadImagePayload,
+      options: RequestOptions,
+    ) => Promise<QQFileResult>,
+  ): Promise<QQFileResult> {
+    return this.#call(input, () => {
+      const { snapshot, bytes } = uploadSnapshot(payload);
+      return { bytes, invoke: (options) => upload(id, snapshot, options) };
+    });
+  }
+  #delete(
+    id: string,
+    messageId: string,
+    input: RequestOptions | undefined,
+    del: (id: string, messageId: string, options: RequestOptions) => Promise<void>,
+  ): Promise<void> {
+    return this.#call(input, () => ({
+      bytes: strBytes(id) + strBytes(messageId) + 128,
+      invoke: (options) => del(id, messageId, options),
+    }));
+  }
+  #readGroup<T>(
+    groupId: string,
+    input: RequestOptions | undefined,
+    read: (options: RequestOptions) => Promise<T>,
+  ): Promise<T> {
+    return this.#call(input, () => ({
+      bytes: strBytes(groupId) + 128,
+      invoke: read,
+    }));
+  }
+  override readonly request: QQApi['request'] = <T = unknown>(
     method: HttpMethod,
     path: string,
     input?: ApiRequestOptions,
-  ): Promise<ApiResponse<T>> =>
+  ) =>
     this.#observe(() => {
       const options = optionsSnapshot<ApiRequestOptions>(input);
       const { signal: _signal, query, body, ...rest } = options;
@@ -126,187 +204,80 @@ class ManagedQQApi extends QQApi {
         ...(querySnap?.cloned === undefined ? {} : { query: querySnap.cloned }),
         ...(bodySnap?.cloned === undefined ? {} : { body: bodySnap.cloned }),
       };
-      const bytes =
-        (typeof path === 'string' ? Buffer.byteLength(path) : 0) +
-        (querySnap?.bytes ?? 0) +
-        (bodySnap?.bytes ?? 0) +
-        128;
+      const bytes = strBytes(path) + (querySnap?.bytes ?? 0) + (bodySnap?.bytes ?? 0) + 128;
       return this.#run(
         bytes,
         (signal) => this.#raw.request<T>(method, path, { ...copied, signal }),
         options,
       );
     }, input?.signal);
-  override readonly getSelf = (input?: RequestOptions): Promise<BotUser> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      return this.#run(128, (signal) => this.#raw.getSelf({ ...options, signal }), options);
-    }, input?.signal);
-  override readonly getGateway = (input?: RequestOptions): Promise<{ url: string }> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      return this.#run(128, (signal) => this.#raw.getGateway({ ...options, signal }), options);
-    }, input?.signal);
-  override readonly sendGroupMessage = (
-    groupId: string,
-    payload: QQMessagePayload,
-    input?: RequestOptions,
-  ): Promise<SendResult> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const { cloned, bytes: bodyBytes } = jsonSnapshot(payload);
-      const bytes =
-        (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + bodyBytes + 128;
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.sendGroupMessage(groupId, cloned, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  override readonly sendPrivateMessage = (
-    userId: string,
-    payload: QQMessagePayload,
-    input?: RequestOptions,
-  ): Promise<SendResult> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const { cloned, bytes: bodyBytes } = jsonSnapshot(payload);
-      const bytes = (typeof userId === 'string' ? Buffer.byteLength(userId) : 0) + bodyBytes + 128;
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.sendPrivateMessage(userId, cloned, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  override readonly uploadGroupImage = (
-    groupId: string,
-    payload: QQUploadImagePayload,
-    input?: RequestOptions,
-  ): Promise<QQFileResult> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const { snapshot, bytes } = uploadSnapshot(payload);
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.uploadGroupImage(groupId, snapshot, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  override readonly uploadPrivateImage = (
-    userId: string,
-    payload: QQUploadImagePayload,
-    input?: RequestOptions,
-  ): Promise<QQFileResult> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const { snapshot, bytes } = uploadSnapshot(payload);
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.uploadPrivateImage(userId, snapshot, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  override readonly deleteGroupMessage = (
-    groupId: string,
-    messageId: string,
-    input?: RequestOptions,
-  ): Promise<void> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const bytes =
-        (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) +
-        (typeof messageId === 'string' ? Buffer.byteLength(messageId) : 0) +
-        128;
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.deleteGroupMessage(groupId, messageId, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  override readonly deletePrivateMessage = (
-    userId: string,
-    messageId: string,
-    input?: RequestOptions,
-  ): Promise<void> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const bytes =
-        (typeof userId === 'string' ? Buffer.byteLength(userId) : 0) +
-        (typeof messageId === 'string' ? Buffer.byteLength(messageId) : 0) +
-        128;
-      return this.#run(
-        bytes,
-        (signal) => this.#raw.deletePrivateMessage(userId, messageId, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  override readonly acknowledgeInteraction = (
-    interactionId: string,
-    code: InteractionAckCode = 0,
-    input?: RequestOptions,
-  ): Promise<void> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const bytes =
-        (typeof interactionId === 'string' ? Buffer.byteLength(interactionId) : 0) + 128;
-      return this.#control(
-        bytes,
-        (signal) => this.#raw.acknowledgeInteraction(interactionId, code, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
-  #readGroup<T>(
-    groupId: string,
-    input: RequestOptions | undefined,
-    read: (options: RequestOptions) => Promise<T>,
-  ): Promise<T> {
-    return this.#observe(() => {
-      const options = optionsSnapshot(input);
-      const bytes = (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + 128;
-      return this.#run(bytes, (signal) => read({ ...options, signal }), options);
-    }, input?.signal);
-  }
-  override readonly getGroupInfo = (
-    groupId: string,
-    input?: RequestOptions,
-  ): Promise<QQGroupInfo> =>
+  override readonly getSelf: QQApi['getSelf'] = (input) =>
+    this.#call(input, () => ({ bytes: 128, invoke: (options) => this.#raw.getSelf(options) }));
+  override readonly getGateway: QQApi['getGateway'] = (input) =>
+    this.#call(input, () => ({ bytes: 128, invoke: (options) => this.#raw.getGateway(options) }));
+  override readonly sendGroupMessage: QQApi['sendGroupMessage'] = (groupId, payload, input) =>
+    this.#send(groupId, payload, input, (id, body, options) =>
+      this.#raw.sendGroupMessage(id, body, options),
+    );
+  override readonly sendPrivateMessage: QQApi['sendPrivateMessage'] = (userId, payload, input) =>
+    this.#send(userId, payload, input, (id, body, options) =>
+      this.#raw.sendPrivateMessage(id, body, options),
+    );
+  override readonly uploadGroupImage: QQApi['uploadGroupImage'] = (groupId, payload, input) =>
+    this.#upload(groupId, payload, input, (id, body, options) =>
+      this.#raw.uploadGroupImage(id, body, options),
+    );
+  override readonly uploadPrivateImage: QQApi['uploadPrivateImage'] = (userId, payload, input) =>
+    this.#upload(userId, payload, input, (id, body, options) =>
+      this.#raw.uploadPrivateImage(id, body, options),
+    );
+  override readonly deleteGroupMessage: QQApi['deleteGroupMessage'] = (groupId, messageId, input) =>
+    this.#delete(groupId, messageId, input, (id, msgId, options) =>
+      this.#raw.deleteGroupMessage(id, msgId, options),
+    );
+  override readonly deletePrivateMessage: QQApi['deletePrivateMessage'] = (
+    userId,
+    messageId,
+    input,
+  ) =>
+    this.#delete(userId, messageId, input, (id, msgId, options) =>
+      this.#raw.deletePrivateMessage(id, msgId, options),
+    );
+  override readonly acknowledgeInteraction: QQApi['acknowledgeInteraction'] = (
+    interactionId,
+    code = 0,
+    input,
+  ) =>
+    this.#call(
+      input,
+      () => ({
+        bytes: strBytes(interactionId) + 128,
+        invoke: (options) => this.#raw.acknowledgeInteraction(interactionId, code, options),
+      }),
+      this.#control,
+    );
+  override readonly getGroupInfo: QQApi['getGroupInfo'] = (groupId, input) =>
     this.#readGroup(groupId, input, (options) => this.#raw.getGroupInfo(groupId, options));
-  override readonly getGroupBotState = (
-    groupId: string,
-    input?: RequestOptions,
-  ): Promise<QQGroupBotState> =>
+  override readonly getGroupBotState: QQApi['getGroupBotState'] = (groupId, input) =>
     this.#readGroup(groupId, input, (options) => this.#raw.getGroupBotState(groupId, options));
-  override readonly getGroupMuteState = (
-    groupId: string,
-    input?: RequestOptions,
-  ): Promise<QQGroupMuteState> =>
+  override readonly getGroupMuteState: QQApi['getGroupMuteState'] = (groupId, input) =>
     this.#readGroup(groupId, input, (options) => this.#raw.getGroupMuteState(groupId, options));
-  override readonly setGroupMemberMutes = (
-    groupId: string,
-    payload: QQSetGroupMemberMutesPayload,
-    input?: RequestOptions,
-  ): Promise<void> =>
-    this.#observe(() => {
-      const options = optionsSnapshot(input);
+  override readonly setGroupMemberMutes: QQApi['setGroupMemberMutes'] = (groupId, payload, input) =>
+    this.#call(input, () => {
       const validated = validateSetGroupMemberMutesPayload(payload);
-      const bodyBytes = Buffer.byteLength(JSON.stringify(validated));
-      const bytes =
-        (typeof groupId === 'string' ? Buffer.byteLength(groupId) : 0) + bodyBytes + 128;
-      return this.#run(
-        bytes,
-        (signal) =>
-          this.#raw.setPreparedGroupMemberMutes(groupId, validated, { ...options, signal }),
-        options,
-      );
-    }, input?.signal);
+      return {
+        bytes: strBytes(groupId) + Buffer.byteLength(JSON.stringify(validated)) + 128,
+        invoke: (options) => this.#raw.setPreparedGroupMemberMutes(groupId, validated, options),
+      };
+    });
 }
 
-/** Explicit account client. The raw client and API never escape this wrapper. */
+/** Explicit account client. The raw HTTP API never escapes this wrapper. */
 export class ManagedQQClient extends QQClient {
   override readonly api: QQApi;
   private readonly controls: OutboundQueue;
   constructor(
-    private readonly raw: DefaultQQClient,
+    private readonly rawApi: HttpQQApi,
     private readonly config: ResolvedOptions,
     private readonly queue: OutboundQueue,
     private readonly activeScheduler: ActiveOutboundScheduler,
@@ -331,7 +302,7 @@ export class ManagedQQClient extends QQClient {
       'control',
     );
     this.api = new ManagedQQApi(
-      raw.api,
+      rawApi,
       (operation, signal) => this.observe(operation, signal),
       (bytes, run, options) => this.run(bytes, run, options),
       (bytes, run, options) => this.schedule(this.controls, bytes, run, options),
@@ -372,8 +343,9 @@ export class ManagedQQClient extends QQClient {
     options: RequestOptions,
     priority: OutboundLanePriority = 'interactive',
     admitted = false,
+    broadcast = false,
   ): Promise<T> {
-    return this.schedule(this.queue, bytes, run, options, priority, admitted);
+    return this.schedule(this.queue, bytes, run, options, priority, admitted, broadcast);
   }
   private schedule<T>(
     queue: OutboundQueue,
@@ -382,6 +354,7 @@ export class ManagedQQClient extends QQClient {
     options: RequestOptions,
     priority: OutboundLanePriority = 'interactive',
     admitted = false,
+    broadcast = false,
   ): Promise<T> {
     this.allowed(options.signal, admitted);
     return queue.run(
@@ -397,7 +370,107 @@ export class ManagedQQClient extends QQClient {
       },
       options.signal,
       priority,
+      broadcast,
     );
+  }
+  validateDelivery(target: MessageTarget, message: PreparedMessage) {
+    if (message.kind === 'markdown') assertKeyboardScene(message.keyboard, target.scene);
+    if (
+      message.kind !== 'image' ||
+      typeof message.source === 'string' ||
+      message.source instanceof Uint8Array
+    )
+      return;
+    const uploaded = message.source;
+    if (
+      uploaded.appId !== this.config.appId ||
+      uploaded.apiOrigin !== this.config.api.baseUrl ||
+      targetKey(uploaded.target) !== targetKey(target)
+    )
+      throw new FrameworkError(
+        'HANDLER_CONTRACT',
+        'Uploaded image belongs to a different bot, origin or target',
+      );
+    if (uploaded.expiresAt !== undefined && uploaded.expiresAt <= this.clock.wallTime())
+      throw new FrameworkError('HANDLER_CONTRACT', 'Uploaded image has expired');
+  }
+  /** Internal path: target/message/options are owned snapshots; preserve bytes through upload and send. */
+  private async sendRawPrepared(
+    target: MessageTarget,
+    message: PreparedMessage,
+    options: SendOptions = {},
+  ): Promise<SendResult> {
+    const reply: QQReplyFields = options.reply
+      ? 'eventId' in options.reply && options.reply.eventId !== undefined
+        ? { event_id: options.reply.eventId }
+        : { msg_id: options.reply.messageId, msg_seq: options.reply.sequence }
+      : {};
+    let payload: QQMessagePayload;
+    if (message.kind === 'text') payload = { ...reply, msg_type: 0, content: message.content };
+    else if (message.kind === 'markdown')
+      payload = {
+        ...reply,
+        msg_type: 2,
+        markdown: { content: message.content },
+        ...(message.keyboard === undefined ? {} : { keyboard: message.keyboard }),
+      };
+    else {
+      const source = message.source;
+      const uploaded =
+        typeof source === 'string' || source instanceof Uint8Array
+          ? await this.uploadRawPrepared(target, source, options)
+          : source;
+      payload = {
+        ...reply,
+        msg_type: 7,
+        content: message.caption || ' ',
+        media: { file_info: uploaded.fileInfo },
+      };
+    }
+    return this.rawApi.sendPrepared(
+      target.scene,
+      target.scene === 'group' ? target.groupId : target.userId,
+      payload,
+      options,
+    );
+  }
+  /** Inputs here already belong to the SDK snapshot; enforce per-bot maxUploadBytes without re-copying. */
+  private async uploadRawPrepared(
+    target: MessageTarget,
+    source: string | Uint8Array,
+    options?: RequestOptions,
+  ): Promise<UploadedImage> {
+    if (
+      source instanceof Uint8Array &&
+      (!source.length || source.length > this.config.api.maxUploadBytes)
+    )
+      throw new FrameworkError('RESOURCE_LIMIT', 'Image size is outside the configured limit');
+    const payload: QQUploadImagePayload =
+      typeof source === 'string'
+        ? { file_type: 1, srv_send_msg: false, url: source }
+        : {
+            file_type: 1,
+            srv_send_msg: false,
+            file_data: Buffer.from(source.buffer, source.byteOffset, source.byteLength).toString(
+              'base64',
+            ),
+          };
+    const started = this.clock.wallTime();
+    const file = await this.rawApi.uploadPrepared(
+      target.scene,
+      target.scene === 'group' ? target.groupId : target.userId,
+      payload,
+      options,
+    );
+    return Object.freeze({
+      kind: 'uploaded-image',
+      appId: this.config.appId,
+      apiOrigin: this.config.api.baseUrl,
+      target: Object.freeze({ ...target }),
+      fileInfo: file.file_info,
+      ...(file.file_uuid === undefined ? {} : { fileUuid: file.file_uuid }),
+      ...(file.ttl === undefined ? {} : { expiresAt: started + Math.round(file.ttl * 1000) }),
+    });
   }
   override getSelf(options?: RequestOptions): Promise<BotUser> {
     return this.api.getSelf(options);
@@ -439,38 +512,30 @@ export class ManagedQQClient extends QQClient {
       (callerSignal !== undefined &&
         (this.isContextSignal(callerSignal) || this.managed.has(callerSignal)));
     this.allowed(callerSignal, effectiveAdmitted);
+    integer(requestOptions.timeoutMs, this.config.api.requestTimeoutMs, 'request timeout');
+    this.validateDelivery(target, message);
 
     if (reply !== undefined) {
       return this.run(
         message.bytes,
-        (signal) =>
-          this.raw.sendPreparedMessage(target, message, { ...requestOptions, reply, signal }),
+        (signal) => {
+          this.validateDelivery(target, message);
+          return this.sendRawPrepared(target, message, { ...requestOptions, reply, signal });
+        },
         requestOptions,
         controls.lane,
         effectiveAdmitted,
       ).then((result) => ({ result, delivery: 'passive' as const }));
     }
 
-    const withObserver = <T>(signal: AbortSignal, op: () => Promise<T>): Promise<T> => {
-      const inherited = callerSignal !== undefined && this.observer !== undefined;
-      if (inherited) this.observer.inherit(callerSignal, signal);
-      try {
-        return op().finally(() => {
-          if (inherited) this.observer?.unbind(signal);
-        });
-      } catch (error) {
-        if (inherited) this.observer?.unbind(signal);
-        throw error;
-      }
-    };
-
     const expiresAt = this.clock.monotonic() + (controls.ttlMs ?? Infinity);
     const deliver = async (signal: AbortSignal, reservation: PassiveClaim | (() => void)) => {
+      const now = this.clock.monotonic();
+      if (now >= expiresAt)
+        throw new FrameworkError('BROADCAST_EXPIRED', 'Outbound message TTL expired');
       let payload = message;
       if (controls.beforeSend) {
         signal.throwIfAborted();
-        const now = this.clock.monotonic();
-        if (now >= expiresAt) throw new FrameworkError('BROADCAST_EXPIRED', 'Broadcast expired');
         const deadline = new AbortController();
         const checkSignal = AbortSignal.any([signal, deadline.signal]);
         const address = Object.freeze({ ...target, appId: this.config.appId });
@@ -501,17 +566,33 @@ export class ManagedQQClient extends QQClient {
         }
       }
       signal.throwIfAborted();
+      this.validateDelivery(target, payload);
       const reference =
         typeof reservation === 'function'
           ? undefined
           : { messageId: reservation.messageId, sequence: reservation.commit() };
       if (typeof reservation === 'function') reservation();
-      return this.raw.sendPreparedMessage(target, payload, {
+      return this.sendRawPrepared(target, payload, {
         ...requestOptions,
         ...(reference ? { reply: reference } : {}),
         signal,
       });
     };
+    const runDelivery = (signal: AbortSignal, reservation: PassiveClaim | (() => void)) =>
+      withSignalScope(
+        callerSignal,
+        signal,
+        () =>
+          this.run(
+            message.bytes,
+            (runSignal) => deliver(runSignal, reservation),
+            { ...requestOptions, signal },
+            controls.priority,
+            true,
+            controls.broadcast,
+          ),
+        this.observer,
+      );
     return this.activeScheduler.enqueue({
       appId: this.config.appId,
       ...(target.scene === 'group' ? { groupId: target.groupId } : {}),
@@ -523,15 +604,7 @@ export class ManagedQQClient extends QQClient {
       sendPassive: (claim, signal) => {
         const sent = claim.scope.tail.then(() => {
           signal.throwIfAborted();
-          return withObserver(signal, () =>
-            this.run(
-              message.bytes,
-              (runSignal) => deliver(runSignal, claim),
-              { ...requestOptions, signal },
-              controls.priority,
-              effectiveAdmitted,
-            ),
-          );
+          return runDelivery(signal, claim);
         });
         claim.scope.tail = sent.then(
           () => {},
@@ -539,16 +612,7 @@ export class ManagedQQClient extends QQClient {
         );
         return sent;
       },
-      sendActive: (signal, commit) =>
-        withObserver(signal, () =>
-          this.run(
-            message.bytes,
-            (runSignal) => deliver(runSignal, commit),
-            { ...requestOptions, signal },
-            controls.priority,
-            effectiveAdmitted,
-          ),
-        ),
+      sendActive: (signal, commit) => runDelivery(signal, commit),
     });
   }
   override uploadImage(
@@ -558,20 +622,14 @@ export class ManagedQQClient extends QQClient {
   ): Promise<UploadedImage> {
     return this.observe(() => {
       const target = this.target(targetInput);
-      const checked = prepareMessage(
-        { kind: 'image', source: sourceInput },
-        this.config.api.maxUploadBytes,
-      );
-      if (
-        checked.kind !== 'image' ||
-        !(typeof checked.source === 'string' || checked.source instanceof Uint8Array)
-      )
+      const checked = snapshotImageSource(sourceInput, this.config.api.maxUploadBytes);
+      if (!(typeof checked.source === 'string' || checked.source instanceof Uint8Array))
         throw new FrameworkError('HANDLER_CONTRACT', 'Invalid upload');
       const source = checked.source;
       const copied = optionsSnapshot(options);
       return this.run(
-        checked.bytes,
-        (signal) => this.raw.uploadPreparedImage(target, source, { ...copied, signal }),
+        checked.bytes + 128,
+        (signal) => this.uploadRawPrepared(target, source, { ...copied, signal }),
         copied,
       );
     }, options?.signal);
@@ -585,16 +643,13 @@ export class ManagedQQClient extends QQClient {
       const target = this.target(targetInput);
       const copied = optionsSnapshot(options);
       const id = target.scene === 'group' ? target.groupId : target.userId;
-      const bytes =
-        Buffer.byteLength(id) +
-        (typeof messageId === 'string' ? Buffer.byteLength(messageId) : 0) +
-        128;
+      const bytes = Buffer.byteLength(id) + strBytes(messageId) + 128;
       return this.run(
         bytes,
         (signal) =>
           target.scene === 'group'
-            ? this.raw.api.deleteGroupMessage(id, messageId, { ...copied, signal })
-            : this.raw.api.deletePrivateMessage(id, messageId, { ...copied, signal }),
+            ? this.rawApi.deleteGroupMessage(id, messageId, { ...copied, signal })
+            : this.rawApi.deletePrivateMessage(id, messageId, { ...copied, signal }),
         copied,
       );
     }, options?.signal);
@@ -616,17 +671,17 @@ export class ManagedQQClient extends QQClient {
   }
   override getGroupInfo(groupId: string, options?: RequestOptions): Promise<GroupBasicInfo> {
     return this.readGroup(groupId, options, async (id, request) =>
-      toGroupBasicInfo(await this.raw.api.getGroupInfo(id, request)),
+      toGroupBasicInfo(await this.rawApi.getGroupInfo(id, request)),
     );
   }
   override getGroupBotState(groupId: string, options?: RequestOptions): Promise<GroupBotState> {
     return this.readGroup(groupId, options, async (id, request) =>
-      toGroupBotState(await this.raw.api.getGroupBotState(id, request)),
+      toGroupBotState(await this.rawApi.getGroupBotState(id, request)),
     );
   }
   override getGroupMuteState(groupId: string, options?: RequestOptions): Promise<GroupMuteState> {
     return this.readGroup(groupId, options, async (id, request) =>
-      toGroupMuteState(await this.raw.api.getGroupMuteState(id, request)),
+      toGroupMuteState(await this.rawApi.getGroupMuteState(id, request)),
     );
   }
   override setGroupMemberMutes(
@@ -646,7 +701,7 @@ export class ManagedQQClient extends QQClient {
     return this.run(
       prepared.bytes,
       (signal) =>
-        this.raw.api.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
+        this.rawApi.setPreparedGroupMemberMutes(prepared.groupId, prepared.payload, {
           ...copied,
           signal,
         }),
@@ -697,25 +752,10 @@ export function scopedClient(
         signal.throwIfAborted();
         const options = optionsSnapshot<Options>(input);
         const combined = options.signal ? AbortSignal.any([signal, options.signal]) : signal;
-        const registered = combined !== signal;
-        if (registered) {
-          signals?.add(combined);
-          observer?.inherit(signal, combined);
-        }
-        try {
-          return operation({ ...options, signal: combined }).finally(() => {
-            if (registered) {
-              signals?.delete(combined);
-              observer?.unbind(combined);
-            }
-          });
-        } catch (error) {
-          if (registered) {
-            signals?.delete(combined);
-            observer?.unbind(combined);
-          }
-          throw error;
-        }
+        const call = () => operation({ ...options, signal: combined });
+        return combined === signal
+          ? call()
+          : withSignalScope(signal, combined, call, observer, signals);
       }),
   );
 }

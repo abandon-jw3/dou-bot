@@ -3,13 +3,13 @@ import { SingleTestApplication as BotFactory } from '../src/testing/single-bot.j
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
-import { Arg, Command, Controller, FrameworkError, Module } from '../src/index.js';
+import { EventEmitter } from 'node:events';
+import { Arg, BotManager, Command, Controller, FrameworkError, Module } from '../src/index.js';
 import type { QQDispatch, WsTransportOptions } from '../src/index.js';
-import { qqServer, until } from './helpers.js';
+import { qqServer, silentLogger as silent, until } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
 function configuration(
   url: string,
   transport: Partial<WsTransportOptions> = {},
@@ -53,13 +53,17 @@ for (const field of ['s', 'd'] as const) {
       await app.start();
       backend.sockets[0]?.send(JSON.stringify(message('first', 2)));
       await until(
-        () => backend.messages.length === 1 && backend.frames.some((item) => item.frame.op === 1),
+        () =>
+          backend.messages.length === 1 &&
+          backend.frames.some((item) => item.frame.op === 1 && item.frame[field] === 2),
       );
       assert.equal(backend.upgrades[0]?.authorization, 'QQBot fixture-token');
       assert.equal(backend.upgrades[0]?.appId, 'fixture-app');
       assert.equal(backend.messages[0]?.content, 'fixture');
       assert.equal(backend.messagePaths[0], '/v2/users/u/messages');
-      const heartbeat = backend.frames.find((item) => item.frame.op === 1)?.frame;
+      const heartbeat = backend.frames.find(
+        (item) => item.frame.op === 1 && item.frame[field] === 2,
+      )?.frame;
       assert.equal(heartbeat?.[field], 2);
       assert.equal(heartbeat?.[field === 's' ? 'd' : 's'], undefined);
       backend.sockets[0]?.send(
@@ -474,5 +478,92 @@ await test('server op:1 heartbeat resets interval without false timeout, and fat
   } finally {
     await failing.close();
     await rejectedBackend.close();
+  }
+});
+
+await test('fatal close after READY fails the account and permits direct restart', async () => {
+  const backend = await qqServer({ heartbeatInterval: 60000 });
+  const clock = new FakeClock();
+  const app = await Application.create(Root, configuration(backend.url), { clock });
+  try {
+    await app.start();
+    const bot = app.get(BotManager).get('fixture-app');
+    for (const code of [4014, 4914, 4915]) {
+      const before = backend.sockets.length;
+      backend.sockets.at(-1)!.close(code);
+      await until(() => bot.status === 'failed');
+      await clock.flush();
+      assert.equal(clock.pending, 0);
+      await bot.start();
+      assert.equal(bot.status, 'running');
+      assert.equal(backend.sockets.length, before + 1);
+    }
+  } finally {
+    await app.close();
+    await backend.close();
+  }
+});
+
+await test('close while connecting does not replace the handshake timeout', async () => {
+  const clock = new FakeClock();
+  const errors: Error[] = [];
+  const app = await Application.create(
+    Root,
+    configuration(
+      'https://example.invalid',
+      { gatewayUrl: ' wss://fixture.invalid ', connectTimeoutMs: 50 },
+      {
+        onError(error) {
+          errors.push(error);
+        },
+      },
+    ),
+    {
+      clock,
+      fetch: () => Promise.resolve(Response.json({ access_token: 'offline', expires_in: 7200 })),
+      socketFactory: (url) => {
+        assert.equal(url, 'wss://fixture.invalid/');
+        const socket = new EventEmitter();
+        return Object.assign(socket, {
+          close() {
+            queueMicrotask(() => {
+              socket.emit('error', new Error('secondary close error'));
+              socket.emit('close', 1006);
+            });
+          },
+          terminate() {},
+        }) as unknown as WebSocket;
+      },
+    },
+  );
+  const failure = assert.rejects(app.start());
+  await clock.advance(50);
+  await failure;
+  assert.ok(
+    errors.some(
+      (e) =>
+        e instanceof FrameworkError &&
+        e.code === 'TRANSPORT' &&
+        e.message.includes('handshake timed out'),
+    ),
+  );
+  assert.ok(errors.every((e) => e.message !== 'secondary close error'));
+  await app.close();
+});
+
+await test('WS close codes distinguish invalid credentials, discarded sessions and resumable sessions', async () => {
+  for (const code of [4004, 4006, 4008]) {
+    const backend = await qqServer({ heartbeatInterval: 60000 });
+    const app = await Application.create(Root, configuration(backend.url));
+    try {
+      await app.start();
+      backend.sockets[0]!.close(code);
+      await until(() => backend.sockets.length === 2 && app.status === 'running');
+      assert.equal(backend.frames.find((f) => f.connection === 2)?.frame.op, code === 4008 ? 6 : 2);
+      assert.equal(backend.tokenRequests, code === 4004 ? 2 : 1);
+    } finally {
+      await app.close();
+      await backend.close();
+    }
   }
 });

@@ -7,12 +7,10 @@ import { FrameworkError } from '../src/index.js';
 import { Application } from '../src/core/application.js';
 import { OutboundQueue } from '../src/core/outbound.js';
 import { ErrorReporter } from '../src/core/logging.js';
-import { createMultiTestApplication } from '../src/testing/index.js';
+import { createMultiTestApplication, createTestApplication } from '../src/testing/index.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { MemoryPersistence } from '../src/testing/memory-persistence.js';
-import { until } from './helpers.js';
-
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
+import { silentLogger as silent, until } from './helpers.js';
 
 await test('provider declarations reject misspelled options and non-array injection lists before startup', async () => {
   const recipes = [
@@ -460,4 +458,18 @@ await test('module declarations snapshot provider recipes while preserving useVa
   } finally {
     await h.app.close();
   }
+});
+
+await test('both test harnesses report bad dispatches as rejected promises', async (t) => {
+  @Module({})
+  class Root {}
+  const single = await createTestApplication(Root);
+  const multi = await createMultiTestApplication(Root);
+  t.after(async () => {
+    await Promise.all([single.app.close(), multi.app.close()]);
+  });
+  const payload = { op: 0 as const, t: 'TEST', d: { n: 1n } };
+  await assert.rejects(single.dispatch(payload), TypeError);
+  await assert.rejects(multi.dispatch('offline-app', payload), TypeError);
+  await assert.rejects(multi.dispatch('missing', payload), { code: 'BOT_UNAVAILABLE' });
 });

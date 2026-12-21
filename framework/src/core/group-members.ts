@@ -1,7 +1,7 @@
 import { memberDisplayName } from './identity.js';
 import type { Observation } from '../database/identity-store.js';
-import type { GroupMemberRow } from '../database/postgres.js';
-import { toGroupMember } from '../database/postgres.js';
+import { toGroupMember } from '../database/persistence.js';
+import type { GroupMemberRow, Persistence } from '../database/persistence.js';
 import { GroupMembers } from '../contracts.js';
 import type {
   GroupMember,
@@ -10,13 +10,11 @@ import type {
   GroupTarget,
   QQDispatch,
 } from '../contracts.js';
-import type { Persistence } from '../database/postgres.js';
 import type { Clock } from './clock.js';
-import { systemClock } from './clock.js';
-import { integer, keys } from './config-validation.js';
+import { boolean, integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
-import { addressId } from './group-routes.js';
-import { hasControlCharacters, isRecord } from './utils.js';
+import { addressId, isAddressId } from './group-routes.js';
+import { isRecord } from './utils.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -36,10 +34,8 @@ export function groupMembersSettings(input: GroupMembersOptions = {}): GroupMemb
     ['enabled', 'ttlMs', 'refreshIntervalMs', 'pruneIntervalMs', 'maxCacheEntries'],
     'groupMembers',
   );
-  if (input.enabled !== undefined && typeof input.enabled !== 'boolean')
-    throw new FrameworkError('CONFIG', 'groupMembers.enabled must be boolean');
   return Object.freeze({
-    enabled: input.enabled ?? true,
+    enabled: boolean(input.enabled, true, 'groupMembers.enabled'),
     ttlMs: integer(input.ttlMs, 30 * DAY_MS, 'groupMembers.ttlMs', 1, MAX_TTL_MS),
     refreshIntervalMs: integer(
       input.refreshIntervalMs,
@@ -66,14 +62,7 @@ export function groupMembersSettings(input: GroupMembersOptions = {}): GroupMemb
 }
 
 function validId(value: unknown): string | undefined {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > 1024 ||
-    hasControlCharacters(value)
-  )
-    return undefined;
-  return value;
+  return isAddressId(value) ? value : undefined;
 }
 
 /** Extract identifiers from QQ GROUP_MEMBER_REMOVE payloads without rejecting custom observers. */
@@ -87,7 +76,7 @@ export function groupMemberRemoval(
   return { groupId, userId };
 }
 
-function assertGroupTarget(target: unknown): asserts target is GroupTarget {
+export function assertGroupTarget(target: unknown): asserts target is GroupTarget {
   if (!isRecord(target) || target.scene !== 'group')
     throw new FrameworkError('HANDLER_CONTRACT', 'Group member queries require a group target');
   addressId(target.appId);
@@ -146,6 +135,7 @@ export class AddressWrites {
   }
 }
 export class PersistentGroupMembers extends GroupMembers {
+  private readonly byGroup = new Map<string, Set<SyncedEntry>>();
   private readonly synced = new Map<string, SyncedEntry>();
   // Failed departures stay hidden until a successful retry or a newer message.
   private readonly removing = new Map<string, number>();
@@ -159,7 +149,7 @@ export class PersistentGroupMembers extends GroupMembers {
     private readonly available: () => boolean,
     private readonly reportPruneError: (error: unknown) => void,
     private readonly writes: AddressWrites,
-    private readonly clock: Clock = systemClock,
+    private readonly clock: Clock,
   ) {
     super();
     this.nextPruneAt =
@@ -181,16 +171,38 @@ export class PersistentGroupMembers extends GroupMembers {
   key(o: Observation) {
     return o.member ? memberKey(o.appId, o.groupId!, o.userId!) : undefined;
   }
-  private remember(key: string, member: GroupMember | undefined, removedAt?: number) {
-    if (!this.synced.delete(key) && this.synced.size >= this.settings.maxCacheEntries)
-      this.synced.delete(this.synced.keys().next().value!);
-    this.synced.set(key, {
+  private forget(key: string) {
+    const entry = this.synced.get(key);
+    if (!entry) return;
+    this.synced.delete(key);
+    if (!entry.member) return;
+    const group = memberKey(entry.member.appId, entry.member.groupId, '');
+    const bucket = this.byGroup.get(group);
+    bucket?.delete(entry);
+    if (!bucket?.size) this.byGroup.delete(group);
+  }
+  private remember(key: string, member: GroupMember | undefined, removedAt?: number): SyncedEntry {
+    this.forget(key);
+    if (this.synced.size >= this.settings.maxCacheEntries)
+      this.forget(this.synced.keys().next().value!);
+    const entry: SyncedEntry = {
       member,
       syncedAt: this.clock.monotonic(),
       activeAt: member?.lastActiveAt ?? 0,
       cardAt: member?.nicknameUpdatedAt ?? 0,
       ...(removedAt === undefined ? {} : { removedAt }),
-    });
+    };
+    this.synced.set(key, entry);
+    if (member) {
+      const group = memberKey(member.appId, member.groupId, '');
+      let bucket = this.byGroup.get(group);
+      if (!bucket) {
+        bucket = new Set();
+        this.byGroup.set(group, bucket);
+      }
+      bucket.add(entry);
+    }
+    return entry;
   }
   cached(key: string) {
     if (this.removing.has(key)) return;
@@ -198,10 +210,10 @@ export class PersistentGroupMembers extends GroupMembers {
     if (
       entry &&
       (this.clock.monotonic() - entry.syncedAt >=
-        Math.min(21600000, this.settings.refreshIntervalMs || 21600000) ||
+        Math.min(6 * HOUR_MS, this.settings.refreshIntervalMs || 6 * HOUR_MS) ||
         (entry.member && entry.member.lastActiveAt < this.clock.wallTime() - this.settings.ttlMs))
     ) {
-      this.synced.delete(key);
+      this.forget(key);
       return;
     }
     return entry;
@@ -212,15 +224,13 @@ export class PersistentGroupMembers extends GroupMembers {
     if (this.removing.has(key) || this.cached(key)) return;
     const member = await this.get({ appId, scene: 'group', groupId }, userId);
     if (!this.writes.get('m' + key) && !this.removing.has(key) && !this.cached(key)) {
-      this.remember(key, member);
       // A lookup (including after restart) is not a locally observed message.
-      this.synced.get(key)!.needsRefresh = true;
+      this.remember(key, member).needsRefresh = true;
     }
   }
   resetActivity(target: GroupTarget) {
-    assertGroupTarget(target);
     const prefix = memberKey(target.appId, target.groupId, '');
-    for (const [key, entry] of this.synced) if (key.startsWith(prefix)) entry.needsRefresh = true;
+    for (const entry of this.byGroup.get(prefix) ?? []) entry.needsRefresh = true;
   }
   pendingDeparture(o: Observation) {
     const key = this.key(o);
@@ -270,9 +280,12 @@ export class PersistentGroupMembers extends GroupMembers {
     if (o.nickname !== undefined && o.nickname !== (fresh.member.memberNickname ?? null)) return;
     if (!knownUser && o.username && !o.union && o.username !== fresh.member.username) return;
     if (!this.settings.refreshIntervalMs) return;
-    fresh.activeAt = Math.max(fresh.activeAt, o.at);
-    if (o.nickname !== undefined) fresh.cardAt = Math.max(fresh.cardAt, o.at);
     o.member = undefined;
+    // This fast path can accompany another write. Publish only once that write succeeds.
+    return () => {
+      fresh.activeAt = Math.max(fresh.activeAt, o.at);
+      if (o.nickname !== undefined) fresh.cardAt = Math.max(fresh.cardAt, o.at);
+    };
   }
   complete(key: string, row: GroupMemberRow & { removed_at: number | string | null }, at: number) {
     const pending = this.removing.get(key);
@@ -282,8 +295,7 @@ export class PersistentGroupMembers extends GroupMembers {
       removed === undefined &&
       Number(row.last_active_at) >= this.clock.wallTime() - this.settings.ttlMs;
     const previous = this.synced.get(key);
-    this.remember(key, active ? toGroupMember(row) : undefined, removed);
-    const entry = this.synced.get(key)!;
+    const entry = this.remember(key, active ? toGroupMember(row) : undefined, removed);
     if (active && previous) {
       entry.activeAt = Math.max(previous.activeAt, entry.activeAt);
       entry.cardAt = Math.max(previous.cardAt, entry.cardAt);
@@ -309,7 +321,7 @@ export class PersistentGroupMembers extends GroupMembers {
     if (nowMono < this.nextPruneAt) return;
     this.nextPruneAt = nowMono + this.settings.pruneIntervalMs;
     for (const [key, entry] of this.synced) {
-      if (nowMono - entry.syncedAt >= this.settings.ttlMs) this.synced.delete(key);
+      if (nowMono - entry.syncedAt >= this.settings.ttlMs) this.forget(key);
     }
     const cutoff = this.clock.wallTime() - this.settings.ttlMs;
     for (const [key, at] of this.removing) if (at < cutoff) this.removing.delete(key);
@@ -365,7 +377,7 @@ export class PersistentGroupMembers extends GroupMembers {
     this.assertAvailable();
     const key = memberKey(appId, groupId, userId);
     return this.writes.run(['m' + key], async () => {
-      this.synced.delete(key);
+      this.forget(key);
       await this.store.removeGroupMember(appId, groupId, userId);
     });
   }
@@ -429,6 +441,7 @@ export class PersistentGroupMembers extends GroupMembers {
 
   clear(): void {
     this.synced.clear();
+    this.byGroup.clear();
     this.removing.clear();
     this.pendingCutoff = undefined;
     this.pruning = undefined;

@@ -20,7 +20,7 @@ import type {
   UsersOnlyOptions,
 } from '../contracts.js';
 import { FrameworkError } from './errors.js';
-import { everyDense, keys } from './config-validation.js';
+import { boolean, everyDense, keys } from './config-validation.js';
 import { cooldownOptions } from './cooldown.js';
 import { isRecord, isType, tokenName } from './utils.js';
 import { rolesGuard, sceneGuard, usersGuard, validateAccessRules } from './access.js';
@@ -76,6 +76,19 @@ function metadata<T>(key: symbol | string, target: object, method?: string): T |
   return value as T | undefined;
 }
 
+function tokenSnapshot<T>(value: unknown, label: string): readonly InjectionToken<T>[] {
+  const tokens = value === undefined ? [] : value;
+  if (!Array.isArray(tokens) || !everyDense(tokens, isProviderToken))
+    throw new FrameworkError('CONFIG', `Module ${label} must be an array of provider tokens`);
+  return Object.freeze([...(tokens as InjectionToken<T>[])]);
+}
+
+function nonemptyNames(value: readonly unknown[], label: string): readonly string[] {
+  if (!value.length || value.some((item: unknown) => typeof item !== 'string'))
+    throw new FrameworkError('ROUTE_CONFLICT', `${label} must be a nonempty string array`);
+  return Object.freeze([...(value as readonly string[])]);
+}
+
 export function Module(data: ModuleMetadata): ClassDecorator {
   const input: unknown = data;
   keys(
@@ -83,29 +96,18 @@ export function Module(data: ModuleMetadata): ClassDecorator {
     ['imports', 'providers', 'controllers', 'exports', 'global', 'guards', 'middlewares'],
     '@Module',
   );
-  if (data.global !== undefined && typeof data.global !== 'boolean')
-    throw new FrameworkError('CONFIG', 'Module global must be a boolean');
+  const global = boolean(data.global, false, 'Module global');
   for (const key of ['imports', 'providers', 'controllers', 'exports'] as const)
     if (input[key] !== undefined && !Array.isArray(input[key]))
       throw new FrameworkError('CONFIG', `Module ${key} must be an array`);
-  const guards: unknown = data.guards === undefined ? [] : data.guards;
-  if (!Array.isArray(guards) || !everyDense(guards, isProviderToken))
-    throw new FrameworkError('CONFIG', 'Module guards must be an array of provider tokens');
-  const guardSnapshot = Object.freeze([...(guards as InjectionToken<CanActivate>[])]);
-  const middlewares: unknown = data.middlewares === undefined ? [] : data.middlewares;
-  if (!Array.isArray(middlewares) || !everyDense(middlewares, isProviderToken))
-    throw new FrameworkError('CONFIG', 'Module middlewares must be an array of provider tokens');
-  const middlewareSnapshot = Object.freeze([
-    ...(middlewares as InjectionToken<ContextMiddleware>[]),
-  ]);
   const declaration = Object.freeze({
     imports: Object.freeze([...(data.imports ?? [])]),
     providers: Object.freeze((data.providers ?? []).map(snapshotProvider)),
     controllers: Object.freeze([...(data.controllers ?? [])]),
     exports: Object.freeze([...(data.exports ?? [])]),
-    global: data.global === true,
-    guards: guardSnapshot,
-    middlewares: middlewareSnapshot,
+    global,
+    guards: tokenSnapshot<CanActivate>(data.guards, 'guards'),
+    middlewares: tokenSnapshot<ContextMiddleware>(data.middlewares, 'middlewares'),
   });
   return (target) => {
     if (metadata(MODULE, target)) throw new FrameworkError('CONFIG', 'Duplicate @Module');
@@ -153,7 +155,6 @@ function handler(
 ): MethodDecorator {
   keys(options, ['aliases', 'description'], 'handler');
   if (
-    !isRecord(options) ||
     (options.aliases !== undefined && !Array.isArray(options.aliases)) ||
     (options.description !== undefined && typeof options.description !== 'string')
   )
@@ -190,9 +191,7 @@ export function Command(
   options?: CommandOptions,
 ): MethodDecorator {
   if (Array.isArray(name)) {
-    if (!name.length || name.some((item: unknown) => typeof item !== 'string'))
-      throw new FrameworkError('ROUTE_CONFLICT', 'Command names must be a nonempty string array');
-    const names = Object.freeze([...(name as readonly string[])]);
+    const names = nonemptyNames(name, 'Command names');
     return handler('command', names[0]!, options, undefined, { names });
   }
   return handler('command', name as string, options);
@@ -216,9 +215,7 @@ export function OnButton(matcher: string | RegExp | readonly string[]): MethodDe
     return handler('button', pattern.toString(), {}, undefined, { pattern });
   }
   if (Array.isArray(matcher)) {
-    if (!matcher.length || matcher.some((item: unknown) => typeof item !== 'string'))
-      throw new FrameworkError('ROUTE_CONFLICT', 'Button IDs must be a nonempty string array');
-    const names = Object.freeze([...(matcher as readonly string[])]);
+    const names = nonemptyNames(matcher, 'Button IDs');
     return handler('button', names[0]!, {}, undefined, { names });
   }
   return handler('button', matcher as string);
@@ -304,10 +301,8 @@ export function GroupRoles(...roles: readonly GroupRole[]): ClassDecorator & Met
   return controlDecorator(GUARDS, [rolesGuard(roles)]);
 }
 export function GroupManagersOnly(options: AccessOptions = {}): ClassDecorator & MethodDecorator {
-  // Validate before adding the default, so malformed input is never silently ignored.
-  const rule = rolesGuard(['owner', 'admin'], options);
   return controlDecorator(GUARDS, [
-    Object.freeze({ ...rule, message: options.message ?? '此操作仅限群主或管理员。' }),
+    rolesGuard(['owner', 'admin'], options, '此操作仅限群主或管理员。'),
   ]);
 }
 
@@ -410,19 +405,25 @@ export function constructorTokens(type: Type, controller = false): InjectionToke
     );
   }
   const types = metadata<unknown[]>('design:paramtypes', type);
-  const parent: unknown = Object.getPrototypeOf(type);
-  if (
-    types === undefined &&
-    isType(parent) &&
-    (Reflect.getMetadata('design:paramtypes', parent) as unknown[] | undefined)?.length
-  ) {
-    throw new FrameworkError(
-      'DEPENDENCY',
-      `${type.name} must explicitly declare its inherited constructor dependencies`,
-    );
-  }
   const overrides =
     metadata<Map<number, InjectionToken>>(INJECT, type) ?? new Map<number, InjectionToken>();
+  if (types === undefined && type.length === 0 && !overrides.size) {
+    let parent: unknown = Object.getPrototypeOf(type);
+    while (isType(parent)) {
+      const inherited = metadata<unknown[]>('design:paramtypes', parent);
+      if (
+        parent.length ||
+        inherited?.length ||
+        metadata<Map<number, InjectionToken>>(INJECT, parent)?.size
+      )
+        throw new FrameworkError(
+          'DEPENDENCY',
+          `${type.name} must explicitly declare its inherited constructor dependencies`,
+        );
+      if (inherited) break;
+      parent = Object.getPrototypeOf(parent);
+    }
+  }
   const length = Math.max(
     type.length,
     types?.length ?? 0,
@@ -462,40 +463,32 @@ export function readHandlers(
     const declarations = metadata<HandlerDeclaration[]>(HANDLERS, prototype) ?? [];
     for (const key of Object.getOwnPropertyNames(prototype)) {
       if (seen.has(key)) continue;
-      if (
-        metadata(MIDDLEWARES, prototype, key) &&
-        !declarations.some((entry) => entry.method === key && entry.kind !== 'event')
-      )
+      const entry = declarations.find((item) => item.method === key);
+      const controllable = entry !== undefined && entry.kind !== 'event';
+      if (metadata(MIDDLEWARES, prototype, key) && !controllable)
         throw new FrameworkError(
           'CONFIG',
           'Method middleware requires @Command, @OnButton or @OnAttachment',
         );
-      if (
-        (metadata(GUARDS, prototype, key) || metadata(COOLDOWN, prototype, key)) &&
-        !declarations.some((entry) => entry.method === key && entry.kind !== 'event')
-      )
+      if ((metadata(GUARDS, prototype, key) || metadata(COOLDOWN, prototype, key)) && !controllable)
         throw new FrameworkError(
           'CONFIG',
           'Method guards and cooldowns require @Command, @OnButton or @OnAttachment',
         );
+      const params = metadata<ParameterBinding[]>(PARAMETERS, prototype, key);
       if (
-        metadata<ParameterBinding[]>(PARAMETERS, prototype, key)?.some(
-          (p) => p.kind === 'attachments',
-        ) &&
-        !declarations.some(
-          (entry) =>
-            entry.method === key && (entry.kind === 'command' || entry.kind === 'attachment'),
-        )
+        params?.some((p) => p.kind === 'attachments') &&
+        !(entry && (entry.kind === 'command' || entry.kind === 'attachment'))
       )
         throw new FrameworkError(
           'CONFIG',
           'Attachment parameters require @Command or @OnAttachment',
         );
       if (
-        metadata<ParameterBinding[]>(PARAMETERS, prototype, key)?.some(
+        params?.some(
           (p) => p.kind === 'identity' || p.kind === 'context-value' || p.kind === 'route',
         ) &&
-        !declarations.some((entry) => entry.method === key && entry.kind !== 'event')
+        !controllable
       )
         throw new FrameworkError(
           'CONFIG',
@@ -519,10 +512,9 @@ export function readHandlers(
             p.index >= count ||
             (entry.kind !== 'command' &&
               p.kind !== 'context' &&
-              !(entry.kind !== 'event' && (p.kind === 'context-value' || p.kind === 'route')) &&
               !(
-                (entry.kind === 'button' || entry.kind === 'attachment') &&
-                p.kind === 'identity'
+                entry.kind !== 'event' &&
+                (p.kind === 'context-value' || p.kind === 'route' || p.kind === 'identity')
               ) &&
               !(entry.kind === 'attachment' && p.kind === 'attachments')),
         )

@@ -21,6 +21,7 @@ import type {
 } from '../contracts.js';
 import { resolveApplication } from './runtime-config.js';
 import type { ApplicationSettings } from './runtime-config.js';
+import type { ResolvedOptions, ResolvedWebhookTransport } from './config.js';
 import { ErrorReporter, LOGGER } from './logging.js';
 import { Container } from './container.js';
 import { Dispatcher } from './dispatcher.js';
@@ -54,12 +55,12 @@ export class Application implements ApplicationContract {
   private readonly diagnosticsState = { closed: false };
   private state: ApplicationStatus = 'created';
   readonly bots: BotManager;
-  readonly container: Container;
-  readonly dispatcher: Dispatcher;
-  readonly config: ApplicationSettings;
-  readonly incoming: ExecutionPool;
-  readonly outgoing: OutboundQueue;
-  readonly activeOutbound: ActiveOutboundScheduler;
+  private readonly container: Container;
+  private readonly dispatcher: Dispatcher;
+  private readonly config: ApplicationSettings;
+  private readonly incoming: ExecutionPool;
+  private readonly outgoing: OutboundQueue;
+  private readonly activeOutbound: ActiveOutboundScheduler;
   readonly store: Persistence;
   private readonly routes: PersistentGroupRoutes;
   private readonly identities: PersistentIdentity;
@@ -78,24 +79,17 @@ export class Application implements ApplicationContract {
   private constructor(root: Type, options: AppOptions, ports: RuntimePorts) {
     this.clock = ports.clock ?? systemClock;
     this.config = resolveApplication(options);
+    const appIds = new Set(this.config.bots.map((bot) => bot.appId));
     this.observer = this.config.diagnostics.enabled
-      ? new Diagnostics(
-          this.config.diagnostics,
-          this.clock,
-          undefined,
-          new Set(this.config.bots.map((bot) => bot.appId)),
-        )
+      ? new Diagnostics(this.config.diagnostics, this.clock, undefined, appIds)
       : undefined;
     this.diagnostics = this.observer?.reader ?? disabledDiagnostics(this.diagnosticsState);
     const shared = this.config.shared;
-    const sensitive = () =>
-      [
-        ...(this.config.database.type === 'postgres' ? [this.config.database.password] : []),
-        ...this.config.bots.flatMap((config) => [config.secret]),
-        ...this.handles.values(),
-      ].flatMap((value) =>
-        typeof value === 'string' ? [value] : value.runtime.tokens.sensitive(),
-      );
+    const sensitive = () => [
+      ...(this.config.database.type === 'postgres' ? [this.config.database.password] : []),
+      ...this.config.bots.map((config) => config.secret),
+      ...[...this.handles.values()].flatMap((handle) => handle.runtime.tokens.sensitive()),
+    ];
     this.reporter = new ErrorReporter(
       sensitive,
       shared.onError,
@@ -110,17 +104,24 @@ export class Application implements ApplicationContract {
         (error) => this.reporter.report(error, { phase: 'database' }),
         this.clock,
       );
+    const persistenceOpen = () =>
+      this.databaseReady && this.state !== 'stopped' && this.state !== 'failed';
     this.routes = new PersistentGroupRoutes(
       this.store,
-      new Set(this.config.bots.map((bot) => bot.appId)),
-      () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
+      appIds,
+      persistenceOpen,
       this.config.groupMembers.maxCacheEntries,
+      (appId) =>
+        this.reporter.logger.error(
+          'Unconfirmed group departures exceeded the cache limit. Automatic routing is suspended for this bot until application restart.',
+          { appId },
+        ),
     );
     const writes = new AddressWrites();
     this.members = new PersistentGroupMembers(
       this.store,
       this.config.groupMembers,
-      () => this.databaseReady && this.state !== 'stopped' && this.state !== 'failed',
+      persistenceOpen,
       (error) => this.reporter.report(error, { phase: 'database' }),
       writes,
       this.clock,
@@ -135,7 +136,13 @@ export class Application implements ApplicationContract {
       () => this.reporter.logger.warn('Identity mapping conflict. Existing addresses retained.'),
     );
     this.incoming = new ExecutionPool(shared.execution);
-    this.outgoing = new OutboundQueue(this.config.outbound, this.clock, this.observer);
+    this.outgoing = new OutboundQueue(
+      this.config.outbound,
+      this.clock,
+      this.observer,
+      'outbound',
+      this.config.outbound.active.maxQueuePerBot * appIds.size,
+    );
     this.activeOutbound = new ActiveOutboundScheduler(
       this.config.outbound.active,
       this.config.outbound.queueMaxBytes,
@@ -279,12 +286,14 @@ export class Application implements ApplicationContract {
   }
   async initialize(): Promise<void> {
     this.initialized ??= (async () => {
+      this.startup.signal.throwIfAborted();
       await this.store.open(this.identities.enabled);
       this.startup.signal.throwIfAborted();
       this.databaseReady = true;
       await this.store.registerBots(this.config.bots.map((bot) => bot.appId));
       this.startup.signal.throwIfAborted();
       await this.identities.verify();
+      this.startup.signal.throwIfAborted();
       await this.container.initialize();
       this.dispatcher.validateControls();
     })();
@@ -300,8 +309,11 @@ export class Application implements ApplicationContract {
   }
   private async begin(): Promise<void> {
     try {
+      this.startup.signal.throwIfAborted();
       await bounded(this.initialize(), Infinity, this.startup.signal, this.clock);
-      this.hooks = Promise.resolve().then(() => this.container.callInitHooks(this.startup.signal));
+      this.hooks = Promise.resolve().then(() =>
+        this.container.callApplicationHooks('onModuleInit', this.startup.signal),
+      );
       await bounded(this.hooks, Infinity, this.startup.signal, this.clock);
       const starts = await Promise.allSettled(
         [...this.handles.values()].map((handle) => handle.begin()),
@@ -357,8 +369,11 @@ export class Application implements ApplicationContract {
       throw new FrameworkError('INVALID_STATE', 'No Webhook bots configured');
     const routes = new Map(
       this.config.bots
-        .filter((bot) => bot.transport.type === 'webhook')
-        .map((bot) => [bot.transport.type === 'webhook' ? bot.transport.path : '', bot.appId]),
+        .filter(
+          (bot): bot is ResolvedOptions<ResolvedWebhookTransport> =>
+            bot.transport.type === 'webhook',
+        )
+        .map((bot) => [bot.transport.path, bot.appId]),
     );
     return (request, response) => {
       const appId = routes.get(request.url?.split('?')[0] ?? '');
@@ -446,6 +461,7 @@ export class Application implements ApplicationContract {
     if (!failed) this.state = 'stopping';
     this.closePromise = Promise.resolve().then(() => this.cleanup(deadline, failed));
     this.activeOutbound.beginDrain();
+    this.outgoing.cancelWaitingBroadcasts();
     for (const handle of this.handles.values()) handle.runtime.stopAccepting();
     this.startup.abort(new FrameworkError('INVALID_STATE', 'Application is stopping'));
     return this.closePromise;
@@ -460,15 +476,24 @@ export class Application implements ApplicationContract {
       }
     };
     const controller = new AbortController();
-    const timer = this.clock.timeout(
-      () => controller.abort(new FrameworkError('SHUTDOWN_TIMEOUT', 'Shutdown deadline exceeded')),
-      Math.max(1, deadline - this.clock.monotonic()),
-    );
+    const expire = () =>
+      controller.abort(new FrameworkError('SHUTDOWN_TIMEOUT', 'Shutdown deadline exceeded'));
     if (this.initialized) await settle(() => this.initialized!.catch(() => {}));
     if (this.hooks) await settle(() => this.hooks!.catch(() => {}));
-    await settle(() =>
-      this.container.callApplicationHooks('onApplicationStopping', controller.signal),
-    );
+    const remaining = deadline - this.clock.monotonic();
+    if (remaining <= 0) {
+      expire();
+      errors.push(controller.signal.reason);
+    } else {
+      const timer = this.clock.timeout(expire, remaining);
+      await settle(() => {
+        if (this.clock.monotonic() >= deadline) expire();
+        controller.signal.throwIfAborted();
+        return this.container.callApplicationHooks('onApplicationStopping', controller.signal);
+      });
+      timer.cancel();
+      if (this.clock.monotonic() >= deadline) expire();
+    }
     const server = this.server;
     const listener = server
       ? settle(
@@ -495,13 +520,13 @@ export class Application implements ApplicationContract {
     await this.container.destroy(deadline).catch((error: unknown) => errors.push(error));
     await settle(() => this.identities.drain());
     await settle(() => this.members.drain());
+    this.identities.close();
     this.routes.clear();
     this.members.clear();
     this.databaseReady = false;
     await this.store.close(deadline).catch((error: unknown) => errors.push(error));
     if (this.observer) await this.observer.close(deadline);
     this.diagnosticsState.closed = true;
-    timer.cancel();
     this.reporter.close();
     this.state = failed ? 'failed' : 'stopped';
     if (errors.length)

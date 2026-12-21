@@ -1,14 +1,26 @@
-import { identitySchema, validateSchema, memberColumns } from './identity-schema.js';
+import {
+  SCHEMA_VERSION,
+  baseSchema,
+  groupMembersSchema,
+  identitySchema,
+  validateSchema,
+} from './identity-schema.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteDatabase } from '../contracts.js';
 import type { GroupMember, SqliteDatabaseOptions } from '../contracts.js';
-import { integer, keys } from '../core/config-validation.js';
+import { boolean, integer, keys } from '../core/config-validation.js';
 import { errorOf, FrameworkError } from '../core/errors.js';
-import { hasControlCharacters } from '../core/utils.js';
-import { SCHEMA_VERSION, toGroupMember } from './postgres.js';
-import type { GroupMemberRow, Persistence } from './postgres.js';
+import { hasControlCharacters, isObject } from '../core/utils.js';
+import {
+  assertMigrationVersion,
+  checkSchemaVersion,
+  persistenceSql,
+  shapeRouteLookup,
+  toGroupMember,
+} from './persistence.js';
+import type { GroupMemberRow, Persistence, PersistenceSql } from './persistence.js';
 
 export interface SqliteSettings {
   readonly type: 'sqlite';
@@ -23,28 +35,30 @@ export function sqliteSettings(input: SqliteDatabaseOptions): SqliteSettings {
   if (input.type !== 'sqlite') throw new FrameworkError('CONFIG', 'Invalid database.type');
   if (typeof input.path !== 'string' || !input.path.trim() || hasControlCharacters(input.path))
     throw new FrameworkError('CONFIG', 'database.path must be a nonempty file path or :memory:');
-  if (input.wal !== undefined && typeof input.wal !== 'boolean')
-    throw new FrameworkError('CONFIG', 'database.wal must be boolean');
-  if (input.autoMigrate !== undefined && typeof input.autoMigrate !== 'boolean')
-    throw new FrameworkError('CONFIG', 'database.autoMigrate must be boolean');
   return Object.freeze({
     type: 'sqlite' as const,
     path: input.path.trim(),
     busyTimeoutMs: integer(input.busyTimeoutMs, 5000, 'database.busyTimeoutMs'),
-    wal: input.wal ?? true,
-    autoMigrate: input.autoMigrate ?? true,
+    wal: boolean(input.wal, true, 'database.wal'),
+    autoMigrate: boolean(input.autoMigrate, true, 'database.autoMigrate'),
   });
 }
 
 function openConnection(settings: SqliteSettings): DatabaseSync {
+  let db: DatabaseSync | undefined;
   try {
     if (settings.path !== ':memory:') mkdirSync(dirname(settings.path), { recursive: true });
-    const db = new DatabaseSync(settings.path);
+    db = new DatabaseSync(settings.path);
     db.exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = ${settings.busyTimeoutMs};`);
     if (settings.path !== ':memory:' && settings.wal)
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
     return db;
   } catch (error) {
+    try {
+      db?.close();
+    } catch {
+      /* Preserve the initialization failure. */
+    }
     throw new FrameworkError(
       'DATABASE',
       'Cannot open SQLite database; check path and permissions',
@@ -67,45 +81,9 @@ function applySchema(db: DatabaseSync): void {
     const row = db
       .prepare('SELECT version FROM dou_bot_schema_version WHERE singleton = 1')
       .get() as { version: number } | undefined;
-    if (row && row.version !== 1 && row.version !== 2 && row.version !== SCHEMA_VERSION)
-      throw new FrameworkError('DATABASE_SCHEMA', 'Unsupported framework migration version');
-    if (!row) {
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS dou_bot_bots (
-          app_id TEXT PRIMARY KEY,
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS dou_bot_group_addresses (
-          app_id TEXT NOT NULL REFERENCES dou_bot_bots(app_id),
-          group_id TEXT NOT NULL,
-          created_at TEXT NOT NULL DEFAULT (datetime('now')),
-          PRIMARY KEY (app_id, group_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_dou_bot_group_addresses_group
-          ON dou_bot_group_addresses (group_id);
-        CREATE TABLE IF NOT EXISTS dou_bot_group_bindings (
-          group_id TEXT PRIMARY KEY,
-          app_id TEXT NOT NULL,
-          FOREIGN KEY (app_id, group_id) REFERENCES dou_bot_group_addresses(app_id, group_id)
-        );
-      `);
-    }
-    if (!row || row.version === 1) {
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS dou_bot_group_members (
-          app_id TEXT NOT NULL REFERENCES dou_bot_bots(app_id),
-          group_id TEXT NOT NULL,
-          user_id TEXT NOT NULL,
-          username TEXT,
-          last_active_at INTEGER NOT NULL,
-          PRIMARY KEY (app_id, group_id, user_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_dou_bot_group_members_active
-          ON dou_bot_group_members (app_id, group_id, last_active_at DESC, user_id ASC);
-        CREATE INDEX IF NOT EXISTS idx_dou_bot_group_members_prune
-          ON dou_bot_group_members (last_active_at);
-      `);
-    }
+    assertMigrationVersion(row?.version);
+    if (!row) db.exec(baseSchema('dou_bot_'));
+    if (!row || row.version === 1) db.exec(groupMembersSchema('dou_bot_'));
     if (row?.version !== SCHEMA_VERSION) {
       db.exec(identitySchema('dou_bot_'));
       if (!row) {
@@ -137,12 +115,7 @@ function verifySchema(db: DatabaseSync, identity: boolean): boolean {
     const row = db
       .prepare('SELECT version FROM dou_bot_schema_version WHERE singleton = 1')
       .get() as { version: number } | undefined;
-    if (!row || (row.version !== SCHEMA_VERSION && (identity || row.version !== 2)))
-      throw new FrameworkError(
-        'DATABASE_SCHEMA',
-        'Unsupported framework schema version; run migrateDatabase explicitly',
-      );
-    const v3 = row.version === SCHEMA_VERSION;
+    const v3 = checkSchemaVersion(row?.version, identity);
     db.prepare(validateSchema('dou_bot_', v3)).all();
     return v3;
   } catch (error) {
@@ -160,11 +133,7 @@ function verifySchema(db: DatabaseSync, identity: boolean): boolean {
 }
 
 function isThenable(value: unknown): boolean {
-  return (
-    value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as PromiseLike<unknown>).then === 'function'
-  );
+  return isObject(value) && typeof (value as PromiseLike<unknown>).then === 'function';
 }
 
 /** Synchronous transaction helper shared by SqlitePersistence and MemoryPersistence. */
@@ -210,56 +179,19 @@ function tryAsync<T>(run: () => T): Promise<T> {
 
 type SqliteStatements = ReturnType<typeof compileStatements>;
 
-function compileStatements(db: DatabaseSync, v3: boolean, identity: boolean) {
-  const filter = v3 ? ' AND route_learned' + (identity ? ' AND active' : '') : '';
+function compileStatements(db: DatabaseSync, sql: PersistenceSql) {
   return {
     insertBot: db.prepare('INSERT OR IGNORE INTO dou_bot_bots (app_id) VALUES (?)'),
-    observeRoute: db.prepare(
-      'INSERT INTO dou_bot_group_addresses (app_id, group_id) VALUES (?, ?) ON CONFLICT ' +
-        (v3 ? '(app_id,group_id) DO UPDATE SET route_learned=true' : 'DO NOTHING'),
-    ),
-    candidates: db.prepare(
-      'SELECT app_id FROM dou_bot_group_addresses WHERE group_id = ?' + filter + ' ORDER BY app_id',
-    ),
-    lookup: db.prepare(
-      `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred
-       FROM dou_bot_group_addresses a
-       LEFT JOIN dou_bot_group_bindings b
-         ON b.group_id = a.group_id AND b.app_id = a.app_id
-       WHERE a.group_id = ?${filter}
-       ORDER BY a.app_id`,
-    ),
-    upsertBinding: db.prepare(
-      `INSERT INTO dou_bot_group_bindings (group_id, app_id) VALUES (?, ?)
-       ON CONFLICT (group_id) DO UPDATE SET app_id = excluded.app_id`,
-    ),
-    unbind: db.prepare('DELETE FROM dou_bot_group_bindings WHERE group_id = ?'),
-    upsertMember: db.prepare(
-      `INSERT INTO dou_bot_group_members (app_id, group_id, user_id, username, last_active_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (app_id, group_id, user_id) DO UPDATE SET
-        ${v3 ? 'removed_at=NULL,' : ''} username = COALESCE(excluded.username, dou_bot_group_members.username),
-         last_active_at = MAX(dou_bot_group_members.last_active_at, excluded.last_active_at)`,
-    ),
-    removeMember: db.prepare(
-      'DELETE FROM dou_bot_group_members WHERE app_id = ? AND group_id = ? AND user_id = ?',
-    ),
-    getMember: db.prepare(
-      `SELECT ${memberColumns('dou_bot_', identity)}
-       FROM dou_bot_group_members
-       WHERE app_id = ? AND group_id = ? AND user_id = ? ${v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at >= ?`,
-    ),
-    countMembers: db.prepare(
-      `SELECT COUNT(*) AS count
-       FROM dou_bot_group_members
-       WHERE app_id = ? AND group_id = ? ${v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at >= ?`,
-    ),
-    pruneMembers: db.prepare(
-      `DELETE FROM dou_bot_group_members
-       WHERE rowid IN (
-         SELECT rowid FROM dou_bot_group_members WHERE last_active_at < ? LIMIT 5000
-       )`,
-    ),
+    observeRoute: db.prepare(sql.observeRoute),
+    candidates: db.prepare(sql.candidates),
+    lookup: db.prepare(sql.lookup),
+    upsertBinding: db.prepare(sql.upsertBinding),
+    unbind: db.prepare(sql.unbind),
+    upsertMember: db.prepare(sql.upsertMember),
+    removeMember: db.prepare(sql.removeMember),
+    getMember: db.prepare(sql.getMember),
+    countMembers: db.prepare(sql.countMembers),
+    pruneMembers: db.prepare(sql.pruneMembers),
   };
 }
 
@@ -295,8 +227,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     return this.statements!;
   }
 
-  private v3 = false;
-  private memberFields = '';
+  private listMembersSql = '';
   open(identity = false): Promise<void> {
     if (this.closed)
       return Promise.reject(new FrameworkError('INVALID_STATE', 'Database is closed'));
@@ -305,9 +236,10 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
       const db = openConnection(this.settings);
       try {
         if (this.settings.autoMigrate) applySchema(db);
-        this.v3 = verifySchema(db, identity);
-        this.memberFields = memberColumns('dou_bot_', identity);
-        this.statements = compileStatements(db, this.v3, identity);
+        const v3 = verifySchema(db, identity);
+        const sql = persistenceSql('dou_bot_', v3, identity);
+        this.listMembersSql = sql.listMembersBase;
+        this.statements = compileStatements(db, sql);
       } catch (error) {
         this.statements = undefined;
         try {
@@ -349,11 +281,7 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
         app_id: string;
         preferred: number;
       }[];
-      const explicit = rows.find((row) => Boolean(row.preferred))?.app_id;
-      return {
-        candidates: rows.map((row) => row.app_id),
-        ...(explicit === undefined ? {} : { explicit }),
-      };
+      return shapeRouteLookup(rows);
     });
   }
 
@@ -418,12 +346,8 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     offset?: number,
   ): Promise<readonly GroupMember[]> {
     return tryAsync(() => {
-      const v3 = this.v3;
       const params: (string | number)[] = [appId, groupId, minLastActiveAt];
-      let sql = `SELECT ${this.memberFields}
-                 FROM dou_bot_group_members
-                 WHERE app_id = ? AND group_id = ? ${v3 ? 'AND removed_at IS NULL ' : ''}AND last_active_at >= ?
-                 ORDER BY last_active_at DESC, user_id ASC`;
+      let sql = this.listMembersSql;
       if (limit !== undefined) {
         sql += ' LIMIT ?';
         params.push(limit);

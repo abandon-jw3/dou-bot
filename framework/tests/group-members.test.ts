@@ -8,7 +8,6 @@ import {
   Command,
   Controller,
   Ctx,
-  FrameworkError,
   GroupMembers,
   GroupRoutes,
   Module,
@@ -27,8 +26,12 @@ import { MemoryPersistence } from '../src/testing/memory-persistence.js';
 import { createMultiTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
-
-const quiet = { debug() {}, info() {}, warn() {}, error() {} };
+import {
+  errorCode as code,
+  messageEvent,
+  noopTransport,
+  silentLogger as quiet,
+} from './helpers.js';
 await test('pruning coalesces elapsed periods and drain waits for the latest cutoff', async () => {
   const clock = new FakeClock();
   const storage = new MemoryPersistence();
@@ -56,11 +59,8 @@ await test('pruning coalesces elapsed periods and drain waits for the latest cut
   await members.drain();
   assert.deepEqual(calls, [initial - 240, initial + 120]);
 });
-const code = (name: string) => (error: unknown) =>
-  error instanceof FrameworkError && error.code === name;
-
 let seq = 0;
-function groupMessage(
+const groupMessage = (
   groupId: string,
   userId: string,
   options: {
@@ -70,23 +70,19 @@ function groupMessage(
     memberRole?: string;
     bot?: boolean;
   } = {},
-): QQDispatch {
-  return {
-    op: 0,
-    t: options.mentioned ? 'GROUP_AT_MESSAGE_CREATE' : 'GROUP_MESSAGE_CREATE',
-    d: {
-      id: `gm-${++seq}`,
-      group_openid: groupId,
-      content: options.content ?? 'hello',
-      author: {
-        member_openid: userId,
-        ...(options.username === undefined ? {} : { username: options.username }),
-        ...(options.memberRole === undefined ? {} : { member_role: options.memberRole }),
-        ...(options.bot === undefined ? {} : { bot: options.bot }),
-      },
+): QQDispatch =>
+  messageEvent(options.content ?? 'hello', {
+    id: `gm-${++seq}`,
+    scene: 'group',
+    at: options.mentioned,
+    group: groupId,
+    user: userId,
+    role: options.memberRole,
+    author: {
+      ...(options.username === undefined ? {} : { username: options.username }),
+      ...(options.bot === undefined ? {} : { bot: options.bot }),
     },
-  };
-}
+  });
 
 function memberRemove(
   groupId: string,
@@ -306,7 +302,7 @@ await test('throttles unchanged member writes, enforces 30-day TTL and opportuni
       clock,
       persistence: storage,
       fetch: () => Promise.resolve(Response.json({ access_token: 'tok', expires_in: 7200 })),
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
     },
   );
   await app.start();
@@ -512,7 +508,7 @@ await test('concurrent message write followed by GROUP_MEMBER_REMOVE does not re
     {
       persistence: storage,
       fetch: () => Promise.resolve(Response.json({ access_token: 'tok', expires_in: 7200 })),
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
     },
   );
   await app.start();
@@ -607,7 +603,7 @@ await test('SQLite persists group members across restarts and migrates existing 
       {
         clock,
         fetch: fixtures.fetcher,
-        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+        transport: noopTransport,
       },
     );
   };

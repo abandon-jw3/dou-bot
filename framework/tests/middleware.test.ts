@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import {
   Arg,
   Args,
@@ -10,7 +9,6 @@ import {
   Cooldown,
   Ctx,
   createContextKey,
-  FrameworkError,
   HelpModule,
   Images,
   Injectable,
@@ -36,51 +34,32 @@ import type {
   MessageContext,
   MiddlewareContext,
   ModuleMetadata,
-  QQDispatch,
   QQEventContext,
-  Type,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
-import type { TestOptions } from '../src/testing/index.js';
-import { until } from './helpers.js';
+import {
+  buttonClickEvent,
+  errorCode as code,
+  messageEvent,
+  openTestApp as open,
+  until,
+} from './helpers.js';
 
-let next = 0;
-function message(content: string, user = 'user', group?: string, image = false): QQDispatch {
-  return {
-    op: 0,
-    t: group === undefined ? 'C2C_MESSAGE_CREATE' : 'GROUP_MESSAGE_CREATE',
-    d: {
-      id: `middleware-${++next}`,
-      content,
-      ...(group === undefined
-        ? { author: { user_openid: user } }
-        : { group_openid: group, author: { member_openid: user } }),
-      ...(image
-        ? { attachments: [{ content_type: 'image/png', url: 'https://example.test/a.png' }] }
-        : {}),
-    },
-  };
-}
-function button(group?: string): QQDispatch {
-  return {
-    op: 0,
-    t: 'INTERACTION_CREATE',
-    d: {
-      id: `middleware-button-${++next}`,
-      chat_type: group ? 1 : 2,
-      ...(group ? { group_openid: group, group_member_openid: 'user' } : { user_openid: 'user' }),
-      data: { resolved: { button_id: 'value' } },
-    },
-  };
-}
-async function open(t: TestContext, root: Type, options: TestOptions = {}) {
-  const h = await createTestApplication(root, options);
-  t.after(() => h.app.close());
-  await h.app.start();
-  return h;
-}
-const code = (expected: string) => (error: unknown) =>
-  error instanceof FrameworkError && error.code === expected;
+const message = (content: string, user = 'user', group?: string, image = false) =>
+  messageEvent(content, {
+    scene: group === undefined ? 'private' : 'group',
+    user,
+    group,
+    ...(image
+      ? { attachments: [{ content_type: 'image/png', url: 'https://example.test/a.png' }] }
+      : {}),
+  });
+const button = (group?: string) =>
+  buttonClickEvent({
+    scene: group ? 'group' : 'private',
+    group,
+    buttonId: 'value',
+  });
 
 await test('a context whose state was never read cannot open a fresh data scope after its handler finished', async (t) => {
   let saved!: MessageContext;

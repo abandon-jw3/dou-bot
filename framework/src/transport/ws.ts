@@ -94,6 +94,10 @@ export class WsTransport implements Transport {
         fatal = Boolean((error as { fatal?: boolean })?.fatal);
         this.reporter.report(error, { phase: 'transport', appId: this.config.appId });
         if (fatal && !this.everReady) throw error;
+        if (fatal) {
+          this.tokens.suspend();
+          this.status('failed');
+        }
       }
       if (this.controller.signal.aborted || fatal) break;
       if (!this.everReady && attempts >= this.settings.retry.initialAttempts)
@@ -328,10 +332,7 @@ export class WsTransport implements Transport {
       socket.on('message', (data: RawData) => {
         receive(data).catch(shutdown);
       });
-      socket.on('error', (error) => {
-        failure = error;
-        shutdown(error);
-      });
+      socket.on('error', shutdown);
       socket.once('close', (code) => {
         this.reporter.logger.debug('QQ WebSocket closed', { code });
         closing = true;
@@ -376,7 +377,7 @@ export class WsTransport implements Transport {
         this.clock,
       );
     } catch {
-      this.socket?.terminate();
+      /* Timeout or cancellation falls through to socket termination. */
     } finally {
       this.socket?.terminate();
     }

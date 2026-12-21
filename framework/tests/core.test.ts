@@ -171,7 +171,7 @@ await test('lifecycle order follows dependencies and does not destroy external v
   class Root {}
   const container = new Container(Root);
   await container.initialize();
-  await container.callInitHooks(new AbortController().signal);
+  await container.callApplicationHooks('onModuleInit', new AbortController().signal);
   await container.destroy(performance.now() + 1000);
   await container.destroy(performance.now() + 1000);
   assert.deepEqual(calls, [
@@ -599,4 +599,37 @@ await test('public testing admission tracks completion independently from handle
   assert.equal(harness.messages.length, 0);
   await harness.app.close();
   assert.deepEqual(harness.enqueue(event), { status: 'stopping' });
+});
+
+await test('global re-exports resolve a shared built-in and missing tokens fail without recursion', () => {
+  @Module({ global: true, exports: ['shared'] })
+  class A {}
+  @Module({ global: true, exports: ['shared'] })
+  class B {}
+  @Module({ imports: [A, B] })
+  class Root {}
+  assert.equal(new Container(Root, new Map([['shared', 'value']])).get('shared'), 'value');
+  assert.throws(() => new Container(Root), { code: 'DEPENDENCY' });
+  @Module({ global: true, providers: [{ provide: 'shared', useValue: 1 }], exports: ['shared'] })
+  class First {}
+  @Module({ global: true, providers: [{ provide: 'shared', useValue: 2 }], exports: ['shared'] })
+  class Second {}
+  @Module({
+    imports: [First, Second],
+    providers: [{ provide: 'consumer', inject: ['shared'], useFactory: (value: unknown) => value }],
+  })
+  class Conflict {}
+  assert.throws(() => new Container(Conflict), /Ambiguous shared/);
+});
+
+await test('implicit constructors cannot lose an undecorated abstract base dependency', () => {
+  abstract class Base {
+    constructor(readonly service: RuntimeProvider) {}
+  }
+  abstract class Intermediate extends Base {}
+  @Controller()
+  class Child extends Intermediate {}
+  @Module({ providers: [RuntimeProvider], controllers: [Child] })
+  class Root {}
+  assert.throws(() => new Container(Root), { code: 'DEPENDENCY' });
 });

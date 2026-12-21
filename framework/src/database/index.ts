@@ -2,12 +2,13 @@ import type { DatabaseOptions } from '../contracts.js';
 import type { Clock } from '../core/clock.js';
 import { FrameworkError } from '../core/errors.js';
 import { isRecord } from '../core/utils.js';
+import type { Persistence } from './persistence.js';
 import { PostgresDatabase, databaseSettings, migratePostgres } from './postgres.js';
-import type { DatabaseSettings as PostgresSettings, Persistence } from './postgres.js';
+import type { DatabaseSettings as PostgresSettings } from './postgres.js';
 import { SqlitePersistence, migrateSqlite, sqliteSettings } from './sqlite.js';
 import type { SqliteSettings } from './sqlite.js';
 
-export type ResolvedDatabaseSettings = PostgresSettings | SqliteSettings;
+type ResolvedDatabaseSettings = PostgresSettings | SqliteSettings;
 
 export function resolveDatabaseSettings(input: DatabaseOptions): ResolvedDatabaseSettings {
   if (!isRecord(input)) throw new FrameworkError('CONFIG', 'database must be an object');

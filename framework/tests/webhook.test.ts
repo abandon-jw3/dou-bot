@@ -3,10 +3,10 @@ import { SingleTestApplication as BotFactory } from '../src/testing/single-bot.j
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPrivateKey, sign } from 'node:crypto';
-import { Agent, request as httpRequest } from 'node:http';
+import { Agent, Server, request as httpRequest } from 'node:http';
 import { Command, Controller, Module } from '../src/index.js';
 import type { WebhookTransportOptions } from '../src/index.js';
-import { qqServer, serve, until } from './helpers.js';
+import { qqServer, serve, silentLogger as silent, until } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 
@@ -27,7 +27,6 @@ function signedHeaders(body: string, timestamp = String(Math.floor(Date.now() / 
     'x-signature-ed25519': sign(null, Buffer.from(timestamp + body), key).toString('hex'),
   };
 }
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 await test('authenticated overload reuses HTTP connections and recovers without admitting extra work', async () => {
   const gate = Promise.withResolvers<void>();
@@ -133,6 +132,7 @@ async function webhook(root: new () => object, extra: Partial<WebhookTransportOp
     app,
     backend,
     url: host.url,
+    server: host.server,
     close: async () => {
       await app.close();
       await host.close();
@@ -332,19 +332,20 @@ await test('a client abort during body reading releases its slot and does not le
   });
   incomplete.on('error', () => {});
   try {
+    const entered = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    fixture.server.once('request', (request) => {
+      request.once('close', () => closed.resolve());
+      entered.resolve();
+    });
     incomplete.write('{');
-    let overloaded = false;
-    for (let attempt = 0; attempt < 20 && !overloaded; attempt++) {
-      const response = await post(fixture.url, '{}');
-      overloaded = response.status === 503;
-      if (overloaded) assert.equal(response.headers.get('connection'), 'close');
-    }
-    assert.equal(overloaded, true);
+    await entered.promise;
+    const response = await post(fixture.url, '{}');
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get('connection'), 'close');
     incomplete.destroy();
-    let status = 503;
-    for (let attempt = 0; attempt < 20 && status === 503; attempt++)
-      status = (await post(fixture.url, '{}')).status;
-    assert.equal(status, 400);
+    await closed.promise;
+    assert.equal((await post(fixture.url, '{}')).status, 400);
     assert.equal((await fetch(fixture.url + '/health')).status, 200);
   } finally {
     incomplete.destroy();
@@ -352,12 +353,10 @@ await test('a client abort during body reading releases its slot and does not le
   }
 });
 
-await test('shared Webhook shutdown closes incomplete HTTP connections within the shared deadline', async () => {
+await test('shared Webhook shutdown closes incomplete HTTP connections within the shared deadline', async (t) => {
   @Module({})
   class Root {}
-  const reservation = await serve((_request, response) => response.end());
-  const address = new URL(reservation.url);
-  await reservation.close();
+  const listen = t.mock.method(Server.prototype, 'listen');
   const clock = new FakeClock();
   const app = await Application.create(
     Root,
@@ -368,7 +367,7 @@ await test('shared Webhook shutdown closes incomplete HTTP connections within th
       transport: {
         type: 'webhook',
         host: '127.0.0.1',
-        port: Number(address.port),
+        port: 0,
         readTimeoutMs: 5000,
       },
       execution: { shutdownTimeoutMs: 100 },
@@ -380,6 +379,11 @@ await test('shared Webhook shutdown closes incomplete HTTP connections within th
     },
   );
   await app.start();
+  const server: unknown = listen.mock.calls[0]?.this;
+  assert.ok(server instanceof Server);
+  const bound = server.address();
+  assert.ok(bound && typeof bound !== 'string');
+  const address = new URL('http://127.0.0.1:' + bound.port);
   const incomplete = httpRequest(address.href + 'qq', {
     method: 'POST',
     headers: { 'x-bot-appid': 'fixture-app', 'content-length': '500' },

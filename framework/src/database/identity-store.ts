@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { UserAddress } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
-import type { GroupMemberRow, Persistence } from './postgres.js';
+import type { GroupMemberRow, Persistence } from './persistence.js';
 
 export class IdentityConflict extends Error {}
 export interface Observation {
@@ -240,7 +240,7 @@ export class IdentityStore {
             SELECT 1 FROM ${p}user_addresses WHERE app_id=$1 AND scene='group' AND openid=$3
           ) THEN NULL ELSE $4 END,$5,$6,$7,$8)
           ON CONFLICT(app_id,group_id,user_id) DO UPDATE SET
-            username=CASE WHEN ${reset} OR (${updateCard}) THEN excluded.username
+            username=CASE WHEN ${reset} THEN excluded.username
               WHEN m.last_active_at>excluded.last_active_at THEN m.username ELSE COALESCE(excluded.username,m.username) END,
             member_nickname=CASE WHEN ${reset} OR (${updateCard}) THEN excluded.member_nickname ELSE m.member_nickname END,
             nickname_updated_at=CASE WHEN ${reset} OR (${updateCard}) THEN excluded.nickname_updated_at ELSE COALESCE(m.removed_at,m.nickname_updated_at) END,

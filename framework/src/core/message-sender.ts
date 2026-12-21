@@ -18,13 +18,12 @@ import { prepareSendOptions } from './outbound.js';
 import type { OutboundQueue, PreparedSendOptions } from './outbound.js';
 import type { ActiveDispatchResult } from './active-scheduler.js';
 import { addressId } from './group-routes.js';
-import { keys } from './config-validation.js';
+import { everyDense, keys } from './config-validation.js';
 import { bounded, waitUntilIdle, isRecord } from './utils.js';
 import { errorOf, FrameworkError } from './errors.js';
 import { prepareMessage } from '../message/index.js';
 import type { PreparedMessage } from '../message/index.js';
 import type { Clock } from './clock.js';
-import { systemClock } from './clock.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 
 function validateSendTarget(input: unknown): SendTarget {
@@ -76,7 +75,7 @@ export class Sender extends MessageSender {
     private readonly report: (error: unknown, appId?: string, sourceAppId?: string) => void,
     private readonly sourceAccount: (signal?: AbortSignal) => string | undefined,
     private readonly maxUpload: number,
-    private readonly clock: Clock = systemClock,
+    private readonly clock: Clock,
     private readonly observer?: Diagnostics,
   ) {
     super();
@@ -139,6 +138,7 @@ export class Sender extends MessageSender {
       },
       send.request.signal,
       send.lane,
+      send.broadcast,
     );
 
     return lookup.then(
@@ -195,16 +195,9 @@ export class Sender extends MessageSender {
       if (!Array.isArray(recipients))
         throw new FrameworkError('HANDLER_CONTRACT', 'Broadcast recipients must be an array');
       const items: readonly T[] = recipients;
-      for (let i = 0; i < items.length; i++) {
-        if (!(i in items))
-          throw new FrameworkError(
-            'HANDLER_CONTRACT',
-            'Broadcast recipients must be a dense array',
-          );
-      }
+      if (!everyDense(items, () => true))
+        throw new FrameworkError('HANDLER_CONTRACT', 'Broadcast recipients must be a dense array');
       const rawOptions: unknown = options;
-      if (!isRecord(rawOptions))
-        throw new FrameworkError('HANDLER_CONTRACT', 'Broadcast options must be an object');
       keys(
         rawOptions,
         ['priority', 'passive', 'ttlMs', 'signal', 'onItemResult', 'beforeSend'],
@@ -224,7 +217,7 @@ export class Sender extends MessageSender {
       if (!this.available(source !== undefined))
         throw new FrameworkError('INVALID_STATE', 'Application does not accept background sends');
 
-      const sendOptions = prepareSendOptions(delivery);
+      const sendOptions = { ...prepareSendOptions(delivery), broadcast: true };
       const builder = typeof message === 'function' ? message : undefined;
       const staticPrepared =
         typeof message === 'function' ? undefined : prepareMessage(message, this.maxUpload);

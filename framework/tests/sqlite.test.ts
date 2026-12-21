@@ -8,21 +8,20 @@ import {
   Command,
   Controller,
   Database,
-  FrameworkError,
   GroupRoutes,
   Injectable,
   Module,
   SqliteDatabase,
   migrateDatabase,
+  inspectFrameworkSchema,
+  postgresGroupMemberProfiles,
 } from '../src/index.js';
 import type { SqliteDatabaseOptions } from '../src/index.js';
 import { Application } from '../src/core/application.js';
 import { resolveDatabaseSettings } from '../src/database/index.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { createMultiTestApplication, createTestApplication } from '../src/testing/index.js';
-
-const code = (name: string) => (error: unknown) =>
-  error instanceof FrameworkError && error.code === name;
+import { errorCode as code, noopTransport, silentLogger } from './helpers.js';
 
 await test('SQLite configuration validates path, busyTimeoutMs, wal, autoMigrate and rejects mixed fields', () => {
   const defaults = resolveDatabaseSettings({ type: 'sqlite', path: ' ./data/bot.db ' });
@@ -126,11 +125,11 @@ await test('SQLite file persistence preserves multi-bot GroupRoutes across resta
           { appId: 'a', secret: 'secret-a' },
           { appId: 'b', secret: 'secret-b' },
         ],
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        logger: silentLogger,
       },
       {
         fetch: fixtures.fetcher,
-        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+        transport: noopTransport,
       },
     );
 
@@ -243,11 +242,11 @@ await test('PostgreSQL Database token is unavailable in SQLite mode and vice ver
       {
         database: { type: 'sqlite', path: ':memory:' },
         bots: [{ appId: 'a', secret: 's' }],
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        logger: silentLogger,
       },
       {
         fetch: fixtures.fetcher,
-        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+        transport: noopTransport,
       },
     ),
     code('DEPENDENCY'),
@@ -265,11 +264,11 @@ await test('PostgreSQL Database token is unavailable in SQLite mode and vice ver
       {
         database: { host: '127.0.0.1', user: 'u', password: '', database: 'd' },
         bots: [{ appId: 'a', secret: 's' }],
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        logger: silentLogger,
       },
       {
         fetch: fixtures.fetcher,
-        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+        transport: noopTransport,
       },
     ),
     code('DEPENDENCY'),
@@ -306,4 +305,54 @@ await test('createTestApplication and createMultiTestApplication provide lazy :m
   t.after(() => multi.app.close());
   await multi.app.start();
   assert.equal(multi.app.get(Repo).get('a'), undefined);
+});
+
+await test('SQLite PRAGMA initialization errors close the just-opened database', async (t) => {
+  const opened: DatabaseSync[] = [];
+  t.mock.method(DatabaseSync.prototype, 'exec', function (this: DatabaseSync) {
+    opened.push(this);
+    throw new Error('mock pragma failure');
+  });
+  await assert.rejects(migrateDatabase({ type: 'sqlite', path: ':memory:' }), code('DATABASE'));
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0]?.isOpen, false);
+});
+
+await test('public schema inspection checks version, required columns and validated projection names', async (t) => {
+  const empty = { schema: 'test', version: 0, tables: [], columns: [] };
+  assert.equal(inspectFrameworkSchema(empty), 'empty');
+  assert.equal(inspectFrameworkSchema({ ...empty, version: 4 }), 'blocked');
+  const v1 = {
+    schema: 'test',
+    version: 1,
+    tables: ['test.schema_version', 'test.bots', 'test.group_addresses', 'test.group_bindings'],
+    columns: [
+      'bots.app_id',
+      'group_addresses.app_id',
+      'group_addresses.group_id',
+      'group_bindings.app_id',
+      'group_bindings.group_id',
+    ],
+  };
+  assert.equal(inspectFrameworkSchema(v1), 'pending');
+  assert.equal(inspectFrameworkSchema({ ...v1, columns: v1.columns.slice(1) }), 'blocked');
+  @Module({})
+  class Root {}
+  const h = await createMultiTestApplication(Root, {
+    identity: { enabled: true, domain: 'shared' },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const db = h.app.get(SqliteDatabase).raw;
+  const rows = db
+    .prepare(
+      "SELECT s.name AS tbl, c.name AS col FROM sqlite_schema s JOIN pragma_table_info(s.name) c WHERE s.type='table' AND s.name LIKE 'dou_bot_%'",
+    )
+    .all();
+  const tables = rows.map((r) => 'test.' + String(r.tbl).slice(8));
+  const columns = rows.map((r) => String(r.tbl).slice(8) + '.' + String(r.col));
+  assert.equal(inspectFrameworkSchema({ schema: 'test', version: 3, tables, columns }), 'ready');
+  for (const schema of [true, undefined, null, {}, 'bad schema'])
+    assert.throws(() => postgresGroupMemberProfiles(schema as never), { code: 'CONFIG' });
+  assert.match(postgresGroupMemberProfiles('safe_schema'), /"safe_schema"\.group_members/);
 });

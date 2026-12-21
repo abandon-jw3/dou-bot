@@ -6,7 +6,6 @@ import {
   Controller,
   Cooldown,
   Ctx,
-  FrameworkError,
   Injectable,
   Module,
   UseGuards,
@@ -22,7 +21,7 @@ import type {
   QQDispatch,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
-import { until } from './helpers.js';
+import { contractError, until } from './helpers.js';
 
 function file(contentType?: string, filename = 'file'): Attachment {
   return {
@@ -31,9 +30,6 @@ function file(contentType?: string, filename = 'file'): Attachment {
     raw: { content_type: contentType },
     ...(contentType === undefined ? {} : { contentType }),
   };
-}
-function contractError(error: unknown): boolean {
-  return error instanceof FrameworkError && error.code === 'HANDLER_CONTRACT';
 }
 
 await test('public attachment selection supports all kinds while preserving original metadata, order and duplicates', () => {

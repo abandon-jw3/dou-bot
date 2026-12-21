@@ -1,32 +1,7 @@
 import { QQApi, QQClient } from '../contracts.js';
-import type {
-  ApiRequestOptions,
-  ApiResponse,
-  BotUser,
-  GroupBasicInfo,
-  GroupBotState,
-  GroupMemberMuteChange,
-  GroupMuteState,
-  HttpMethod,
-  InteractionAckCode,
-  MessageInput,
-  MessageTarget,
-  MuteExpiration,
-  MuteMemberOptions,
-  QQFileResult,
-  QQGroupBotState,
-  QQGroupInfo,
-  QQGroupMuteState,
-  QQMessagePayload,
-  QQSetGroupMemberMutesPayload,
-  QQUploadImagePayload,
-  RequestOptions,
-  SendOptions,
-  SendResult,
-  UploadedImage,
-} from '../contracts.js';
+import type { ApiRequestOptions, HttpMethod, RequestOptions } from '../contracts.js';
 
-export type FacadeRunner = <T, Options extends RequestOptions = RequestOptions>(
+type FacadeRunner = <T, Options extends RequestOptions = RequestOptions>(
   operation: (options?: Options) => Promise<T>,
   input?: Options,
 ) => Promise<T>;
@@ -42,87 +17,61 @@ class FacadeQQApi extends QQApi {
     this.#resolve = resolve;
     this.#run = run;
   }
-  override readonly request = <T = unknown>(
+  override readonly request: QQApi['request'] = <T = unknown>(
     method: HttpMethod,
     path: string,
     options?: ApiRequestOptions,
-  ): Promise<ApiResponse<T>> =>
-    this.#run((current) => this.#resolve().request<T>(method, path, current), options);
-  override readonly getSelf = (options?: RequestOptions): Promise<BotUser> =>
+  ) => this.#run((current) => this.#resolve().request<T>(method, path, current), options);
+  override readonly getSelf: QQApi['getSelf'] = (options) =>
     this.#run((current) => this.#resolve().getSelf(current), options);
-  override readonly getGateway = (options?: RequestOptions): Promise<{ url: string }> =>
+  override readonly getGateway: QQApi['getGateway'] = (options) =>
     this.#run((current) => this.#resolve().getGateway(current), options);
-  override readonly sendGroupMessage = (
-    groupId: string,
-    payload: QQMessagePayload,
-    options?: RequestOptions,
-  ): Promise<SendResult> =>
+  override readonly sendGroupMessage: QQApi['sendGroupMessage'] = (groupId, payload, options) =>
     this.#run((current) => this.#resolve().sendGroupMessage(groupId, payload, current), options);
-  override readonly sendPrivateMessage = (
-    userId: string,
-    payload: QQMessagePayload,
-    options?: RequestOptions,
-  ): Promise<SendResult> =>
+  override readonly sendPrivateMessage: QQApi['sendPrivateMessage'] = (userId, payload, options) =>
     this.#run((current) => this.#resolve().sendPrivateMessage(userId, payload, current), options);
-  override readonly uploadGroupImage = (
-    groupId: string,
-    payload: QQUploadImagePayload,
-    options?: RequestOptions,
-  ): Promise<QQFileResult> =>
+  override readonly uploadGroupImage: QQApi['uploadGroupImage'] = (groupId, payload, options) =>
     this.#run((current) => this.#resolve().uploadGroupImage(groupId, payload, current), options);
-  override readonly uploadPrivateImage = (
-    userId: string,
-    payload: QQUploadImagePayload,
-    options?: RequestOptions,
-  ): Promise<QQFileResult> =>
+  override readonly uploadPrivateImage: QQApi['uploadPrivateImage'] = (userId, payload, options) =>
     this.#run((current) => this.#resolve().uploadPrivateImage(userId, payload, current), options);
-  override readonly deleteGroupMessage = (
-    groupId: string,
-    messageId: string,
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly deleteGroupMessage: QQApi['deleteGroupMessage'] = (
+    groupId,
+    messageId,
+    options,
+  ) =>
     this.#run(
       (current) => this.#resolve().deleteGroupMessage(groupId, messageId, current),
       options,
     );
-  override readonly deletePrivateMessage = (
-    userId: string,
-    messageId: string,
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly deletePrivateMessage: QQApi['deletePrivateMessage'] = (
+    userId,
+    messageId,
+    options,
+  ) =>
     this.#run(
       (current) => this.#resolve().deletePrivateMessage(userId, messageId, current),
       options,
     );
-  override readonly acknowledgeInteraction = (
-    interactionId: string,
-    code: InteractionAckCode = 0,
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly acknowledgeInteraction: QQApi['acknowledgeInteraction'] = (
+    interactionId,
+    code = 0,
+    options,
+  ) =>
     this.#run(
       (current) => this.#resolve().acknowledgeInteraction(interactionId, code, current),
       options,
     );
-  override readonly getGroupInfo = (
-    groupId: string,
-    options?: RequestOptions,
-  ): Promise<QQGroupInfo> =>
+  override readonly getGroupInfo: QQApi['getGroupInfo'] = (groupId, options) =>
     this.#run((current) => this.#resolve().getGroupInfo(groupId, current), options);
-  override readonly getGroupBotState = (
-    groupId: string,
-    options?: RequestOptions,
-  ): Promise<QQGroupBotState> =>
+  override readonly getGroupBotState: QQApi['getGroupBotState'] = (groupId, options) =>
     this.#run((current) => this.#resolve().getGroupBotState(groupId, current), options);
-  override readonly getGroupMuteState = (
-    groupId: string,
-    options?: RequestOptions,
-  ): Promise<QQGroupMuteState> =>
+  override readonly getGroupMuteState: QQApi['getGroupMuteState'] = (groupId, options) =>
     this.#run((current) => this.#resolve().getGroupMuteState(groupId, current), options);
-  override readonly setGroupMemberMutes = (
-    groupId: string,
-    payload: QQSetGroupMemberMutesPayload,
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly setGroupMemberMutes: QQApi['setGroupMemberMutes'] = (
+    groupId,
+    payload,
+    options,
+  ) =>
     this.#run((current) => this.#resolve().setGroupMemberMutes(groupId, payload, current), options);
 }
 
@@ -138,62 +87,37 @@ class FacadeQQClient extends QQClient {
   override get api(): QQApi {
     return (this.#api ??= new FacadeQQApi(() => this.#resolve().api, this.#run));
   }
-  override readonly getSelf = (options?: RequestOptions): Promise<BotUser> =>
+  override readonly getSelf: QQClient['getSelf'] = (options) =>
     this.#run((current) => this.#resolve().getSelf(current), options);
-  override readonly sendMessage = (
-    target: MessageTarget,
-    input: MessageInput,
-    options?: SendOptions,
-  ): Promise<SendResult> =>
+  override readonly sendMessage: QQClient['sendMessage'] = (target, input, options) =>
     this.#run((current) => this.#resolve().sendMessage(target, input, current), options);
-  override readonly uploadImage = (
-    target: MessageTarget,
-    source: string | Uint8Array,
-    options?: RequestOptions,
-  ): Promise<UploadedImage> =>
+  override readonly uploadImage: QQClient['uploadImage'] = (target, source, options) =>
     this.#run((current) => this.#resolve().uploadImage(target, source, current), options);
-  override readonly deleteMessage = (
-    target: MessageTarget,
-    messageId: string,
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly deleteMessage: QQClient['deleteMessage'] = (target, messageId, options) =>
     this.#run((current) => this.#resolve().deleteMessage(target, messageId, current), options);
-  override readonly getGroupInfo = (
-    groupId: string,
-    options?: RequestOptions,
-  ): Promise<GroupBasicInfo> =>
+  override readonly getGroupInfo: QQClient['getGroupInfo'] = (groupId, options) =>
     this.#run((current) => this.#resolve().getGroupInfo(groupId, current), options);
-  override readonly getGroupBotState = (
-    groupId: string,
-    options?: RequestOptions,
-  ): Promise<GroupBotState> =>
+  override readonly getGroupBotState: QQClient['getGroupBotState'] = (groupId, options) =>
     this.#run((current) => this.#resolve().getGroupBotState(groupId, current), options);
-  override readonly getGroupMuteState = (
-    groupId: string,
-    options?: RequestOptions,
-  ): Promise<GroupMuteState> =>
+  override readonly getGroupMuteState: QQClient['getGroupMuteState'] = (groupId, options) =>
     this.#run((current) => this.#resolve().getGroupMuteState(groupId, current), options);
-  override readonly muteGroupMember = (
-    groupId: string,
-    userId: string,
-    until: MuteExpiration,
-    options?: MuteMemberOptions,
-  ): Promise<void> =>
+  override readonly muteGroupMember: QQClient['muteGroupMember'] = (
+    groupId,
+    userId,
+    until,
+    options,
+  ) =>
     this.#run(
       (current) => this.#resolve().muteGroupMember(groupId, userId, until, current),
       options,
     );
-  override readonly unmuteGroupMember = (
-    groupId: string,
-    userId: string,
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly unmuteGroupMember: QQClient['unmuteGroupMember'] = (groupId, userId, options) =>
     this.#run((current) => this.#resolve().unmuteGroupMember(groupId, userId, current), options);
-  override readonly setGroupMemberMutes = (
-    groupId: string,
-    changes: readonly GroupMemberMuteChange[],
-    options?: RequestOptions,
-  ): Promise<void> =>
+  override readonly setGroupMemberMutes: QQClient['setGroupMemberMutes'] = (
+    groupId,
+    changes,
+    options,
+  ) =>
     this.#run((current) => this.#resolve().setGroupMemberMutes(groupId, changes, current), options);
 }
 

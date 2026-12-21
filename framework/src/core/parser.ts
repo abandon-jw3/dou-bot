@@ -1,4 +1,4 @@
-import { CommandInputError } from './input-error.js';
+import { CommandInputError } from './errors.js';
 
 export interface ArgumentToken {
   value: string;
@@ -6,22 +6,30 @@ export interface ArgumentToken {
   literal: boolean;
 }
 
-export function tokenizeCommand(
+export function extractCommandHead(
   content: string,
   prefix: string,
-): { name: string; tokens: ArgumentToken[] } | null {
+): { name: string; rest: string } | null {
   const input = content.trimStart();
   if (!input.startsWith(prefix)) return null;
   const body = input.slice(prefix.length);
   const name = /^\S+/.exec(body)?.[0];
-  if (!name) return null;
+  return name ? { name, rest: body.slice(name.length) } : null;
+}
+
+export function tokenizeCommand(
+  content: string,
+  prefix: string,
+): { name: string; tokens: ArgumentToken[] } | null {
+  const head = extractCommandHead(content, prefix);
+  if (!head) return null;
   const tokens: ArgumentToken[] = [];
   let value = '';
   let quote: string | undefined;
   let escaped = false;
   let started = false;
   let literal = false;
-  for (const char of body.slice(name.length)) {
+  for (const char of head.rest) {
     if (escaped) {
       value += char;
       escaped = false;
@@ -62,5 +70,5 @@ export function tokenizeCommand(
       '引号未闭合或末尾存在未完成的转义（Unclosed quote or trailing escape）',
     );
   if (started) tokens.push({ value, literal });
-  return { name, tokens };
+  return { name: head.name, tokens };
 }

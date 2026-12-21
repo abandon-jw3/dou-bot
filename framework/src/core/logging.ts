@@ -6,6 +6,10 @@ import type { Clock } from './clock.js';
 
 export const LOGGER: unique symbol = Symbol('dou-bot.logger');
 
+export function orderedSecrets(values: readonly string[]): string[] {
+  return [...new Set(values.filter(Boolean))].sort((a, b) => b.length - a.length);
+}
+
 export class ErrorReporter {
   readonly logger: Logger;
   private readonly queue: { error: Error; context: ErrorContext }[] = [];
@@ -41,12 +45,12 @@ export class ErrorReporter {
     ) => {
       if (!sink && level === 'debug') return;
       try {
-        const secrets = this.sensitive();
+        const secrets = orderedSecrets(this.sensitive());
         const safeMessage = this.redact(message, secrets);
         const safeFields = this.sanitize(fields, secrets) as
           Readonly<Record<string, unknown>> | undefined;
         if (sink) sink[level](safeMessage, safeFields);
-        else if (level !== 'debug') fallback(level, safeMessage, safeFields);
+        else fallback(level, safeMessage, safeFields);
       } catch {
         fallback('error', 'Logger failed');
       }
@@ -59,10 +63,14 @@ export class ErrorReporter {
     };
   }
 
-  redact(value: string, secrets: readonly string[] = this.sensitive()): string {
+  redact(
+    value: string,
+    secrets: readonly string[] = orderedSecrets(this.sensitive()),
+    maxLength = 2048,
+  ): string {
     let result = value;
     for (const secret of secrets) if (secret) result = result.split(secret).join('[redacted]');
-    return result.length > 2048 ? `${result.slice(0, 2048)}…` : result;
+    return result.length > maxLength ? `${result.slice(0, maxLength)}…` : result;
   }
 
   private sanitize(
@@ -71,6 +79,7 @@ export class ErrorReporter {
     depth = 0,
     seen = new WeakSet<object>(),
   ): unknown {
+    if (typeof value === 'bigint') return this.redact(String(value), secrets);
     if (typeof value === 'string') return this.redact(value, secrets);
     if (value === null || typeof value !== 'object') return value;
     if (depth >= 3 || seen.has(value)) return '[truncated]';
@@ -80,6 +89,13 @@ export class ErrorReporter {
         return {
           name: this.redact(value.name, secrets),
           message: this.redact(value.message, secrets),
+          ...(value instanceof AggregateError && Array.isArray(value.errors)
+            ? {
+                errors: value.errors
+                  .slice(0, 20)
+                  .map((child: unknown) => this.sanitize(child, secrets, depth + 1, seen)),
+              }
+            : {}),
         };
       if (Array.isArray(value))
         return value
@@ -102,7 +118,7 @@ export class ErrorReporter {
 
   private safeError(value: unknown, depth = 0, seen = new WeakSet<object>()): Error {
     const original = errorOf(value);
-    const secrets = this.sensitive();
+    const secrets = orderedSecrets(this.sensitive());
     const message = this.redact(original.message, secrets);
     let cause: Error | undefined;
     if (depth < 2 && original.cause !== undefined) {
@@ -128,33 +144,45 @@ export class ErrorReporter {
       }
     }
     const error =
-      original instanceof QQApiError
-        ? new QQApiError(message, {
-            method: original.method,
-            path: this.redact(original.path, secrets),
-            ...(original.httpStatus === undefined ? {} : { httpStatus: original.httpStatus }),
-            ...(original.qqCode === undefined
-              ? {}
-              : {
-                  qqCode:
-                    typeof original.qqCode === 'string'
-                      ? this.redact(original.qqCode, secrets)
-                      : original.qqCode,
-                }),
-            ...(original.traceId === undefined
-              ? {}
-              : { traceId: this.redact(original.traceId, secrets) }),
-            ...(cause === undefined ? {} : { cause }),
-          })
-        : original instanceof FrameworkError
-          ? new FrameworkError(original.code, message, cause === undefined ? undefined : { cause })
-          : new Error(message, cause === undefined ? undefined : { cause });
+      original instanceof AggregateError && Array.isArray(original.errors)
+        ? new AggregateError(
+            depth < 2
+              ? original.errors
+                  .slice(0, 20)
+                  .map((child: unknown) => this.safeError(child, depth + 1, seen))
+              : [],
+            message,
+            cause ? { cause } : undefined,
+          )
+        : original instanceof QQApiError
+          ? new QQApiError(message, {
+              method: original.method,
+              path: this.redact(original.path, secrets),
+              ...(original.httpStatus === undefined ? {} : { httpStatus: original.httpStatus }),
+              ...(original.qqCode === undefined
+                ? {}
+                : {
+                    qqCode:
+                      typeof original.qqCode === 'string'
+                        ? this.redact(original.qqCode, secrets)
+                        : original.qqCode,
+                  }),
+              ...(original.traceId === undefined
+                ? {}
+                : { traceId: this.redact(original.traceId, secrets) }),
+              ...(cause === undefined ? {} : { cause }),
+            })
+          : original instanceof FrameworkError
+            ? new FrameworkError(
+                original.code,
+                message,
+                cause === undefined ? undefined : { cause },
+              )
+            : new Error(message, cause === undefined ? undefined : { cause });
     if (!(error instanceof FrameworkError)) error.name = this.redact(original.name, secrets);
     try {
       if (typeof original.stack === 'string') {
-        let stack = original.stack;
-        for (const secret of secrets) if (secret) stack = stack.split(secret).join('[redacted]');
-        error.stack = stack.length > 4096 ? `${stack.slice(0, 4096)}…` : stack;
+        error.stack = this.redact(original.stack, secrets, 4096);
       }
     } catch {
       /* Uninspectable stack cannot block error reporting. */
@@ -171,6 +199,7 @@ export class ErrorReporter {
     this.logger.error(error.message, {
       ...context,
       error: error.name,
+      ...(error instanceof AggregateError ? { errors: error.errors as unknown[] } : {}),
       ...(error instanceof FrameworkError ? { errorCode: error.code } : {}),
       ...(error instanceof QQApiError
         ? { qqCode: error.qqCode, httpStatus: error.httpStatus, traceId: error.traceId }

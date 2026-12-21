@@ -51,7 +51,7 @@ export class Profiles {
   - `get(target, userId)`：查单个有效成员（超时或退群返回 `undefined`）；
   - `count(target)`：查有效成员数。
 - 可在 `AppOptions.groupMembers` 调整 `enabled`（默认 `true`）、`ttlMs`（默认 30 天）、`refreshIntervalMs`（默认 6 小时）、`pruneIntervalMs`（默认 6 小时，`0` 关闭自动清理）、`maxCacheEntries`（默认 `50000`）。
-- PostgreSQL 从旧版 `1.2.x` 升级至 `1.3.0` 时，启动新版前重新运行一次 `migrateDatabase(database)` 即可从 v1 平滑升级到 v2（SQLite 默认 `autoMigrate: true` 自动升级）。
+- PostgreSQL 从旧版升级结构（如 v1/v2 升级至 v3）时，启动新版前重新运行一次 `migrateDatabase(database)` 即可平滑升级（SQLite 默认 `autoMigrate: true` 自动升级）。
 
 ## 排查延迟与排队
 

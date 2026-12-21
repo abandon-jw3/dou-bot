@@ -289,3 +289,68 @@ await test('regression: facade instanceof, reply/button validation, and onHandle
   });
   assert.equal(bot.errors.length, afterReplyFail + 2);
 });
+
+await test('invalid local ACK can be corrected and errors on buttons without event IDs use the hint delivery policy', async (t) => {
+  @Controller()
+  class Buttons {
+    @OnButton('check') async check(@Ctx() ctx: GroupButtonContext) {
+      await assert.rejects(ctx.ack(99 as never), { code: 'HANDLER_CONTRACT' });
+      await ctx.ack(0);
+      await ctx.ack(0);
+      throw new BusinessError('business failure');
+    }
+  }
+  @Module({ controllers: [Buttons] })
+  class Root {}
+  const h = await createTestApplication(Root, {
+    interactions: { acknowledge: 'manual' },
+    onHandlerError: () => ({ report: false, reply: 'try again' }),
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  await h.dispatch({
+    op: 0,
+    t: 'INTERACTION_CREATE',
+    d: {
+      id: 'interaction',
+      chat_type: 1,
+      group_openid: 'g',
+      group_member_openid: 'u',
+      data: { resolved: { button_id: 'check' } },
+    },
+  });
+  assert.deepEqual(h.acknowledgments, [{ interactionId: 'interaction', code: 0 }]);
+  assert.equal(h.messages[0]?.payload.content, 'try again');
+  assert.equal(h.messages[0]?.payload.event_id, undefined);
+  assert.deepEqual(
+    h.errors.map((e) => e.context.phase),
+    ['interaction-ack'],
+  );
+});
+
+await test('a stalled handler error hook expires independently of shutdown and preserves the original error', async (t) => {
+  @Controller()
+  class Errors {
+    @Command('fail') fail() {
+      throw new BusinessError('original');
+    }
+  }
+  @Module({ controllers: [Errors] })
+  class Root {}
+  const h = await createTestApplication(Root, {
+    execution: { errorHandlerTimeoutMs: 15 },
+    onHandlerError: () => new Promise<never>(() => {}),
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  await h.dispatch({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    d: { id: 'timeout', content: '/fail', author: { id: 'u' } },
+  });
+  assert.deepEqual(h.errors.map((e) => e.error.message).sort(), [
+    'onHandlerError timed out',
+    'original',
+  ]);
+  assert.equal(h.messages.length, 0);
+});

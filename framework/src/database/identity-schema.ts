@@ -69,6 +69,52 @@ export function inspectFrameworkSchema({
 }
 
 /** The prefix is either a validated, quoted PostgreSQL schema or SQLite's fixed table prefix. */
+export function baseSchema(p: string): string {
+  const sqlite = p === 'dou_bot_';
+  const index = sqlite ? 'idx_dou_bot_' : 'idx_';
+  const timestamp = sqlite
+    ? "TEXT NOT NULL DEFAULT (datetime('now'))"
+    : 'timestamptz NOT NULL DEFAULT now()';
+  return `
+  CREATE TABLE IF NOT EXISTS ${p}bots (
+    app_id text PRIMARY KEY,
+    created_at ${timestamp}
+  );
+  CREATE TABLE IF NOT EXISTS ${p}group_addresses (
+    app_id text NOT NULL REFERENCES ${p}bots(app_id),
+    group_id text NOT NULL,
+    created_at ${timestamp},
+    PRIMARY KEY (app_id, group_id)
+  );
+  CREATE INDEX IF NOT EXISTS ${index}group_addresses_group ON ${p}group_addresses (group_id);
+  CREATE TABLE IF NOT EXISTS ${p}group_bindings (
+    group_id text PRIMARY KEY,
+    app_id text NOT NULL,
+    FOREIGN KEY (app_id, group_id) REFERENCES ${p}group_addresses(app_id, group_id)
+  );
+  `;
+}
+
+export function groupMembersSchema(p: string): string {
+  const sqlite = p === 'dou_bot_';
+  const index = sqlite ? 'idx_dou_bot_' : 'idx_';
+  const timestamp = sqlite ? 'INTEGER' : 'bigint';
+  return `
+  CREATE TABLE IF NOT EXISTS ${p}group_members (
+    app_id text NOT NULL REFERENCES ${p}bots(app_id),
+    group_id text NOT NULL,
+    user_id text NOT NULL,
+    username text,
+    last_active_at ${timestamp} NOT NULL,
+    PRIMARY KEY (app_id, group_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS ${index}group_members_active
+    ON ${p}group_members (app_id, group_id, last_active_at DESC, user_id ASC);
+  CREATE INDEX IF NOT EXISTS ${index}group_members_prune
+    ON ${p}group_members (last_active_at);
+  `;
+}
+
 export function identitySchema(p: string): string {
   const sqlite = p === 'dou_bot_';
   const id = sqlite ? 'INTEGER PRIMARY KEY AUTOINCREMENT' : 'bigserial PRIMARY KEY';
@@ -122,10 +168,14 @@ export function memberColumns(p: string, identity: boolean): string {
     username) AS username, last_active_at, member_nickname, nickname_updated_at`;
 }
 
+export function assertPostgresSchema(schema: string): void {
+  if (typeof schema !== 'string' || !/^[a-z_][a-z0-9_]{0,62}$/u.test(schema))
+    throw new FrameworkError('CONFIG', 'Invalid database.schema');
+}
+
 /** Read-only PostgreSQL projection. Filter app_id, group_id and last_active_at in the caller. */
 export function postgresGroupMemberProfiles(schema: string): string {
-  if (!/^[a-z_][a-z0-9_]{0,62}$/u.test(schema))
-    throw new FrameworkError('CONFIG', 'Invalid database.schema');
+  assertPostgresSchema(schema);
   const p = '"' + schema + '".';
   return `SELECT app_id,group_id,user_id,last_active_at,
    COALESCE(NULLIF(btrim(member_nickname),''), NULLIF(btrim(username),'')) AS display_name

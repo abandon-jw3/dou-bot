@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { createContextKey, FrameworkError } from '../src/index.js';
+import { createContextKey } from '../src/index.js';
 import type {
   ContextKey,
   ContextMiddleware,
@@ -12,10 +12,7 @@ import type {
 import { ContextState } from '../src/core/context-state.js';
 import { OperationLedger } from '../src/core/event-task.js';
 import { FakeClock } from './fake-clock.js';
-import { resolveOptions } from './helpers.js';
-
-const code = (expected: string) => (error: unknown) =>
-  error instanceof FrameworkError && error.code === expected;
+import { errorCode as code, resolveOptions } from './helpers.js';
 
 await test('a synchronous prepare that exceeds its budget cannot beat the timeout through Promise microtasks', async (t) => {
   const s = scope(t);
@@ -87,7 +84,6 @@ function scope(t: TestContext, options: ContextOptions = {}, budget = 32) {
   t.after(async () => {
     owner.abort();
     await ledger.sealAndDrain();
-    data.close();
     await clock.flush();
     assert.equal(clock.pending, 0);
     assert.equal(signals.size, 0);

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { TestContext } from 'node:test';
 import { Database, Module } from 'dou-bot';
 import { AppModule as Messages } from '../examples/messages/app.module.js';
 import { AppModule as Client } from '../examples/client/app.module.js';
 import { Profiles } from '../examples/database/profiles.service.js';
 import { PulseService } from '../examples/lifecycle/resource.service.js';
-import type { QQDispatch, QQGroupMemberRoleChangeEvent, Type, GroupRole } from 'dou-bot';
+import type { QQGroupMemberRoleChangeEvent, GroupRole } from 'dou-bot';
 import { createTestApplication } from 'dou-bot/testing';
 import { AppModule as Hello } from '../examples/hello/app.module.js';
 import { AppModule as Query } from '../examples/query/app.module.js';
@@ -15,45 +14,23 @@ import { AppModule as Access } from '../examples/access/app.module.js';
 import { AppModule as Prompt } from '../examples/prompt/app.module.js';
 import { AppModule as Buttons } from '../examples/buttons/app.module.js';
 import { AppModule as Events } from '../examples/events/app.module.js';
-import { setTimeout as delay } from 'node:timers/promises';
+import { message as createMessage, nextId, setup as createSetup, until } from './helpers.js';
 
-let sequence = 0;
-function message(
+const message = (
   content: string,
   scene: 'private' | 'group' = 'private',
   user = 'USER_OPENID',
   role?: GroupRole,
-): QQDispatch {
-  const id = `docs-test-${++sequence}`;
-  return scene === 'private'
-    ? { op: 0, t: 'C2C_MESSAGE_CREATE', d: { id, author: { user_openid: user }, content } }
-    : {
-        op: 0,
-        t: 'GROUP_MESSAGE_CREATE',
-        d: {
-          id,
-          group_openid: 'GROUP_OPENID',
-          author: { member_openid: user, ...(role ? { member_role: role } : {}) },
-          content,
-        },
-      };
-}
-async function setup(t: TestContext, module: Type, prefix = '/') {
-  const bot = await createTestApplication(module, {
-    commands: { prefix, invalidInput: 'reply' },
-    prompts: { timeoutMs: 100, maxTimeoutMs: 5000 },
+) => createMessage(content, { scene, user, role });
+
+const setup = (
+  t: Parameters<typeof createSetup>[0],
+  module: Parameters<typeof createSetup>[1],
+  prefix = '/',
+) =>
+  createSetup(t, module, {
+    commands: { prefix },
   });
-  t.after(() => bot.app.close());
-  await bot.app.start();
-  return bot;
-}
-async function until(predicate: () => boolean) {
-  const end = performance.now() + 3000;
-  while (!predicate()) {
-    if (performance.now() > end) throw new Error('没有观察到预期的发送记录');
-    await delay(1);
-  }
-}
 await Promise.all([
   test('消息：文本、图片上传、Markdown 和手动回复', async (t) => {
     const bot = await setup(t, Messages);
@@ -195,7 +172,7 @@ await Promise.all([
     }),
   ),
   test('prompt：取消与配置超时', async (t) => {
-    const bot = await setup(t, Prompt);
+    const bot = await createSetup(t, Prompt, { prompts: { timeoutMs: 100, maxTimeoutMs: 5000 } });
     const start = bot.enqueue(message('/报名'));
     await until(() => bot.messages.length === 1);
     const cancel = bot.enqueue(message('取消'));
@@ -218,13 +195,13 @@ await Promise.all([
       const first = payload.keyboard?.content?.rows[0]?.buttons[0];
       assert.equal(first?.render_data.label, '确认');
       assert.equal(first?.render_data.visited_label, '确认');
-      const eventId = `event-click-${++sequence}`;
+      const eventId = nextId('event-click');
       await bot.dispatch({
         op: 0,
         id: eventId,
         t: 'INTERACTION_CREATE',
         d: {
-          id: `click-${sequence}`,
+          id: nextId('click'),
           chat_type: scene === 'group' ? 1 : 2,
           ...(scene === 'group'
             ? { group_openid: 'GROUP_OPENID', group_member_openid: 'USER_OPENID' }

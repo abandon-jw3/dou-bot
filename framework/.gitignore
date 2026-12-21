@@ -1,9 +1,0 @@
-node_modules/
-dist/
-.test-build/
-coverage/
-work/
-*.tgz
-.env
-.env.*
-!.env.example

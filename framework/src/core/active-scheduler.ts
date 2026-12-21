@@ -8,9 +8,10 @@ import type {
   SendResult,
 } from '../contracts.js';
 import type { Clock, Timer } from './clock.js';
-import { systemClock } from './clock.js';
 import { integer, keys } from './config-validation.js';
 import { errorOf, FrameworkError, QQApiError } from './errors.js';
+import { emptyLinkedQueue, pushLinked, unlinkLinked } from './linked-queue.js';
+import type { LinkedQueue } from './linked-queue.js';
 import { isPassiveReplyRejection } from './passive-window.js';
 import type { PassiveClaim } from './passive-window.js';
 import { waitUntilIdle } from './utils.js';
@@ -28,7 +29,7 @@ export interface ActiveDispatchResult {
   readonly delivery: BroadcastDelivery;
 }
 
-export interface ActiveJobSpec {
+interface ActiveJobSpec {
   readonly appId: string;
   readonly groupId?: string;
   readonly bytes: number;
@@ -92,15 +93,9 @@ export function activeOutboundSettings(input: ActiveOutboundOptions = {}): Activ
   });
 }
 
-export function isRateLimitError(error: unknown): boolean {
+function isRateLimitError(error: unknown): boolean {
   if (!(error instanceof QQApiError)) return false;
   return error.httpStatus === 429 || RATE_LIMIT_CODES.has(String(error.qqCode));
-}
-
-interface PriorityQueue {
-  first: ActiveJob | undefined;
-  last: ActiveJob | undefined;
-  size: number;
 }
 
 interface ActiveJob {
@@ -118,7 +113,7 @@ interface ActiveJob {
   readonly reject: (error: unknown) => void;
   readonly onAbort: () => void;
   rateLimitRetries: number;
-  passiveFallbacks: number;
+  passiveFallbackUsed: boolean;
   queued: boolean;
   waitOnly: boolean;
   inFlight: boolean;
@@ -127,13 +122,9 @@ interface ActiveJob {
   next: ActiveJob | undefined;
 }
 
-function emptyQueue(): PriorityQueue {
-  return { first: undefined, last: undefined, size: 0 };
-}
-
 interface BotLane {
   readonly appId: string;
-  readonly queues: Record<OutboundPriority, PriorityQueue>;
+  readonly queues: Record<OutboundPriority, LinkedQueue<ActiveJob>>;
   readonly waitOnlyJobs: Set<ActiveJob>;
   readonly pendingByGroup: Map<string, Set<ActiveJob>>;
   readonly inFlightJobs: Set<ActiveJob>;
@@ -168,14 +159,14 @@ export class ActiveOutboundScheduler {
   };
 
   constructor(
-    readonly settings: ActiveOutboundSettings,
+    private readonly settings: ActiveOutboundSettings,
     private readonly maxBytes: number,
     private readonly fallbackToActive: boolean,
     private readonly claimPassive: (appId: string, groupId: string) => PassiveClaim | undefined,
-    private readonly clock: Clock = systemClock,
+    private readonly clock: Clock,
   ) {}
 
-  get enabled(): boolean {
+  private get enabled(): boolean {
     return this.settings.maxPerMinute > 0;
   }
 
@@ -184,7 +175,11 @@ export class ActiveOutboundScheduler {
     if (!existing) {
       existing = {
         appId,
-        queues: { high: emptyQueue(), normal: emptyQueue(), low: emptyQueue() },
+        queues: {
+          high: emptyLinkedQueue(),
+          normal: emptyLinkedQueue(),
+          low: emptyLinkedQueue(),
+        },
         waitOnlyJobs: new Set(),
         pendingByGroup: new Map(),
         inFlightJobs: new Set(),
@@ -232,7 +227,7 @@ export class ActiveOutboundScheduler {
         if (!job.inFlight) this.cancelQueuedJob(job, errorOf(spec.signal?.reason));
       },
       rateLimitRetries: 0,
-      passiveFallbacks: 0,
+      passiveFallbackUsed: false,
       queued: false,
       waitOnly: false,
       inFlight: false,
@@ -269,34 +264,12 @@ export class ActiveOutboundScheduler {
 
     // 2. Passive-only mode: either expire immediately (no TTL) or park in wait-only group index.
     if (job.passiveMode === 'only') {
-      if (!Number.isFinite(job.expiresAt) || now >= job.expiresAt) {
-        this.counters.expired++;
-        this.settleJob(
-          job,
-          false,
-          new FrameworkError('BROADCAST_EXPIRED', 'No active passive reply window available'),
-        );
+      if (job.groupId === undefined || !Number.isFinite(job.expiresAt) || now >= job.expiresAt) {
+        this.expireJob(job, 'No active passive reply window available');
         return promise;
       }
       const lane = this.lane(job.appId);
-      const totalQueued = this.lanePendingCount(lane) + lane.waitOnlyJobs.size;
-      if (totalQueued >= this.settings.maxQueuePerBot) {
-        this.settleJob(
-          job,
-          false,
-          new FrameworkError('QUEUE_FULL', 'Bot active outbound queue is full'),
-        );
-        return promise;
-      }
-      if (this.retainedBytes + job.bytes > this.maxBytes) {
-        this.settleJob(
-          job,
-          false,
-          new FrameworkError('RESOURCE_LIMIT', 'Outbound byte budget exceeded'),
-        );
-        return promise;
-      }
-      this.retainedBytes += job.bytes;
+      if (!this.admitQueued(lane, job, true)) return promise;
       job.waitOnly = true;
       lane.waitOnlyJobs.add(job);
       this.indexGroupJob(lane, job);
@@ -341,34 +314,29 @@ export class ActiveOutboundScheduler {
     this.refreshLaneTimers(lane);
   }
 
-  private enqueueActive(lane: BotLane, job: ActiveJob, toFront: boolean): void {
-    if (job.settled) return;
-    if (this.closed) {
-      this.settleJob(job, false, new FrameworkError('INVALID_STATE', 'Application is stopping'));
-      return;
-    }
-    if (job.signal?.aborted) {
-      this.settleJob(job, false, errorOf(job.signal.reason));
-      return;
-    }
+  private admitQueued(lane: BotLane, job: ActiveJob, checkLimit: boolean): boolean {
+    // Work admitted before drain can still make an immediate handoff, but a
+    // late route lookup must not refill a queue that has already been cancelled.
     const now = this.clock.monotonic();
-    if (now >= job.expiresAt) {
-      this.counters.expired++;
+    if (
+      (this.draining || lane.stopping) &&
+      (job.passiveMode === 'only' || lane.activeRunning || this.nextReadyAt(lane, now) > now)
+    ) {
       this.settleJob(
         job,
         false,
-        new FrameworkError('BROADCAST_EXPIRED', 'Outbound message TTL expired'),
+        new FrameworkError('INVALID_STATE', 'Sending account is draining'),
       );
-      return;
+      return false;
     }
     const totalQueued = this.lanePendingCount(lane) + lane.waitOnlyJobs.size;
-    if (!toFront && totalQueued >= this.settings.maxQueuePerBot) {
+    if (checkLimit && totalQueued >= this.settings.maxQueuePerBot) {
       this.settleJob(
         job,
         false,
         new FrameworkError('QUEUE_FULL', 'Bot active outbound queue is full'),
       );
-      return;
+      return false;
     }
     if (this.retainedBytes + job.bytes > this.maxBytes) {
       this.settleJob(
@@ -376,43 +344,31 @@ export class ActiveOutboundScheduler {
         false,
         new FrameworkError('RESOURCE_LIMIT', 'Outbound byte budget exceeded'),
       );
-      return;
+      return false;
     }
     this.retainedBytes += job.bytes;
-    this.pushQueue(lane.queues[job.priority], job, toFront);
+    return true;
+  }
+
+  private expireJob(job: ActiveJob, message = 'Outbound message TTL expired'): void {
+    this.counters.expired++;
+    this.settleJob(job, false, new FrameworkError('BROADCAST_EXPIRED', message));
+  }
+
+  private enqueueActive(lane: BotLane, job: ActiveJob, toFront: boolean): void {
+    const now = this.clock.monotonic();
+    if (now >= job.expiresAt) {
+      this.expireJob(job);
+      return;
+    }
+    if (!this.admitQueued(lane, job, !toFront)) return;
+    pushLinked(lane.queues[job.priority], job, toFront);
     job.queued = true;
-    if (job.passiveMode === 'prefer' && job.passiveFallbacks === 0 && job.groupId !== undefined) {
+    if (job.passiveMode === 'prefer' && !job.passiveFallbackUsed && job.groupId !== undefined) {
       this.indexGroupJob(lane, job);
     }
     this.scheduleExpiryAt(lane, job.expiresAt);
     this.scheduleLane(lane);
-  }
-
-  private pushQueue(queue: PriorityQueue, job: ActiveJob, toFront: boolean): void {
-    if (toFront) {
-      job.previous = undefined;
-      job.next = queue.first;
-      if (queue.first) queue.first.previous = job;
-      else queue.last = job;
-      queue.first = job;
-    } else {
-      job.next = undefined;
-      job.previous = queue.last;
-      if (queue.last) queue.last.next = job;
-      else queue.first = job;
-      queue.last = job;
-    }
-    queue.size++;
-  }
-
-  private unlinkFromPriorityQueue(queue: PriorityQueue, job: ActiveJob): void {
-    if (job.previous) job.previous.next = job.next;
-    else queue.first = job.next;
-    if (job.next) job.next.previous = job.previous;
-    else queue.last = job.previous;
-    job.previous = undefined;
-    job.next = undefined;
-    queue.size--;
   }
 
   private indexGroupJob(lane: BotLane, job: ActiveJob): void {
@@ -435,7 +391,7 @@ export class ActiveOutboundScheduler {
 
   private unlinkQueuedJob(lane: BotLane, job: ActiveJob): void {
     if (job.queued) {
-      this.unlinkFromPriorityQueue(lane.queues[job.priority], job);
+      unlinkLinked(lane.queues[job.priority], job);
       job.queued = false;
       this.retainedBytes -= job.bytes;
     } else if (job.waitOnly) {
@@ -455,12 +411,7 @@ export class ActiveOutboundScheduler {
         this.unlinkQueuedJob(lane, job);
         if (job.settled) continue;
         if (now >= job.expiresAt) {
-          this.counters.expired++;
-          this.settleJob(
-            job,
-            false,
-            new FrameworkError('BROADCAST_EXPIRED', 'Outbound message TTL expired'),
-          );
+          this.expireJob(job);
           continue;
         }
         return job;
@@ -513,7 +464,7 @@ export class ActiveOutboundScheduler {
         return;
       }
       // Just-in-time passive window check: upgrade to passive without consuming an active token.
-      if (job.passiveMode === 'prefer' && job.passiveFallbacks === 0 && job.groupId !== undefined) {
+      if (job.passiveMode === 'prefer' && !job.passiveFallbackUsed && job.groupId !== undefined) {
         const claim = this.claimPassive(lane.appId, job.groupId);
         if (claim) {
           this.counters.passivePromotions++;
@@ -585,9 +536,9 @@ export class ActiveOutboundScheduler {
       if (!isPassiveReplyRejection(error)) return false;
       claim.invalidate();
       this.counters.passiveFallbacks++;
-      job.passiveFallbacks++;
-      if (job.passiveMode !== 'prefer' || !this.fallbackToActive || job.passiveFallbacks !== 1)
+      if (job.passiveFallbackUsed || job.passiveMode !== 'prefer' || !this.fallbackToActive)
         return false;
+      job.passiveFallbackUsed = true;
     } else {
       if (!this.enabled || !isRateLimitError(error)) return false;
       this.counters.rateLimited++;
@@ -630,12 +581,7 @@ export class ActiveOutboundScheduler {
   private expireQueuedJob(lane: BotLane, job: ActiveJob): void {
     if (job.settled || job.inFlight) return;
     this.unlinkQueuedJob(lane, job);
-    this.counters.expired++;
-    this.settleJob(
-      job,
-      false,
-      new FrameworkError('BROADCAST_EXPIRED', 'Outbound message TTL expired'),
-    );
+    this.expireJob(job);
   }
 
   private sweepExpired(lane: BotLane): void {
@@ -666,7 +612,7 @@ export class ActiveOutboundScheduler {
     if (lane.expiryTimer && lane.expiryScheduledAt <= expiresAt) return;
     lane.expiryTimer?.cancel();
     lane.expiryScheduledAt = expiresAt;
-    const delay = Math.max(1, expiresAt - this.clock.monotonic());
+    const delay = Math.min(2147483647, Math.max(1, expiresAt - this.clock.monotonic()));
     lane.expiryTimer = this.clock.timeout(() => this.sweepExpired(lane), delay);
   }
 
@@ -698,10 +644,10 @@ export class ActiveOutboundScheduler {
   }
 
   /** Drain a single account: mark it stopping so in-flight requests do not retry/fallback, and cancel queued sends. */
-  drainAccount(appId: string, reason?: Error): void {
+  drainAccount(appId: string): void {
     const lane = this.lanes.get(appId);
     if (lane) lane.stopping = true;
-    this.cancelQueued(appId, reason);
+    this.cancelQueued(appId);
   }
 
   /** Enter shutdown drain: immediately cancel queued sends while allowing in-flight sends to finish. */
@@ -711,7 +657,7 @@ export class ActiveOutboundScheduler {
   }
 
   /** Immediately cancel all not-yet-started queued sends (used during shutdown/bot stop). */
-  cancelQueued(appId?: string, reason?: Error): void {
+  private cancelQueued(appId?: string, reason?: Error): void {
     const error =
       reason ??
       new FrameworkError(

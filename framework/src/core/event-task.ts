@@ -269,32 +269,53 @@ export class EventTask {
     });
     return Object.freeze(value) as Readonly<T & { readonly client: QQClient }>;
   }
-  context(event: NormalizedEvent = this.event): QQEventContext {
+  sceneFields(event: Extract<NormalizedEvent, { kind: 'message' | 'button' }>) {
+    const memberRole = event.kind === 'message' ? event.identity.user.memberRole : undefined;
+    return event.target.scene === 'group'
+      ? {
+          scene: 'group' as const,
+          group: event.identity.group!,
+          groupId: event.target.groupId,
+          ...(memberRole === undefined ? {} : { memberRole }),
+          target: this.target(event) as Extract<BotTarget, { scene: 'group' }>,
+        }
+      : {
+          scene: 'private' as const,
+          target: this.target(event) as Extract<BotTarget, { scene: 'private' }>,
+        };
+  }
+  messageFields(event: Extract<NormalizedEvent, { kind: 'message' }>) {
+    return {
+      messageId: event.messageId,
+      ...(event.msgIdx && { msgIdx: event.msgIdx }),
+      ...(event.ark && { ark: event.ark }),
+      content: event.content,
+      rawContent: event.rawContent,
+      attachments: event.attachments,
+      mentions: event.mentions,
+      mentionedBot: event.mentionedBot,
+      faces: event.faces,
+      ...(event.reference === undefined ? {} : { reference: event.reference }),
+    };
+  }
+  context(): QQEventContext {
     return this.withClient({
-      ...this.contextBase(event),
-      ...(event.kind === 'event' ? {} : event.identity),
+      ...this.contextBase(),
+      ...(this.event.kind === 'event' ? {} : this.event.identity),
     });
   }
 
   messageContext(location?: HandlerLocation, source?: MessageBinding): MessageContext {
     const event = source?.event ?? this.event;
     if (event.kind !== 'message') throw new FrameworkError('INVALID_STATE', 'Not a message event');
-    const shared = {
+    return this.withClient({
       ...this.contextBase(event),
+      ...this.sceneFields(event),
+      ...this.messageFields(event),
       state: this.contextReader(location),
-      messageId: event.messageId,
-      ...(event.msgIdx && { msgIdx: event.msgIdx }),
-      ...(event.ark && { ark: event.ark }),
       userId: event.userId,
       user: event.identity.user,
-      content: event.content,
-      rawContent: event.rawContent,
       ...(event.messageType === undefined ? {} : { messageType: event.messageType }),
-      attachments: event.attachments,
-      mentions: event.mentions,
-      mentionedBot: event.mentionedBot,
-      faces: event.faces,
-      ...(event.reference === undefined ? {} : { reference: event.reference }),
       ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }),
       reply: (message: MessageInput) =>
         this.recordManualReply(this.send(message, true, location, source)),
@@ -309,28 +330,15 @@ export class EventTask {
           },
           location,
         ),
-    };
-    return event.target.scene === 'group'
-      ? this.withClient({
-          ...shared,
-          scene: 'group' as const,
-          group: event.identity.group!,
-          groupId: event.target.groupId,
-          ...(event.memberRole === undefined ? {} : { memberRole: event.memberRole }),
-          target: this.target(event) as Extract<BotTarget, { scene: 'group' }>,
-        })
-      : this.withClient({
-          ...shared,
-          scene: 'private' as const,
-          target: this.target(event) as Extract<BotTarget, { scene: 'private' }>,
-        });
+    });
   }
 
   buttonContext(location?: HandlerLocation): ButtonContext {
     const event = this.event;
     if (event.kind !== 'button') throw new FrameworkError('INVALID_STATE', 'Not an interaction');
-    const shared = {
+    return this.withClient({
       ...this.contextBase(),
+      ...this.sceneFields(event),
       state: this.contextReader(location),
       interactionId: event.interactionId,
       buttonId: event.buttonId,
@@ -341,39 +349,26 @@ export class EventTask {
       ack: (code?: InteractionAckCode) => this.ack(code, location),
       reply: (message: MessageInput) => this.recordManualReply(this.send(message, true, location)),
       send: (message: MessageInput) => this.send(message, false, location),
-    };
-    return event.target.scene === 'group'
-      ? this.withClient({
-          ...shared,
-          scene: 'group' as const,
-          group: event.identity.group!,
-          groupId: event.target.groupId,
-          target: this.target(event) as Extract<BotTarget, { scene: 'group' }>,
-        })
-      : this.withClient({
-          ...shared,
-          scene: 'private' as const,
-          target: this.target(event) as Extract<BotTarget, { scene: 'private' }>,
-        });
+    });
   }
 
   ack(code: InteractionAckCode = 0, location?: HandlerLocation): Promise<void> {
     if (this.ledger.open && this.acknowledgment?.code === code) return this.acknowledgment.promise;
-    const promise = this.ledger.run(
+    return this.ledger.run(
       'interaction-ack',
       () => {
         if (this.event.kind !== 'button' || !Number.isSafeInteger(code) || code < 0 || code > 5)
           throw new FrameworkError('HANDLER_CONTRACT', 'Invalid interaction acknowledgment');
         if (this.acknowledgment)
           throw new FrameworkError('HANDLER_CONTRACT', 'Acknowledgment code is already fixed');
-        return this.client.api.acknowledgeInteraction(this.event.interactionId, code, {
+        const promise = this.client.api.acknowledgeInteraction(this.event.interactionId, code, {
           signal: this.controller.signal,
         });
+        this.acknowledgment = { code, promise };
+        return promise;
       },
       location,
     );
-    if (!this.acknowledgment) this.acknowledgment = { code, promise };
-    return promise;
   }
 
   send(
@@ -418,7 +413,7 @@ export class EventTask {
             reply: { eventId: event.raw.id },
           });
         }
-        if (event.kind !== 'message' || !scope)
+        if (!scope)
           throw new FrameworkError('INVALID_STATE', 'Interaction IDs cannot be message references');
         scope.reserved++;
         const waiting = this.observer?.start('reply.wait', this.diagnosticContext, signal);
@@ -426,6 +421,7 @@ export class EventTask {
           scope.reserved--;
           waiting?.end();
           signal.throwIfAborted();
+          this.client.validateDelivery(target, message);
           const reference = { messageId: event.messageId, sequence: ++scope.sequence };
           return this.client.sendPreparedMessage(target, message, { signal, reply: reference });
         });

@@ -24,29 +24,21 @@ import type {
 } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { Admission } from '../src/core/execution.js';
-import { resolveOptions } from './helpers.js';
+import { messageEvent, noopTransport, resolveOptions, silentLogger } from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
-let next = 0;
-function message(
+const message = (
   content: string,
   user = 'u',
   group?: string,
   extra: Record<string, unknown> = {},
-): QQDispatch {
-  return {
-    op: 0,
-    t: group === undefined ? 'C2C_MESSAGE_CREATE' : 'GROUP_MESSAGE_CREATE',
-    d: {
-      id: `prompt-${++next}`,
-      content,
-      ...(group === undefined
-        ? { author: { user_openid: user } }
-        : { group_openid: group, author: { member_openid: user } }),
-      ...extra,
-    },
-  };
-}
+): QQDispatch =>
+  messageEvent(content, {
+    scene: group === undefined ? 'private' : 'group',
+    user,
+    group,
+    extra,
+  });
 function done(admission: Admission): Promise<void> {
   assert.ok('done' in admission);
   return admission.done;
@@ -73,7 +65,7 @@ async function fixture(
     {
       appId: 'prompt-app',
       secret: 'prompt-fixture-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
       onError: (error, context) => {
         errors.push({ error, context });
       },
@@ -81,7 +73,7 @@ async function fixture(
     },
     {
       clock,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
       fetch: async (input, init) => {
         const path = new URL(
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,

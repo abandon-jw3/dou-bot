@@ -92,8 +92,3 @@ export async function waitUntilIdle(
     waiters.delete(check);
   }
 }
-
-export function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted)
-    throw signal.reason ?? new FrameworkError('INVALID_STATE', 'Operation cancelled');
-}

@@ -17,29 +17,14 @@ import {
   Rest,
   Slot,
 } from '../src/index.js';
-import type {
-  ArgumentOptions,
-  MessageContext,
-  OptionOptions,
-  QQDispatch,
-  SlotOptions,
-} from '../src/index.js';
+import type { ArgumentOptions, MessageContext, OptionOptions, SlotOptions } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
-import { resolveOptions } from './helpers.js';
+import { messageEvent, resolveOptions } from './helpers.js';
 
-let nextId = 0;
 const json = (content: string): Record<string, unknown> =>
   JSON.parse(content) as Record<string, unknown>;
-function message(content: string, group = false): QQDispatch {
-  const id = `arguments-${++nextId}`;
-  return group
-    ? {
-        op: 0,
-        t: 'GROUP_MESSAGE_CREATE',
-        d: { id, group_openid: 'group', author: { member_openid: 'user' }, content },
-      }
-    : { op: 0, t: 'C2C_MESSAGE_CREATE', d: { id, author: { user_openid: 'user' }, content } };
-}
+const message = (content: string, group = false) =>
+  messageEvent(content, { scene: group ? 'group' : 'private' });
 function permutations<T>(items: T[]): T[][] {
   if (!items.length) return [[]];
   return items.flatMap((item, index) =>

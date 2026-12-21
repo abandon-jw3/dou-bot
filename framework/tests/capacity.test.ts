@@ -6,6 +6,7 @@ import type { MessageContext, QQDispatch, Type } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { RuntimePorts } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
+import { noopTransport, silentLogger } from './helpers.js';
 
 function event(id: string, index = ''): QQDispatch {
   return {
@@ -33,12 +34,12 @@ async function create(
     {
       appId: 'capacity-fixture',
       secret: 'capacity-secret',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
       ...options,
     },
     {
       clock,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
       fetch: () =>
         Promise.resolve(
           Response.json({ access_token: 'fixture-token', expires_in: 7200, id: 'sent' }),

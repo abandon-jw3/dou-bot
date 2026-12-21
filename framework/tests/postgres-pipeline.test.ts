@@ -15,7 +15,7 @@ import {
 import type { ContextMiddleware, MessageContext, MiddlewareContext } from '../src/index.js';
 import { Application } from '../src/core/application.js';
 import { createFixtures } from '../src/testing/fixtures.js';
-import { serve } from './helpers.js';
+import { serve, silentLogger } from './helpers.js';
 import { postgresTest, withPostgres } from './postgres-fixture.js';
 
 /** Bounded closed-loop integration coverage, not an arrival-rate capacity benchmark. */
@@ -94,7 +94,7 @@ await test(
             execution: { concurrency: 16, queueCapacity: 64, shutdownTimeoutMs: 5000 },
             outbound: { concurrency: 8 },
             diagnostics: { enabled: true },
-            logger: { debug() {}, info() {}, warn() {}, error() {} },
+            logger: silentLogger,
             onError: (error) => {
               errors.push(error);
             },

@@ -6,7 +6,18 @@ import type {
 } from '../contracts.js';
 import { Application } from '../core/application.js';
 import { memoryPersistence } from './memory-persistence.js';
-import { createFixtures } from './fixtures.js';
+import {
+  acceptDispatch,
+  createFixtures,
+  dispatchWith,
+  noopTransport,
+  OFFLINE_APP_ID,
+  OFFLINE_DATABASE,
+  OFFLINE_SECRET,
+  offlineOutbound,
+  recordOnError,
+  silentLogger,
+} from './fixtures.js';
 import type {
   RecordedGroupMute,
   RecordedMessage,
@@ -45,38 +56,27 @@ export async function createMultiTestApplication(
   const fixture = createFixtures(options);
   const { bots, respond, ...shared } = options;
   void respond;
-  const outbound = {
-    ...shared.outbound,
-    active: { maxPerMinute: 0, ...shared.outbound?.active },
-  };
   const app = await Application.create(
     root,
     {
       ...shared,
-      outbound,
-      database: { host: '127.0.0.1', user: 'offline', database: 'offline', password: '' },
-      bots: (bots ?? [{ appId: 'offline-app' }]).map((bot) => ({
+      outbound: offlineOutbound(shared.outbound),
+      database: OFFLINE_DATABASE,
+      bots: (bots ?? [{ appId: OFFLINE_APP_ID }]).map((bot) => ({
         ...bot,
-        secret: 'offline-fixture-secret-only',
+        secret: OFFLINE_SECRET,
       })),
-      logger: options.logger ?? { debug() {}, info() {}, warn() {}, error() {} },
-      onError: (error, context) => {
-        fixture.errors.push({ error, context });
-        return options.onError?.(error, context);
-      },
+      logger: options.logger ?? silentLogger,
+      onError: recordOnError(fixture.errors, options.onError),
     },
     {
       persistence: memoryPersistence(options.identity?.enabled),
       fetch: fixture.fetcher,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
     },
   );
-  const enqueue = (appId: string, payload: QQDispatch): TestAdmission => {
-    const bytes = JSON.stringify(payload);
-    return app
-      .runtime(appId)
-      .execution.accept(JSON.parse(bytes) as unknown, Buffer.byteLength(bytes));
-  };
+  const enqueue = (appId: string, payload: QQDispatch): TestAdmission =>
+    acceptDispatch(app.runtime(appId).execution, payload);
   return {
     app,
     messages: fixture.botMessages,
@@ -84,11 +84,7 @@ export async function createMultiTestApplication(
     acknowledgments: fixture.acknowledgments,
     errors: fixture.errors,
     enqueue,
-    dispatch: async (appId, payload) => {
-      const admission = enqueue(appId, payload);
-      if ('done' in admission) await admission.done;
-      return admission.status;
-    },
+    dispatch: async (appId, payload) => dispatchWith(enqueue(appId, payload)),
     flush: async () => {
       await Promise.all(app.bots.list().map((bot) => app.runtime(bot.appId).execution.idle()));
     },

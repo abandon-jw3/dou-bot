@@ -29,8 +29,9 @@ function string(value: unknown, label: string, allowEmpty = false): string {
     bad(`${label} must be a string${allowEmpty ? '' : ' with content'}`);
   return value;
 }
-function httpUrl(value: unknown): string {
+export function httpUrl(value: unknown): string {
   const input = string(value, 'URL');
+  if (hasControlCharacters(input)) bad('URL cannot contain control characters');
   let parsed: URL;
   try {
     parsed = new URL(input);
@@ -347,7 +348,7 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
             } else if (item.type === 'callback') {
               type = 1;
               data = string(item.data, 'callback data', true);
-            } else if (item.type === 'command') {
+            } else {
               type = 2;
               data = string(item.command, 'button command');
               if (typeof item.enter !== 'boolean') bad('Button enter must be boolean');
@@ -373,7 +374,7 @@ export function encodeKeyboard(value: Keyboard): QQKeyboardPayload {
                       },
                     }),
               };
-            } else return bad('Invalid button type');
+            }
             return {
               ...(id === undefined ? {} : { id }),
               ...(groupId === undefined ? {} : { group_id: groupId }),
@@ -420,7 +421,7 @@ export function assertKeyboardScene(
     bad('Manager-only buttons require a group target');
 }
 
-function snapshotImageSource(
+export function snapshotImageSource(
   sourceInput: unknown,
   maxUploadBytes: number,
 ): { source: ImageSource; bytes: number } {

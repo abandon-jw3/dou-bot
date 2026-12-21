@@ -3,26 +3,18 @@ import { resolve } from 'node:path';
 import { root } from './paths.mjs';
 import { checkDocumentLinks } from './document-links.mjs';
 
-async function skillDocuments(directory) {
-  const names = [];
-  for (const item of await readdir(resolve(root, directory), { withFileTypes: true })) {
-    const name = `${directory}/${item.name}`;
-    if (item.isDirectory()) names.push(...(await skillDocuments(name)));
-    else if (item.isFile() && item.name.endsWith('.md')) names.push(name);
-  }
-  return names;
-}
-
+const skillEntries = await readdir(resolve(root, 'skills'), {
+  recursive: true,
+  withFileTypes: true,
+});
 const documents = [
-  'README.md',
-  ...(await readdir(resolve(root, 'docs')))
-    .filter((name) => name.endsWith('.md'))
-    .map((name) => `docs/${name}`),
-  ...(await skillDocuments('skills')),
+  resolve(root, 'README.md'),
+  ...skillEntries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => resolve(entry.parentPath, entry.name)),
 ];
 let links = 0;
-for (const name of documents) {
-  const path = resolve(root, name);
+for (const path of documents) {
   const content = await readFile(path, 'utf8');
   links += await checkDocumentLinks(path, content);
 }

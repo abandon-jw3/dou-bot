@@ -1,12 +1,4 @@
-import type {
-  Attachment,
-  BotTarget,
-  CanActivate,
-  GuardContext,
-  GuardResult,
-  Type,
-} from '../contracts.js';
-import type { Clock } from './clock.js';
+import type { Attachment, CanActivate, GuardContext, GuardResult, Type } from '../contracts.js';
 import type { EventTask } from './event-task.js';
 import { FrameworkError } from './errors.js';
 import { bounded, callable, isObject, isRecord } from './utils.js';
@@ -21,26 +13,10 @@ export function guardContext(
   const event = task.event;
   if (event.kind === 'event')
     throw new FrameworkError('INVALID_STATE', 'Raw observers do not have guards');
-  const base = task.contextBase();
-  const scene =
-    event.target.scene === 'group'
-      ? {
-          scene: 'group' as const,
-          group: event.identity.group!,
-          groupId: event.target.groupId,
-          ...(event.kind !== 'message' || event.memberRole === undefined
-            ? {}
-            : { memberRole: event.memberRole }),
-          target: task.target(event) as Extract<BotTarget, { scene: 'group' }>,
-        }
-      : {
-          scene: 'private' as const,
-          target: task.target(event) as Extract<BotTarget, { scene: 'private' }>,
-        };
   return Object.freeze({
-    ...base,
+    ...task.contextBase(),
     state: task.contextReader({ controller: controller.name || '(anonymous)', method }),
-    ...scene,
+    ...task.sceneFields(event),
     userId: event.userId,
     user: event.identity.user,
     controller,
@@ -51,16 +27,7 @@ export function guardContext(
           ...(matchedAttachments === undefined
             ? { kind: 'command' as const }
             : { kind: 'attachment' as const, matchedAttachments }),
-          content: event.content,
-          rawContent: event.rawContent,
-          messageId: event.messageId,
-          ...(event.msgIdx && { msgIdx: event.msgIdx }),
-          ...(event.ark && { ark: event.ark }),
-          attachments: event.attachments,
-          mentions: event.mentions,
-          mentionedBot: event.mentionedBot,
-          faces: event.faces,
-          ...(event.reference === undefined ? {} : { reference: event.reference }),
+          ...task.messageFields(event),
         }
       : {
           kind: 'button' as const,
@@ -76,18 +43,13 @@ export function assertGuard(guard: unknown): asserts guard is CanActivate {
     throw new FrameworkError('HANDLER_CONTRACT', 'Guard provider must implement canActivate()');
 }
 
-export async function runGuard(
-  guard: CanActivate,
-  context: GuardContext,
-  clock: Clock,
-): Promise<GuardResult> {
+export async function runGuard(guard: CanActivate, context: GuardContext): Promise<GuardResult> {
   context.signal.throwIfAborted();
   assertGuard(guard);
   const result: unknown = await bounded(
     Promise.resolve(guard.canActivate(context)),
     Infinity,
     context.signal,
-    clock,
   );
   context.signal.throwIfAborted();
   if (typeof result === 'boolean') return result;

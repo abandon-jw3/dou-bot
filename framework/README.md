@@ -2,26 +2,28 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
-**当前源码为本地候选版 2.6.0-rc.3，正式版为 2.5.1。** 可用 `npm install --save-exact dou-bot@2.6.0-rc.1` 试用群资料查询。见[统一身份](docs/command-parameters.md)和[框架库 v3 及成员退群规则](docs/database.md#发言退群与显示名)。
+**2.6.0 正式版** 新增群资料查询和广播发送前复核，修复群成员改名和退群时的资料同步、WebSocket 断线恢复及大批量广播期间的即时回复。见[统一身份](https://abandon-jw3.github.io/dou-bot/guide/identity.html)和[框架库 v3 及成员退群规则](https://abandon-jw3.github.io/dou-bot/guide/database.html#发言、退群与显示名)。
+
+从 2.5.1 升级无需额外迁移数据库。自行实现 `QQClient` 或 `QQApi` 的项目请补齐 `getGroupInfo()`。按钮事件缺少 `event_id` 时，`onHandlerError` 返回的提示将尝试主动发送，受主动消息权限和额度限制。
 
 ## 功能
 
-| 功能         | 用法                                                                                                                                                                         |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 多机器人     | 一个应用共享业务服务，每账号独立连接与主动限流（默认 55/分钟）、群被动窗口自动复用及 `MessageSender.broadcast()`；[指南](docs/multi-bot.md)                                  |
-| 命令与参数   | Arg、Slot（先于 Arg）、Option、Rest、Route、多命令名与自动帮助；[指南](docs/command-parameters.md)                                                                           |
-| 原始事件     | `@On('事件名')` 监听指定事件，`@On('*')` [监听所有进入分发的事件](#监听原始事件)                                                                                             |
-| 按钮回调     | `@OnButton(string \| RegExp \| string[])`，直接返回消息或 `ctx.reply()` 被动回复（`event_id`）                                                                               |
-| 图片与文件   | 同条图片、追问收附件、自动处理上传；[指南](docs/command-parameters.md#附件参数)                                                                                              |
-| 消息按钮     | `keyboard(btns, 4)` 每行最多 4 个；`keyboard(btns, [2, 3])` 首行 2 个、后续每行最多 3 个                                                                                     |
-| 用户与群信息 | User、UserId、Group、GroupId、Role；[指南](docs/command-parameters.md#身份参数)                                                                                              |
-| 权限与冷却   | 内置限制、自定义 Guard、调用频率；[指南](docs/access-control.md)                                                                                                             |
-| 群管理与状态 | [查询群资料](docs/multi-bot.md#查询群基本信息)、[监听群设置变更](docs/multi-bot.md#监听群设置变更)、查询机器人在群状态（`getGroupBotState`）与禁言状态、单人或批量禁言与解禁 |
-| 多轮对话     | 等待下一条输入，支持超时与取消；[指南](docs/prompts.md)                                                                                                                      |
-| 上下文与模块 | 全局模块、`AppOptions.providers/middlewares/onHandlerError`；[指南](docs/context-middleware.md)                                                                              |
-| 数据库       | SQLite（内置）与 PostgreSQL、群地址路由、近 30 天群活跃成员（`GroupMembers`）；[指南](docs/database.md)                                                                      |
-| 运行监测     | 有界队列、取消、排空和容量快照；[指南](docs/capacity.md)                                                                                                                     |
-| 阶段性能     | 可选耗时指标、采样执行链和有界导出；[指南](docs/diagnostics.md)                                                                                                              |
+| 功能         | 用法                                                                                                                                                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 多机器人     | 一个应用共享业务服务，每账号独立连接与主动限流（默认 55/分钟）、群被动窗口自动复用及 `MessageSender.broadcast()`；[指南](https://abandon-jw3.github.io/dou-bot/guide/multi-bot.html)                                                                     |
+| 命令与参数   | Arg、Slot（先于 Arg）、Option、Rest、Route、多命令名与自动帮助；[指南](https://abandon-jw3.github.io/dou-bot/guide/parameters.html)                                                                                                                      |
+| 原始事件     | `@On('事件名')` 监听指定事件，`@On('*')` [监听所有进入分发的事件](#监听原始事件)                                                                                                                                                                         |
+| 按钮回调     | `@OnButton(string \| RegExp \| string[])`，直接返回消息或 `ctx.reply()` 被动回复（`event_id`）                                                                                                                                                           |
+| 图片与文件   | 同条图片、追问收附件、自动处理上传；[指南](https://abandon-jw3.github.io/dou-bot/guide/attachments.html)                                                                                                                                                 |
+| 消息按钮     | `keyboard(btns, 4)` 每行最多 4 个；`keyboard(btns, [2, 3])` 首行 2 个、后续每行最多 3 个                                                                                                                                                                 |
+| 用户与群信息 | User、UserId、Group、GroupId、Role；[指南](https://abandon-jw3.github.io/dou-bot/guide/identity.html)                                                                                                                                                    |
+| 权限与冷却   | 内置限制、自定义 Guard、调用频率；[指南](https://abandon-jw3.github.io/dou-bot/guide/access.html)                                                                                                                                                        |
+| 群管理与状态 | [查询群资料](https://abandon-jw3.github.io/dou-bot/guide/events.html#查询群基本信息)、[监听群设置变更](https://abandon-jw3.github.io/dou-bot/guide/events.html#监听群设置变更)、查询机器人在群状态（`getGroupBotState`）与禁言状态、单人或批量禁言与解禁 |
+| 多轮对话     | 等待下一条输入，支持超时与取消；[指南](https://abandon-jw3.github.io/dou-bot/guide/prompts.html)                                                                                                                                                         |
+| 上下文与模块 | 全局模块、`AppOptions.providers/middlewares/onHandlerError`；[指南](https://abandon-jw3.github.io/dou-bot/guide/context.html)                                                                                                                            |
+| 数据库       | SQLite（内置）与 PostgreSQL、群地址路由、近 30 天群活跃成员（`GroupMembers`）；[指南](https://abandon-jw3.github.io/dou-bot/guide/database.html)                                                                                                         |
+| 运行监测     | 有界队列、取消、排空和容量快照；[指南](https://abandon-jw3.github.io/dou-bot/guide/capacity.html)                                                                                                                                                        |
+| 阶段性能     | 可选耗时指标、采样执行链和有界导出；[指南](https://abandon-jw3.github.io/dou-bot/guide/diagnostics.html)                                                                                                                                                 |
 
 ## 运行第一个机器人
 
@@ -30,7 +32,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.5.1
+npm install --save-exact dou-bot@2.6.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置：
@@ -88,11 +90,11 @@ observe(@Ctx() ctx: QQEventContext): void {
 - 外部 WS、定时任务使用 `MessageSender` 或 `BotManager`。
 - 保存完整的 `ctx.target`，包含 `appId`、场景和 OpenID。
 - 同一真实群在不同机器人下的 groupId 不同，不能互换使用。
-- 具体调用方式见 [多机器人指南](docs/multi-bot.md)。
+- 具体调用方式见 [多机器人指南](https://abandon-jw3.github.io/dou-bot/guide/multi-bot.html)。
 
 ## Webhook
 
-使用配套示例时，在 `.env` 中设置：
+在应用配置或 `.env` 中启用 Webhook：
 
 ```dotenv
 QQ_TRANSPORT=webhook
@@ -127,6 +129,6 @@ try {
 - 群地址持久化到 PostgreSQL；消息任务、去重、冷却和 prompt 仍在内存中。
 - 重要业务自行保证持久化与幂等，异步操作配合取消信号。
 
-本地指南也可在安装后的 `node_modules/dou-bot/docs/` 阅读。
+完整指南、API 参考与可运行示例见 [在线用户文档](https://abandon-jw3.github.io/dou-bot/)。
 
 SDK、示例、文档和技能采用 [MIT](LICENSE)，上游声明见 [NOTICE](NOTICE)。

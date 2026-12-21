@@ -1,13 +1,12 @@
-import type { AppOptions, BotOptions, ExecutionOptions } from '../contracts.js';
+import type { AppOptions, BotOptions } from '../contracts.js';
 import { resolveBotOptions, resolveSharedOptions } from './config.js';
-import { integer, keys } from './config-validation.js';
+import { boolean, integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 import { hasControlCharacters } from './utils.js';
 import { resolveDatabaseSettings } from '../database/index.js';
 import { outboundSettings } from './outbound.js';
 import { diagnosticsSettings } from '../diagnostics/observer.js';
 import { groupMembersSettings } from './group-members.js';
-export type RequiredExecution = Required<ExecutionOptions>;
 export function resolveApplication(options: AppOptions) {
   keys(
     options,
@@ -36,8 +35,7 @@ export function resolveApplication(options: AppOptions) {
   const database = resolveDatabaseSettings(options.database);
   const webhook = options.webhook ?? {};
   keys(webhook, ['listen', 'host', 'port'], 'webhook listener');
-  if (webhook.listen !== undefined && typeof webhook.listen !== 'boolean')
-    throw new FrameworkError('CONFIG', 'Invalid webhook.listen');
+  const listen = boolean(webhook.listen, true, 'webhook.listen');
   if (webhook.host !== undefined && (typeof webhook.host !== 'string' || !webhook.host.trim()))
     throw new FrameworkError('CONFIG', 'Invalid webhook.host');
   const shared = resolveSharedOptions(options);
@@ -47,8 +45,7 @@ export function resolveApplication(options: AppOptions) {
     ['enabled', 'domain', 'lookupTimeoutMs', 'maxCacheEntries', 'refreshIntervalMs'],
     'identity',
   );
-  if (identity.enabled !== undefined && typeof identity.enabled !== 'boolean')
-    throw new FrameworkError('CONFIG', 'Invalid identity.enabled');
+  const identityEnabled = boolean(identity.enabled, false, 'identity.enabled');
   function validateDomain(value: unknown): asserts value is string | undefined {
     if (
       value !== undefined &&
@@ -102,7 +99,7 @@ export function resolveApplication(options: AppOptions) {
     outbound: outboundSettings(options.outbound),
     diagnostics: diagnosticsSettings(options.diagnostics),
     identity: {
-      enabled: identity.enabled ?? false,
+      enabled: identityEnabled,
       domains,
       lookupTimeoutMs: integer(identity.lookupTimeoutMs, 300, 'identity.lookupTimeoutMs'),
       maxCacheEntries: integer(identity.maxCacheEntries, 50000, 'identity.maxCacheEntries'),
@@ -115,7 +112,7 @@ export function resolveApplication(options: AppOptions) {
     },
     groupMembers: groupMembersSettings(options.groupMembers),
     webhook: Object.freeze({
-      listen: webhook.listen ?? true,
+      listen,
       host: webhook.host ?? '127.0.0.1',
       port: integer(webhook.port, 3000, 'webhook.port', 0, 65535),
     }),

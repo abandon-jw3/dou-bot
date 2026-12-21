@@ -258,7 +258,7 @@ export class ContextState {
     this.sealed = true;
     this.entries.clear();
   }
-  close(): void {
+  private close(): void {
     this.seal();
     this.ports.signal.removeEventListener('abort', this.abort);
     for (const operation of this.operations)

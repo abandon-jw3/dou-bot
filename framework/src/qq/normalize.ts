@@ -1,6 +1,5 @@
 import type {
   Attachment,
-  GroupRole,
   MessageArk,
   MessageFace,
   MessageMention,
@@ -22,7 +21,6 @@ export type NormalizedEvent =
       receivedAt: number;
       target: MessageTarget;
       userId: string;
-      memberRole?: GroupRole;
       identity: IdentitySnapshot;
       messageId: string;
       msgIdx?: string;
@@ -51,7 +49,7 @@ export type NormalizedEvent =
       timestamp?: number;
     }
   | { kind: 'event'; raw: QQDispatch; receivedAt: number };
-export type NormalizeResult =
+type NormalizeResult =
   | { status: 'ok'; event: NormalizedEvent; conflictingFields?: readonly string[] }
   | { status: 'invalid'; reason: string };
 const id = (value: unknown): string | undefined =>
@@ -76,7 +74,7 @@ export function isDispatch(value: unknown): value is QQDispatch {
   );
 }
 
-function timestamp(value: unknown): number | undefined {
+export function timestamp(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined;
   const normalized = value.includes('m=')
     ? value
@@ -154,13 +152,9 @@ function normalizeMentions(input: unknown): readonly MessageMention[] {
     const isYou = entry.is_you === true;
     const mentionId = scope === 'all' ? undefined : (id(entry.id) ?? id(entry.member_openid));
     const username =
-      typeof entry.username === 'string' && entry.username.length > 0
-        ? entry.username
-        : typeof entry.member_nickname === 'string' && entry.member_nickname.length > 0
-          ? entry.member_nickname
-          : typeof entry.username === 'string'
-            ? entry.username
-            : undefined;
+      id(entry.username) ??
+      id(entry.member_nickname) ??
+      (typeof entry.username === 'string' ? entry.username : undefined);
     if (scope !== 'all' && mentionId === undefined && username === undefined) continue;
     const memberRole = isGroupRole(entry.member_role) ? entry.member_role : undefined;
     mentions.push(
@@ -362,7 +356,6 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
         receivedAt,
         target,
         userId,
-        ...(memberRole === undefined ? {} : { memberRole }),
         identity: identitySnapshot(
           {
             id: userId,

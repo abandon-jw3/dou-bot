@@ -6,7 +6,6 @@ import {
   Controller,
   Cooldown,
   Ctx,
-  FrameworkError,
   GroupManagersOnly,
   GroupOnly,
   GroupRoles,
@@ -32,61 +31,39 @@ import type {
   UsersOnlyOptions,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
+import {
+  buttonClickEvent,
+  configError,
+  messageEvent,
+  nextFixtureId,
+  openTestApp,
+} from './helpers.js';
 
-let next = 0;
-function message(
+const message = (
   content: string,
   role?: unknown,
   scene = 'group',
   user = 'u',
   group = 'g',
   at = false,
-): QQDispatch {
-  return {
-    op: 0,
-    t:
-      scene === 'private'
-        ? 'C2C_MESSAGE_CREATE'
-        : at
-          ? 'GROUP_AT_MESSAGE_CREATE'
-          : 'GROUP_MESSAGE_CREATE',
-    d: {
-      id: `access-${++next}`,
-      content,
-      author: {
-        ...(scene === 'private' ? { user_openid: user } : { member_openid: user }),
-        ...(role === undefined ? {} : { member_role: role }),
-      },
-      ...(scene === 'private' ? {} : { group_openid: group }),
-    },
-  };
-}
-function click(scene: 'group' | 'private', user = 'u'): QQDispatch {
-  return {
-    op: 0,
-    t: 'INTERACTION_CREATE',
-    d: {
-      id: `access-click-${++next}`,
-      chat_type: scene === 'group' ? 1 : 2,
-      ...(scene === 'group'
-        ? { group_openid: 'g', group_member_openid: user }
-        : { user_openid: user }),
-      data: { resolved: { button_id: 'test', button_data: '' } },
-    },
-  };
-}
+): QQDispatch =>
+  messageEvent(content, {
+    scene: scene === 'private' ? 'private' : 'group',
+    at,
+    user,
+    group,
+    role,
+  });
+const click = (scene: 'group' | 'private', user = 'u'): QQDispatch =>
+  buttonClickEvent({ scene, user, group: 'g', buttonId: 'test', buttonData: '' });
 async function setup(t: TestContext, controller: Type, manual = false) {
   @Module({ controllers: [controller] })
   class Root {}
-  const h = await createTestApplication(Root, {
+  return openTestApp(t, Root, {
     interactions: { acknowledge: manual ? 'manual' : 'auto' },
     commands: { invalidInput: 'reply' },
   });
-  t.after(() => h.app.close());
-  await h.app.start();
-  return h;
 }
-const configError = (error: unknown) => error instanceof FrameworkError && error.code === 'CONFIG';
 
 await test('group and private built-ins work without providers, with custom and silent denial', async (t) => {
   @Controller()
@@ -139,7 +116,7 @@ await test('only recognized current-author roles reach group message and guard c
     op: 0,
     t: 'GROUP_MESSAGE_CREATE',
     d: {
-      id: `nested-${++next}`,
+      id: nextFixtureId('nested'),
       group_openid: 'g',
       author: { member_openid: 'u' },
       content: '/role',

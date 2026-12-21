@@ -4,7 +4,7 @@ import type { FrameworkErrorCode } from '../contracts.js';
 import type { Clock, Timer } from './clock.js';
 import { everyDense, integer, keys } from './config-validation.js';
 
-export type PromptSettings = Readonly<Required<PromptConfig>>;
+type PromptSettings = Readonly<Required<PromptConfig>>;
 type Outcome =
   { status: 'received' | 'cancelled' | 'timeout' } | { status: 'failed'; error: Error };
 
@@ -43,7 +43,7 @@ interface PromptTicket<Task> {
   readonly key: string;
   readonly owner: Task;
   readonly signal: AbortSignal;
-  readonly receive: (input: Task) => PromptMessage;
+  readonly receive: (input: Task, received: boolean) => PromptMessage | Promise<PromptMessage>;
   readonly cancelWords: readonly string[];
   readonly resolve: (result: PromptResult) => void;
   readonly reject: (error: Error) => void;
@@ -84,7 +84,7 @@ export class PromptManager<Task> {
     key: string,
     signal: AbortSignal,
     send: () => Promise<unknown>,
-    receive: (input: Task) => PromptMessage,
+    receive: (input: Task, received: boolean) => PromptMessage | Promise<PromptMessage>,
     options: PromptOptions = {},
   ): Promise<PromptResult> {
     if (this.closed || signal.aborted)
@@ -131,22 +131,19 @@ export class PromptManager<Task> {
     signal.addEventListener('abort', ticket.abort, { once: true });
     try {
       send()
-        .then(
-          () => {
-            if (ticket.done) return;
-            ticket.sent = true;
-            if (ticket.outcome) {
-              this.complete(ticket);
-              return;
-            }
-            ticket.deadline = this.clock.monotonic() + timeoutMs;
-            ticket.timer = this.clock.timeout(() => this.timeout(ticket), timeoutMs);
-            ticket.timer.unref();
-            ticket.suspended = true;
-            this.hooks.suspend(owner);
-          },
-          (error: unknown) => this.cancel(ticket, errorOf(error), false),
-        )
+        .then(() => {
+          if (ticket.done) return;
+          ticket.sent = true;
+          if (ticket.outcome) {
+            this.complete(ticket);
+            return;
+          }
+          ticket.deadline = this.clock.monotonic() + timeoutMs;
+          ticket.timer = this.clock.timeout(() => this.timeout(ticket), timeoutMs);
+          ticket.timer.unref();
+          ticket.suspended = true;
+          this.hooks.suspend(owner);
+        })
         .catch((error: unknown) => this.cancel(ticket, errorOf(error), false));
     } catch (error) {
       this.cancel(ticket, errorOf(error), false);
@@ -169,8 +166,6 @@ export class PromptManager<Task> {
     ticket.outcome = {
       status: ticket.cancelWords.includes(content.trim()) ? 'cancelled' : 'received',
     };
-    ticket.timer?.cancel();
-    ticket.timer = undefined;
     if (ticket.sent) this.complete(ticket);
     return true;
   }
@@ -208,10 +203,17 @@ export class PromptManager<Task> {
     }
     try {
       // Cancel input is also owned by the workflow, keeping deduplication and reply scopes alive.
-      const message = input === undefined ? undefined : ticket.receive(input);
+      const message =
+        input === undefined
+          ? undefined
+          : ticket.receive(input, ticket.outcome.status === 'received');
       if (ticket.outcome.status === 'received') {
         if (!message) throw new FrameworkError('INVALID_STATE', 'Prompt input is missing');
-        ticket.resolve({ status: 'received', message });
+        if (message instanceof Promise) {
+          message
+            .then((value) => ticket.resolve({ status: 'received', message: value }))
+            .catch((error: unknown) => ticket.reject(errorOf(error)));
+        } else ticket.resolve({ status: 'received', message });
       } else ticket.resolve({ status: ticket.outcome.status });
     } catch (error) {
       if (input !== undefined) this.hooks.fallback(input);

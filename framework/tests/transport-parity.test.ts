@@ -48,7 +48,7 @@ import type {
   QQGroupMemberRoleChangeEvent,
   UserInfo,
 } from '../src/index.js';
-import { qqServer, serve, until } from './helpers.js';
+import { qqServer, serve, silentLogger, until } from './helpers.js';
 
 async function parity(diagnostics: boolean): Promise<void> {
   const contextKey = createContextKey<string>('protocol-context');
@@ -237,7 +237,7 @@ async function parity(diagnostics: boolean): Promise<void> {
         api: { baseUrl: backend.url, tokenEndpoint: backend.url + '/app/getAppAccessToken' },
         transport:
           index === 0 ? { type: 'ws', closeTimeoutMs: 50 } : { type: 'webhook', listen: false },
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        logger: silentLogger,
         onError(error) {
           errors.push(error);
         },

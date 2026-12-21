@@ -1,13 +1,14 @@
-import type { Attachment, OnAttachmentOptions } from '../contracts.js';
+import type { Attachment, AttachmentKind, OnAttachmentOptions } from '../contracts.js';
 import { attachmentLabels, matchesAttachmentKind } from './attachments.js';
 import { keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 
 /** Compile declaration snapshots without inspecting URLs or downloading content. */
 export class AttachmentRoute {
+  private readonly kind: AttachmentKind;
   private readonly filename: string | RegExp | undefined;
   private readonly extension: string | undefined;
-  constructor(private readonly options: Readonly<OnAttachmentOptions>) {
+  constructor(options: Readonly<OnAttachmentOptions>) {
     keys(options, ['filename', 'extension', 'kind', 'invalidInput'], 'attachment route options');
     if (
       (options.filename !== undefined &&
@@ -22,10 +23,8 @@ export class AttachmentRoute {
         options.invalidInput !== 'reply')
     )
       throw new FrameworkError('CONFIG', 'Invalid attachment route options');
-    this.filename =
-      options.filename instanceof RegExp
-        ? new RegExp(options.filename.source, options.filename.flags)
-        : options.filename;
+    this.kind = options.kind ?? 'all';
+    this.filename = options.filename;
     this.extension = options.extension?.replace(/^\./u, '').toLowerCase();
   }
 
@@ -39,7 +38,7 @@ export class AttachmentRoute {
   }
 
   private matchesOne(attachment: Attachment): boolean {
-    if (!matchesAttachmentKind(attachment, this.options.kind ?? 'all')) return false;
+    if (!matchesAttachmentKind(attachment, this.kind)) return false;
     const name = attachment.filename;
     if (
       this.extension !== undefined &&

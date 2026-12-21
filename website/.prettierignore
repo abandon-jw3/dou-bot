@@ -2,4 +2,3 @@ node_modules
 .examples-build
 docs/.vitepress/cache
 docs/.vitepress/dist
-work

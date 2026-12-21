@@ -1,10 +1,13 @@
 node_modules/
 dist/
 .test-build/
+.examples-build/
+website/docs/.vitepress/cache/
 coverage/
 work/
+test-results/
+playwright-report/
 *.tgz
 !website/vendor/dou-bot-source.tgz
 .env
 .env.*
-!.env.example

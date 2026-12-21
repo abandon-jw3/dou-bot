@@ -39,9 +39,11 @@ export class WebhookVerifier {
       Math.abs(this.now() - Number(value) * 1000) <= this.maximumAge
     );
   }
+  validHeader(timestamp: string, signature: string): boolean {
+    return this.fresh(timestamp) && signature.length === 128 && /^[a-f0-9]{128}$/iu.test(signature);
+  }
   verify(timestamp: string, rawBody: Uint8Array, signature: string): Promise<boolean> {
-    if (!this.fresh(timestamp) || signature.length !== 128 || !/^[a-f0-9]{128}$/iu.test(signature))
-      return Promise.resolve(false);
+    if (!this.validHeader(timestamp, signature)) return Promise.resolve(false);
     // The callback form runs Ed25519 verification in Node's shared worker pool.
     // The transport retains its request permit until this native operation settles.
     return new Promise((resolve, reject) => {
@@ -196,13 +198,23 @@ export class WebhookTransport implements Transport {
     const disconnected = () => controller.abort(new HttpFailure(400));
     this.requests.set(request, controller);
     response.once('close', disconnected);
-    let verification: Promise<boolean> | undefined;
     let cryptoWork: Promise<unknown> | undefined;
     let verificationTimedOut = false;
+    const waitCrypto = <T>(work: Promise<T>): Promise<T> =>
+      bounded(
+        work,
+        this.clock.monotonic() + this.settings.verifyTimeoutMs,
+        controller.signal,
+        this.clock,
+        () => {
+          verificationTimedOut = true;
+          return new HttpFailure(503);
+        },
+      );
     try {
       if (
         request.headers['content-encoding'] !== undefined &&
-        request.headers['content-encoding'] !== 'identity'
+        request.headers['content-encoding'].toLowerCase() !== 'identity'
       )
         throw new HttpFailure(415);
       if (this.header(request, 'x-bot-appid', true) !== this.config.appId)
@@ -213,9 +225,7 @@ export class WebhookTransport implements Transport {
       if (
         signature !== undefined &&
         timestamp !== undefined &&
-        (!this.verifier.fresh(timestamp) ||
-          signature.length !== 128 ||
-          !/^[a-f0-9]{128}$/iu.test(signature))
+        !this.verifier.validHeader(timestamp, signature)
       )
         throw new HttpFailure(403);
       measured = observer?.start('webhook.body', total?.context ?? context, controller.signal);
@@ -232,7 +242,7 @@ export class WebhookTransport implements Transport {
       if (!this.running) throw new HttpFailure(503);
       if (signature !== undefined && timestamp !== undefined) {
         native = observer?.start('webhook.verify', total?.context ?? context);
-        verification = this.verifier.verify(timestamp, raw, signature);
+        const verification = this.verifier.verify(timestamp, raw, signature);
         cryptoWork = verification;
         if (native) {
           const current = native;
@@ -246,16 +256,7 @@ export class WebhookTransport implements Transport {
           total?.context ?? context,
           controller.signal,
         );
-        const valid = await bounded(
-          verification,
-          this.clock.monotonic() + this.settings.verifyTimeoutMs,
-          controller.signal,
-          this.clock,
-          () => {
-            verificationTimedOut = true;
-            return new HttpFailure(503);
-          },
-        );
+        const valid = await waitCrypto(verification);
         const verified = valid && this.verifier.fresh(timestamp);
         measured?.end(verified ? 'success' : 'rejected');
         if (!verified) throw new HttpFailure(403);
@@ -285,16 +286,7 @@ export class WebhookTransport implements Transport {
         const challenge = this.verifier.signChallenge(payload.d.event_ts, payload.d.plain_token);
         cryptoWork = challenge;
         try {
-          signed = await bounded(
-            challenge,
-            this.clock.monotonic() + this.settings.verifyTimeoutMs,
-            controller.signal,
-            this.clock,
-            () => {
-              verificationTimedOut = true;
-              return new HttpFailure(503);
-            },
-          );
+          signed = await waitCrypto(challenge);
         } catch (error) {
           if (error instanceof FrameworkError && error.code === 'PROTOCOL')
             throw new HttpFailure(400);
@@ -348,7 +340,6 @@ export class WebhookTransport implements Transport {
       // but must not free a permit and allow unbounded queued jobs in the worker pool.
       // Observe late rejection without reporting the same failed request twice.
       if (cryptoWork) await cryptoWork.catch(() => {});
-      if (!verification) native?.end('error');
       this.requests.delete(request);
       if (this.closing && this.requests.size === 0) this.drained?.();
     }

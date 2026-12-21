@@ -1,17 +1,30 @@
+import type { RequestListener } from 'node:http';
 import type {
   AppOptions,
   BotOptions,
+  BotSnapshot,
+  BotStatus,
   ErrorContext,
+  InjectionToken,
   MessageTarget,
+  QQClient,
   QQDispatch,
   QQMessagePayload,
   QQSetMemberMuteItem,
   Type,
 } from '../contracts.js';
+import type { DiagnosticsReader } from '../diagnostics/contracts.js';
 import { SingleTestApplication as Application } from './single-bot.js';
-import type { TestApplication } from './contracts.js';
-export type { TestApplication } from './contracts.js';
-import { createFixtures } from './fixtures.js';
+import {
+  acceptDispatch,
+  createFixtures,
+  dispatchWith,
+  noopTransport,
+  OFFLINE_APP_ID,
+  OFFLINE_SECRET,
+  recordOnError,
+  silentLogger,
+} from './fixtures.js';
 export { createMultiTestApplication } from './multi-bot.js';
 export type {
   MultiTestOptions,
@@ -19,6 +32,17 @@ export type {
   RecordedBotGroupMute,
   RecordedBotMessage,
 } from './multi-bot.js';
+
+export interface TestApplication {
+  readonly diagnostics: DiagnosticsReader;
+  readonly status: BotStatus;
+  readonly client: QQClient;
+  start(): Promise<void>;
+  close(): Promise<void>;
+  get<T>(token: InjectionToken<T>, options?: { module?: Type }): T;
+  webhookHandler(): RequestListener;
+  snapshot(): BotSnapshot;
+}
 
 export interface RecordedMessage {
   target: MessageTarget;
@@ -68,25 +92,15 @@ export async function createTestApplication(
     root,
     {
       ...configuration,
-      appId: options.appId ?? 'offline-app',
-      secret: 'offline-fixture-secret-only',
+      appId: options.appId ?? OFFLINE_APP_ID,
+      secret: OFFLINE_SECRET,
       transport: { type: 'ws' },
-      logger: options.logger ?? { debug() {}, info() {}, warn() {}, error() {} },
-      onError: (error, context) => {
-        errors.push({ error, context });
-        return options.onError?.(error, context);
-      },
+      logger: options.logger ?? silentLogger,
+      onError: recordOnError(errors, options.onError),
     },
-    {
-      fetch: fetcher,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
-    },
+    { fetch: fetcher, transport: noopTransport },
   );
-  const enqueue = (payload: QQDispatch): TestAdmission => {
-    const bytes = JSON.stringify(payload);
-    const copy: unknown = JSON.parse(bytes);
-    return app.execution.accept(copy, Buffer.byteLength(bytes));
-  };
+  const enqueue = (payload: QQDispatch): TestAdmission => acceptDispatch(app.execution, payload);
   return {
     app,
     messages,
@@ -94,11 +108,7 @@ export async function createTestApplication(
     acknowledgments,
     errors,
     enqueue,
-    dispatch: async (payload) => {
-      const admission = enqueue(payload);
-      if ('done' in admission) await admission.done;
-      return admission.status;
-    },
+    dispatch: async (payload) => dispatchWith(enqueue(payload)),
     flush: () => app.execution.idle(),
   };
 }

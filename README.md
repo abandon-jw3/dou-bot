@@ -2,7 +2,7 @@
 
 面向 QQ 官方群聊和私聊的轻量 TypeScript 机器人框架，支持 WebSocket 与 Webhook。
 
-> npm 稳定版为 **2.5.1**。文档站使用 npm 预发布版 **2.6.0-rc.3**（`next`）。运行 `npm install --save-exact dou-bot@2.6.0-rc.3` 可使用[群资料查询](framework/docs/multi-bot.md#查询群基本信息)及广播发送前复核。
+> **dou-bot 2.6.0** 支持[群资料查询](https://abandon-jw3.github.io/dou-bot/guide/events.html#查询群基本信息)和广播发送前复核。运行 `npm install --save-exact dou-bot@2.6.0` 安装。
 
 ## 开始使用
 
@@ -14,7 +14,7 @@
 
 | 目录                              | 用途                           |
 | --------------------------------- | ------------------------------ |
-| [framework/](framework/README.md) | SDK、源码示例、测试和配套技能  |
+| [framework/](framework/README.md) | SDK、测试和配套技能            |
 | [website/](website/README.md)     | VitePress 用户文档与可运行教程 |
 
 - 两个工程独立安装依赖，没有 workspaces 或源码链接。
@@ -45,13 +45,11 @@ SDK 命令在 `framework/` 中执行：
 cd framework
 npm run check
 npm run build
-npm run example:offline
 ```
 
 ## 参与开发
 
-- [源码开发](framework/docs/contributing.md)
-- [仓库与 CI](framework/docs/repository.md)
-- [发布流程](framework/docs/npm-release.md)
+- [开发、仓库与发布指南](CONTRIBUTING.md)
+- [文档站维护](website/README.md)
 
 SDK、网站和技能均采用 [MIT](LICENSE)，上游声明见 [NOTICE](NOTICE)。

@@ -17,8 +17,9 @@ import type {
   MuteMemberOptions,
   QQSetGroupMemberMutesPayload,
 } from '../src/index.js';
-import { resolveMuteExpireAt } from '../src/qq/mute.js';
+import { parseQQGroupMuteState, resolveMuteExpireAt } from '../src/qq/mute.js';
 import { createMultiTestApplication, createTestApplication } from '../src/testing/index.js';
+import { contractError } from './helpers.js';
 
 @Controller()
 @GroupOnly()
@@ -128,9 +129,6 @@ await test('group mute validates durations, 30-day & 20-member limits, and optio
   t.after(() => bot.app.close());
   await bot.app.start();
   httpCalls = 0;
-
-  const contractError = (error: unknown) =>
-    error instanceof FrameworkError && error.code === 'HANDLER_CONTRACT';
 
   for (const invalidUntil of [
     0,
@@ -290,4 +288,22 @@ await test('raw QQApi parses schedule/recurring rules, tolerates null Go slices,
   assert.equal((await botBClient.getGroupMuteState('g-isolated')).members.length, 0);
   assert.equal(h.mutes.length, 1);
   assert.equal(h.mutes[0]?.appId, 'bot-a');
+});
+
+await test('mute parsing rejects calendar overflow, permits RFC lowercase and omits null profile fields', () => {
+  const now = Date.parse('2026-02-26T00:00:00Z');
+  for (const invalid of [
+    '2026-02-29T10:00:00Z',
+    '2026-02-31T11:00:00+08:00',
+    '2026-03-01T24:00:00Z',
+  ]) {
+    assert.throws(() => resolveMuteExpireAt(invalid, now), { code: 'HANDLER_CONTRACT' });
+  }
+  assert.equal(resolveMuteExpireAt('2026-03-01t10:00:00z', now), '2026-03-01t10:00:00z');
+  const fields = { member_openid: 'u', mute_expire_at: '2028-02-29T23:30:00-08:00' };
+  const state = parseQQGroupMuteState({
+    global_rule: { mode: 'none' },
+    members: [{ ...fields, username: null, union_openid: null }],
+  });
+  assert.deepEqual(state.members, [fields]);
 });

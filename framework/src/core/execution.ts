@@ -92,6 +92,8 @@ export class Execution {
     private readonly clock: Clock,
     private readonly pool: ExecutionPool,
     private readonly passiveWindow: PassiveWindowStore,
+    private readonly admitted: (event: NormalizedEvent, done: Promise<void>) => void,
+    private readonly preparePrompt: ((event: NormalizedEvent) => Promise<void>) | undefined,
     readonly observer?: Diagnostics,
   ) {
     this.unregister = pool.register({ pending: () => this.pending, step: () => this.pumpOne() });
@@ -123,21 +125,7 @@ export class Execution {
           continuation();
           return;
         }
-        this.pool.enqueued();
-        this.waiting.push({
-          queued: owner,
-          enqueuedAt: this.clock.monotonic(),
-          resume: continuation,
-          ...(this.observer
-            ? {
-                observation: this.observer.start(
-                  'event.queue',
-                  owner.diagnosticTotal?.context,
-                  owner.task.controller.signal,
-                ),
-              }
-            : {}),
-        });
+        this.enqueue(owner, this.clock.monotonic(), continuation);
         this.pool.pump();
       },
       abort: (owner, reason) => owner.task.controller.abort(reason),
@@ -152,8 +140,25 @@ export class Execution {
     this.prompts.close(new FrameworkError('INVALID_STATE', 'Application is stopping'));
     this.notify();
   }
-  get pending(): number {
+  private get pending(): number {
     return this.waiting.length - this.head;
+  }
+  private enqueue(queued: QueuedTask, enqueuedAt: number, resume?: () => void): void {
+    this.pool.enqueued();
+    this.waiting.push({
+      queued,
+      enqueuedAt,
+      ...(resume ? { resume } : {}),
+      ...(this.observer
+        ? {
+            observation: this.observer.start(
+              'event.queue',
+              queued.diagnosticTotal?.context,
+              queued.task.controller.signal,
+            ),
+          }
+        : {}),
+    });
   }
   snapshot(): { pending: number; active: number; retainedBytes: number } {
     return { pending: this.pending, active: this.active, retainedBytes: this.retainedBytes };
@@ -217,11 +222,17 @@ export class Execution {
       this.promptKey(source.event),
       actor.controller.signal,
       () => actor.recordManualReply(actor.send(question, true, location, source)),
-      (input) => {
+      (input, received) => {
         if (owner.finished || input.finished || input.task.event.kind !== 'message' || !input.scope)
           throw new FrameworkError('INVALID_STATE', 'Prompt message context has finished');
         owner.children.add(input);
-        return actor.messageContext(location, { event: input.task.event, scope: input.scope });
+        const binding = { event: input.task.event, scope: input.scope };
+        if (received && this.preparePrompt)
+          return this.preparePrompt(binding.event).then(() => {
+            actor.controller.signal.throwIfAborted();
+            return actor.messageContext(location, binding);
+          });
+        return actor.messageContext(location, binding);
       },
       options,
     );
@@ -234,20 +245,7 @@ export class Execution {
     }
     // Captured input has already reserved bytes, a dedup entry and a reply scope.
     // Requeue that same task, rather than re-admit it as a duplicate or lose the input.
-    this.pool.enqueued();
-    this.waiting.push({
-      queued: input,
-      enqueuedAt: this.clock.monotonic(),
-      ...(this.observer
-        ? {
-            observation: this.observer.start(
-              'event.queue',
-              input.diagnosticTotal?.context,
-              input.task.controller.signal,
-            ),
-          }
-        : {}),
-    });
+    this.enqueue(input, this.clock.monotonic());
     this.pool.pump();
   }
 
@@ -432,24 +430,12 @@ export class Execution {
       this.pool.retain(bytes);
       this.managedSignals.add(task.controller.signal);
       this.tasks.add(queued);
+      this.admitted(event, done);
       if (prompt && event.kind === 'message') {
         if (!this.prompts.claim(prompt, queued, event.content)) this.fallback(queued);
         return { status: 'accepted', done };
       }
-      this.pool.enqueued();
-      this.waiting.push({
-        queued,
-        enqueuedAt: now,
-        ...(this.observer
-          ? {
-              observation: this.observer.start(
-                'event.queue',
-                diagnosticTotal?.context,
-                task.controller.signal,
-              ),
-            }
-          : {}),
-      });
+      this.enqueue(queued, now);
       if (autoAck) {
         this.controls++;
         task.ack().then(
@@ -542,16 +528,7 @@ export class Execution {
             task.task.controller.signal,
           );
           const pending = task.task.ledger.sealAndDrain();
-          if (!drain) return pending;
-          return pending.then(
-            () => {
-              drain.end();
-            },
-            (error: unknown) => {
-              drain.fail(error);
-              throw error;
-            },
-          );
+          return drain ? pending.then(() => drain.end()) : pending;
         })
         .then(
           () => this.finish(task),
@@ -596,6 +573,7 @@ export class Execution {
     if (queued.scope) {
       queued.scope.references--;
       if (!queued.scope.references && queued.scopeKey !== undefined) {
+        this.passiveWindow.released(queued.task.event, queued.scope);
         queued.scope.expiresAt = this.clock.monotonic() + this.options.execution.replyScopeTtlMs;
         this.idleScopes.set(queued.scopeKey, queued.scope);
         this.nextExpiry = Math.min(this.nextExpiry, queued.scope.expiresAt);
@@ -625,8 +603,6 @@ export class Execution {
       const config = this.options.execution;
       if (
         this.pool.canResume() &&
-        this.pending <= config.queueCapacity / 2 &&
-        this.retainedBytes <= config.queueMaxBytes / 2 &&
         this.controls < config.concurrency &&
         this.scopes.size < config.replyScopeMaxEntries &&
         (this.dedup.size < config.dedupMaxEntries || this.idleDedup.size > 0)

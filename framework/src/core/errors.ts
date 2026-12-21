@@ -11,6 +11,13 @@ export class FrameworkError extends Error {
   }
 }
 
+/** Only errors created by the input parser may be sent back to a chat. */
+export class CommandInputError extends FrameworkError {
+  constructor(message: string) {
+    super('PARAMETER_PARSE', message);
+  }
+}
+
 export class QQApiError extends FrameworkError {
   override readonly name = 'QQApiError';
   readonly httpStatus?: number;

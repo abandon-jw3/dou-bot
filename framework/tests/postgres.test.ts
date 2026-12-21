@@ -13,6 +13,7 @@ import {
   Controller,
   Command,
   migrateDatabase,
+  postgresGroupMemberProfiles,
   FrameworkError,
 } from '../src/index.js';
 import type { DatabaseOptions, GroupTarget } from '../src/index.js';
@@ -20,14 +21,12 @@ import { Application } from '../src/core/application.js';
 import { PostgresDatabase, databaseSettings, poolConfig } from '../src/database/postgres.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { FakeClock } from './fake-clock.js';
-import { until } from './helpers.js';
+import { errorCode as code, noopTransport, silentLogger, until } from './helpers.js';
 
 const present = ['HOST', 'USER', 'NAME'].every((key) =>
   Boolean(process.env[`TEST_DATABASE_${key}`]),
 );
 const required = process.env.DOUBOT_REQUIRE_TEST_DATABASE === '1';
-const code = (name: string) => (error: unknown) =>
-  error instanceof FrameworkError && error.code === name;
 
 await test('PostgreSQL connection failures are not reported as schema migration failures', async () => {
   const server = createServer((socket) => socket.destroy());
@@ -160,11 +159,11 @@ await test(
         { appId: 'a', secret: 'test-a' },
         { appId: 'b', secret: 'test-b' },
       ],
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
     };
     const ports = {
       fetch: fixture.fetcher,
-      transport: () => ({ start: async () => {}, stop: async () => {} }),
+      transport: noopTransport,
     };
     try {
       const missing = new PostgresDatabase(databaseSettings(database), () => {});
@@ -189,6 +188,7 @@ await test(
       await routes.bind({ scene: 'group', appId: 'a', groupId: 'ga' });
       assert.equal((await routes.resolve('ga')).appId, 'a');
       // Business migrations are explicit and remain outside framework-managed tables.
+      await db.query(postgresGroupMemberProfiles(schema) + ' LIMIT 1');
       await db.query(`CREATE TABLE "${schema}".business_fixture (id integer PRIMARY KEY)`);
       await assert.rejects(
         db.transaction(async (client) => {
@@ -229,8 +229,9 @@ await test(
 
 await test(
   'PostgreSQL close waits for a borrowed ORM connection, then rejects new framework queries',
-  { skip: !present, timeout: 15000 },
+  { skip: !present && !required, timeout: 15000 },
   async () => {
+    assert.ok(present, 'Configure dedicated TEST_DATABASE_HOST, USER and NAME');
     const schema = `dou_bot_test_${randomUUID().replaceAll('-', '')}`;
     const options: DatabaseOptions = {
       host: process.env.TEST_DATABASE_HOST!,
@@ -270,8 +271,9 @@ await test(
 
 await test(
   'PostgreSQL migrates v1 schema to v3 and persists, removes, expires and prunes GroupMembers',
-  { skip: !present, timeout: 15000 },
+  { skip: !present && !required, timeout: 15000 },
   async () => {
+    assert.ok(present, 'Configure dedicated TEST_DATABASE_HOST, USER and NAME');
     const schema = `dou_bot_test_${randomUUID().replaceAll('-', '')}`;
     const database: DatabaseOptions = {
       host: process.env.TEST_DATABASE_HOST!,
@@ -324,12 +326,12 @@ await test(
         {
           database,
           bots: [{ appId: 'a', secret: 'fixture' }],
-          logger: { debug() {}, info() {}, warn() {}, error() {} },
+          logger: silentLogger,
         },
         {
           clock,
           fetch: fixture.fetcher,
-          transport: () => ({ start: async () => {}, stop: async () => {} }),
+          transport: noopTransport,
         },
       );
       apps.push(app);

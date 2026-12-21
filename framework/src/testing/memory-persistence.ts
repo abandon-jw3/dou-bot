@@ -7,16 +7,8 @@ import { FrameworkError } from '../core/errors.js';
 import type { Persistence } from '../database/postgres.js';
 import { runSqliteTransaction, SqlitePersistence, sqliteSettings } from '../database/sqlite.js';
 
-/** Test-only storage; provides both offline PG handle and lazy :memory: SQLite for business tests. */
-export class MemoryPersistence implements Persistence {
-  private readonly groups = new Map<string, Set<string>>();
-  private readonly bindings = new Map<string, string>();
-  private readonly members = new Map<string, GroupMember>();
-  private sqliteConnection: DatabaseSync | undefined;
-  private closed = false;
-  private readonly txState = { depth: 0, seq: 0 };
-
-  readonly database = new (class extends Database {
+function createOfflineDatabase(): Database {
+  return new (class extends Database {
     readonly pool = new Pool({
       host: '127.0.0.1',
       port: 1,
@@ -38,6 +30,18 @@ export class MemoryPersistence implements Persistence {
       return Promise.reject(new FrameworkError('DATABASE', 'Offline storage does not execute SQL'));
     }
   })();
+}
+
+/** Test-only storage; provides both offline PG handle and lazy :memory: SQLite for business tests. */
+export class MemoryPersistence implements Persistence {
+  private readonly groups = new Map<string, Set<string>>();
+  private readonly bindings = new Map<string, string>();
+  private readonly members = new Map<string, GroupMember>();
+  private sqliteConnection: DatabaseSync | undefined;
+  private closed = false;
+  private readonly txState = { depth: 0, seq: 0 };
+
+  readonly database = createOfflineDatabase();
 
   readonly sqlite: SqliteDatabase = (() => {
     const ensure = (): DatabaseSync => {
@@ -81,13 +85,16 @@ export class MemoryPersistence implements Persistence {
     this.groups.set(groupId, set);
     return Promise.resolve();
   }
+  private sortedCandidates(groupId: string): string[] {
+    return [...(this.groups.get(groupId) ?? [])].sort();
+  }
   candidates(groupId: string): Promise<readonly string[]> {
-    return Promise.resolve([...(this.groups.get(groupId) ?? [])].sort());
+    return Promise.resolve(this.sortedCandidates(groupId));
   }
   lookup(groupId: string): Promise<{ explicit?: string; candidates: readonly string[] }> {
     const explicit = this.bindings.get(groupId);
     return Promise.resolve({
-      candidates: [...(this.groups.get(groupId) ?? [])].sort(),
+      candidates: this.sortedCandidates(groupId),
       ...(explicit === undefined ? {} : { explicit }),
     });
   }
@@ -135,13 +142,7 @@ export class MemoryPersistence implements Persistence {
     const member = this.members.get(`${appId}\0${groupId}\0${userId}`);
     return Promise.resolve(member && member.lastActiveAt >= minLastActiveAt ? member : undefined);
   }
-  listGroupMembers(
-    appId: string,
-    groupId: string,
-    minLastActiveAt: number,
-    limit?: number,
-    offset?: number,
-  ): Promise<readonly GroupMember[]> {
+  private activeMembers(appId: string, groupId: string, minLastActiveAt: number): GroupMember[] {
     const matched: GroupMember[] = [];
     for (const member of this.members.values())
       if (
@@ -150,6 +151,16 @@ export class MemoryPersistence implements Persistence {
         member.lastActiveAt >= minLastActiveAt
       )
         matched.push(member);
+    return matched;
+  }
+  listGroupMembers(
+    appId: string,
+    groupId: string,
+    minLastActiveAt: number,
+    limit?: number,
+    offset?: number,
+  ): Promise<readonly GroupMember[]> {
+    const matched = this.activeMembers(appId, groupId, minLastActiveAt);
     matched.sort(
       (a, b) =>
         b.lastActiveAt - a.lastActiveAt || (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0),
@@ -159,15 +170,7 @@ export class MemoryPersistence implements Persistence {
     return Promise.resolve(Object.freeze(sliced));
   }
   countGroupMembers(appId: string, groupId: string, minLastActiveAt: number): Promise<number> {
-    let count = 0;
-    for (const member of this.members.values())
-      if (
-        member.appId === appId &&
-        member.groupId === groupId &&
-        member.lastActiveAt >= minLastActiveAt
-      )
-        count++;
-    return Promise.resolve(count);
+    return Promise.resolve(this.activeMembers(appId, groupId, minLastActiveAt).length);
   }
   pruneGroupMembers(beforeLastActiveAt: number): Promise<number> {
     let deleted = 0;
@@ -191,11 +194,10 @@ export class MemoryPersistence implements Persistence {
 
 // Identity tests use the same transactional schema in RAM while retaining the offline PG token.
 class IdentityMemory extends SqlitePersistence {
-  private readonly offline = new MemoryPersistence();
-  readonly database = this.offline.database;
+  readonly database = createOfflineDatabase();
   override async close() {
     await super.close();
-    await this.offline.close();
+    await this.database.pool.end();
   }
 }
 export function memoryPersistence(identity = false): Persistence {

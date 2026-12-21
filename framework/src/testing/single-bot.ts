@@ -1,18 +1,25 @@
-import type { AppOptions, BotOptions } from '../contracts.js';
-import type { TestApplication } from './contracts.js';
-export type { TestApplication } from './contracts.js';
-import type { BotSnapshot, BotStatus, InjectionToken, Type } from '../contracts.js';
 import type { RequestListener } from 'node:http';
+import type {
+  AppOptions,
+  BotOptions,
+  BotSnapshot,
+  BotStatus,
+  InjectionToken,
+  Type,
+} from '../contracts.js';
 import { Application } from '../core/application.js';
 import type { RuntimePorts } from '../core/application.js';
 import type { SingleBotOptions } from '../core/single-options.js';
+import { OFFLINE_DATABASE, offlineOutbound } from './fixtures.js';
+import type { TestApplication } from './index.js';
+export type { TestApplication } from './index.js';
 import { memoryPersistence } from './memory-persistence.js';
 
 /** Single-account view of the same application runtime, used only by offline/regression fixtures. */
 export class SingleTestApplication implements TestApplication {
   private constructor(
-    readonly application: Application,
-    readonly appId: string,
+    private readonly application: Application,
+    private readonly appId: string,
   ) {}
   static async create(
     root: Type,
@@ -37,16 +44,12 @@ export class SingleTestApplication implements TestApplication {
       delete protocol.port;
       protocol.path ??= '/qq';
     }
-    const outbound = {
-      ...shared.outbound,
-      active: { maxPerMinute: 0, ...shared.outbound?.active },
-    };
     const application = await Application.create(
       root,
       {
         ...shared,
-        outbound,
-        database: { host: '127.0.0.1', user: 'offline', password: '', database: 'offline' },
+        outbound: offlineOutbound(shared.outbound),
+        database: OFFLINE_DATABASE,
         bots: [
           {
             appId,
@@ -77,9 +80,6 @@ export class SingleTestApplication implements TestApplication {
   }
   get execution() {
     return this.runtime.execution;
-  }
-  get dispatcher() {
-    return this.application.dispatcher;
   }
   get client() {
     return this.application.bots.get(this.appId).client;

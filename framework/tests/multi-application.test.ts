@@ -15,7 +15,6 @@ import {
   Cooldown,
   OnAttachment,
   OnButton,
-  FrameworkError,
   QQApiError,
   image,
 } from '../src/index.js';
@@ -29,33 +28,33 @@ import type {
 } from '../src/index.js';
 import { Application } from '../src/core/application.js';
 import { createMultiTestApplication } from '../src/testing/index.js';
-import { MemoryPersistence } from '../src/testing/memory-persistence.js';
+import { PersistentGroupRoutes } from '../src/core/group-routes.js';
+import { IdentityStore } from '../src/database/identity-store.js';
+import { MemoryPersistence, memoryPersistence } from '../src/testing/memory-persistence.js';
 import { createFixtures } from '../src/testing/fixtures.js';
 import { OutboundQueue, outboundSettings } from '../src/core/outbound.js';
 import { FakeClock } from './fake-clock.js';
-import { until, qqServer, serve } from './helpers.js';
+import {
+  errorCode as code,
+  messageEvent,
+  qqServer,
+  serve,
+  silentLogger as silent,
+  until,
+} from './helpers.js';
 import { createPrivateKey, sign } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const bots = [{ appId: 'a' }, { appId: 'b' }];
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
 const config = (): AppOptions & { database: PostgresDatabaseOptions } => ({
   database: { host: '127.0.0.1', user: 'test', password: '', database: 'test' },
   bots: bots.map((bot) => ({ ...bot, secret: 'fixture-secret' })),
   logger: silent,
 });
-const privateMessage = (id: string, content: string): QQDispatch => ({
-  op: 0,
-  t: 'C2C_MESSAGE_CREATE',
-  d: { id, content, author: { user_openid: 'same-user' } },
-});
-const groupMessage = (id: string, group: string, content = '/ping'): QQDispatch => ({
-  op: 0,
-  t: 'GROUP_MESSAGE_CREATE',
-  d: { id, content, group_openid: group, author: { member_openid: 'same-user' } },
-});
-const code = (name: string) => (error: unknown) =>
-  error instanceof FrameworkError && error.code === name;
+const privateMessage = (id: string, content: string): QQDispatch =>
+  messageEvent(content, { id, scene: 'private', user: 'same-user' });
+const groupMessage = (id: string, group: string): QQDispatch =>
+  messageEvent('/ping', { id, scene: 'group', group, user: 'same-user' });
 
 await test('create validates without constructing providers; one shared service/pool and ordered application hooks', async () => {
   const calls: string[] = [];
@@ -971,4 +970,222 @@ await test('MessageSender allows in-flight managed handler sends during shutdown
     release.resolve();
     await h.app.close();
   }
+});
+
+await test('late broadcast lookups cannot refill paced queues during shutdown', async () => {
+  @Module({})
+  class Root {}
+  const storage = new MemoryPersistence();
+  const gate = Promise.withResolvers<void>();
+  storage.lookup = async () => {
+    await gate.promise;
+    return { candidates: ['a'], explicit: 'a' };
+  };
+  const clock = new FakeClock();
+  const app = await Application.create(Root, config(), {
+    clock,
+    persistence: storage,
+    fetch: createFixtures({}).fetcher,
+    transport: () => ({ start: async () => {}, stop: async () => {} }),
+  });
+  await app.start();
+  const send = app.get(MessageSender).broadcast(
+    Array.from({ length: 4 }, (_, i) => ({ scene: 'group' as const, groupId: 'g' + i })),
+    'notice',
+    { passive: 'never' },
+  );
+  await clock.flush();
+  const closing = app.close();
+  await clock.flush();
+  gate.resolve();
+  await clock.flush();
+  assert.equal(app.snapshot().activeOutbound.pending, 0);
+  await closing;
+  const batch = await send;
+  assert.equal(batch.sent, 1);
+  assert.equal(batch.cancelled, 3);
+  assert.equal(clock.pending, 0);
+});
+
+await test('startup cancellation before open and during identity verification skips later initialization', async (t) => {
+  for (const beforeOpen of [true, false]) {
+    const store = memoryPersistence(true);
+    const open = t.mock.method(store, 'open');
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const verify = t.mock.method(IdentityStore.prototype, 'verify', () => {
+      entered.resolve();
+      return release.promise;
+    });
+    let created = false;
+    @Module({
+      providers: [
+        {
+          provide: 'service',
+          useFactory: () => {
+            created = true;
+            return {};
+          },
+        },
+      ],
+    })
+    class Root {}
+    const app = await Application.create(
+      Root,
+      { ...config(), identity: { enabled: true, domain: 'shared' } },
+      { persistence: store },
+    );
+    const result = assert.rejects(app.start(), code('INVALID_STATE'));
+    if (!beforeOpen) await entered.promise;
+    const closing = app.close();
+    release.resolve();
+    await Promise.all([result, closing]);
+    verify.mock.restore();
+    assert.equal(open.mock.callCount(), beforeOpen ? 0 : 1);
+    assert.equal(created, false);
+  }
+});
+
+await test('shutdown never starts stopping hooks after the abort listeners exhausted its budget', async () => {
+  const clock = new FakeClock();
+  const calls: string[] = [];
+  @Injectable()
+  class Hooks {
+    onApplicationReady(signal: AbortSignal) {
+      signal.addEventListener('abort', () => {
+        clock.monotonic = () => 250;
+      });
+    }
+    onApplicationStopping() {
+      calls.push('stopping');
+    }
+    onModuleDestroy() {
+      calls.push('destroy');
+    }
+  }
+  @Module({ providers: [Hooks] })
+  class Root {}
+  const app = await Application.create(
+    Root,
+    { ...config(), execution: { shutdownTimeoutMs: 100 } },
+    {
+      clock,
+      persistence: new MemoryPersistence(),
+      fetch: createFixtures({}).fetcher,
+      transport: () => ({ start: async () => {}, stop: async () => {} }),
+    },
+  );
+  await app.start();
+  await assert.rejects(app.close(), code('SHUTDOWN_TIMEOUT'));
+  assert.deepEqual(calls, ['destroy']);
+  assert.equal(clock.pending, 0);
+});
+
+await test('ready and stopping hook failures still release all resources exactly once', async () => {
+  for (const failing of ['ready', 'stopping']) {
+    let releases = 0;
+    @Injectable()
+    class Service {
+      onApplicationReady() {
+        if (failing === 'ready') throw new Error('ready failed');
+      }
+      onApplicationStopping() {
+        if (failing === 'stopping') throw new Error('stopping failed');
+      }
+      onModuleDestroy() {
+        releases++;
+      }
+    }
+    @Module({ providers: [Service] })
+    class Root {}
+    const h = await createMultiTestApplication(Root);
+    if (failing === 'ready') await assert.rejects(h.app.start(), /ready failed/);
+    else {
+      await h.app.start();
+      await assert.rejects(h.app.close(), code('CLEANUP_FAILED'));
+    }
+    await h.app.close().catch(() => {});
+    assert.equal(releases, 1);
+  }
+});
+
+await test('delayed button route learning uses the lookup budget without reporting a shutdown failure', async (t) => {
+  const store = memoryPersistence(true);
+  const clock = new FakeClock();
+  const gate = Promise.withResolvers<void>();
+  const errors: Error[] = [];
+  let clicks = 0;
+  t.mock.method(store, 'observe', () => gate.promise);
+  @Controller()
+  class Buttons {
+    @OnButton('open') open() {
+      clicks++;
+    }
+  }
+  @Module({ controllers: [Buttons] })
+  class Root {}
+  const app = await Application.create(
+    Root,
+    {
+      ...config(),
+      identity: { enabled: true, domain: 'shared' },
+      onError(e) {
+        errors.push(e);
+      },
+    },
+    {
+      clock,
+      persistence: store,
+      fetch: createFixtures({}).fetcher,
+      transport: () => ({ start: async () => {}, stop: async () => {} }),
+    },
+  );
+  t.after(() => {
+    gate.resolve();
+    return app.close();
+  });
+  await app.start();
+  const execution = app.runtime('a').execution;
+  execution.accept(
+    {
+      op: 0,
+      t: 'INTERACTION_CREATE',
+      d: {
+        id: 'i',
+        chat_type: 1,
+        group_openid: 'g',
+        group_member_openid: 'u',
+        data: { resolved: { button_id: 'open' } },
+      },
+    },
+    200,
+  );
+  await clock.advance(301);
+  assert.equal(clicks, 1);
+  assert.equal(execution.events.failed, 0);
+  assert.equal(app.snapshot().identity?.timeouts, 1);
+  assert.deepEqual(errors, []);
+});
+
+await test('unconfirmed departures remain hidden on storage failure and overflow stays account scoped', () => {
+  const routes = new PersistentGroupRoutes(
+    new MemoryPersistence(),
+    new Set(['a', 'b']),
+    () => true,
+    1,
+  );
+  routes.suspend('a', 'g', 10);
+  routes.failedDeparture('a', 'g', 10);
+  routes.confirm('a', 'g', 9);
+  assert.equal(routes.suspended('a', 'g'), true);
+  routes.confirm('a', 'g', 11);
+  assert.equal(routes.suspended('a', 'g'), false);
+  for (const id of ['x', 'y', 'z']) {
+    routes.suspend('a', id, 12);
+    routes.failedDeparture('a', id, 12);
+    assert.equal(routes.suspended('a', id), true);
+  }
+  assert.equal(routes.suspended('b', 'x'), false);
+  routes.clear();
+  assert.equal(routes.suspended('a', 'z'), false);
 });

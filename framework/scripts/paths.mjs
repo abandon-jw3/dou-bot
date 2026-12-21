@@ -1,5 +1,5 @@
-import { access, realpath, rm } from 'node:fs/promises';
-import { dirname, resolve, relative, isAbsolute } from 'node:path';
+import { access, realpath } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 
@@ -22,29 +22,33 @@ export async function resolveNpmCli() {
   throw new Error('Cannot locate the npm CLI; run this command through npm.');
 }
 
-export async function removeBuildDirectory(name) {
-  if (!['dist', '.test-build', 'coverage'].includes(name))
-    throw new Error('Unknown build directory');
-  const target = resolve(root, name);
-  const resolvedRoot = await realpath(root);
-  const actual = await realpath(target).catch((error) => {
-    if (error.code === 'ENOENT') return target;
-    throw error;
-  });
-  const within = relative(resolvedRoot, actual);
-  if (!within || within.startsWith('..') || isAbsolute(within)) {
-    throw new Error(`Refusing to remove path outside workspace: ${actual}`);
-  }
-  await rm(target, { recursive: true, force: true });
-}
-
-export function runNode(args, options = {}) {
+export function runNode(args, { capture = false, ...options } = {}) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, args, { cwd: root, stdio: 'inherit', ...options });
+    const child = spawn(process.execPath, args, {
+      cwd: root,
+      stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+      ...options,
+    });
+    let output = '';
+    let diagnostic = '';
+    if (capture) {
+      child.stdout.setEncoding('utf8').on('data', (chunk) => {
+        output += chunk;
+      });
+      child.stderr.setEncoding('utf8').on('data', (chunk) => {
+        diagnostic = (diagnostic + chunk).slice(-8192);
+      });
+    }
     child.once('error', reject);
-    child.once('exit', (code, signal) => {
-      if (code === 0) resolvePromise();
-      else reject(new Error(`Command failed (${code ?? signal}): node ${args.join(' ')}`));
+    // stdout and stderr can still be open when the process emits "exit".
+    child.once('close', (code, signal) => {
+      if (code === 0) resolvePromise(capture ? output : undefined);
+      else
+        reject(
+          new Error(
+            `Command failed (${code ?? signal}): node ${args.join(' ')}\n${diagnostic.trim()}`,
+          ),
+        );
     });
   });
 }

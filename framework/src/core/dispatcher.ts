@@ -1,13 +1,12 @@
 import type { ControllerBinding, Container } from './container.js';
 import type { HandlerMetadata, ParameterBinding } from './metadata.js';
 import { readHandlers } from './metadata.js';
-import { errorOf, FrameworkError } from './errors.js';
+import { CommandInputError, errorOf, FrameworkError } from './errors.js';
 import { keys } from './config-validation.js';
 import { bounded, callable, isRecord } from './utils.js';
-import { tokenizeCommand } from './parser.js';
+import { extractCommandHead, tokenizeCommand } from './parser.js';
 import { AttachmentRoute } from './attachment-route.js';
 import { CommandArguments } from './arguments.js';
-import { CommandInputError } from './input-error.js';
 import { bindIdentity } from './identity.js';
 import { assertMiddleware } from './context-state.js';
 import { CommandCatalog } from './help.js';
@@ -94,14 +93,14 @@ export class Dispatcher {
       return reference;
     });
     // Validate all module declarations, even when a module currently has no command routes.
-    for (const { module, guards } of container.moduleGuards())
+    for (const { module, guards, middlewares } of container.moduleControls()) {
       for (const declaration of guards)
         if (!isBuiltinGuard(declaration))
           this.moduleGuardChecks.push(container.reference(declaration, module));
-    let nextId = 0;
-    for (const { module, middlewares } of container.moduleMiddlewares())
       for (const declaration of middlewares)
         this.middlewareChecks.push(container.reference(declaration, module));
+    }
+    let nextId = 0;
     for (const binding of container.controllers())
       for (const metadata of readHandlers(
         binding.type,
@@ -214,6 +213,27 @@ export class Dispatcher {
     return this.buttonPatterns.find(({ pattern }) => pattern.test(buttonId))?.route;
   }
 
+  private enterDiagnosticScope(
+    task: EventTask,
+    route: Route,
+    spanName: 'handler.total' | 'handler.observer',
+  ): { observation: Observation | undefined; restore: () => void } {
+    const previous = task.diagnosticContext;
+    const context = task.observer ? { ...previous, handler: route.diagnosticName } : undefined;
+    const observation = task.observer?.start(spanName, context, task.controller.signal);
+    if (context) {
+      task.diagnosticContext = observation?.context ?? context;
+      task.observer?.bind(task.controller.signal, task.diagnosticContext);
+    }
+    return {
+      observation,
+      restore: () => {
+        task.diagnosticContext = previous;
+        task.observer?.bind(task.controller.signal, previous);
+      },
+    };
+  }
+
   private async controlled(
     task: EventTask,
     route: Route,
@@ -221,25 +241,19 @@ export class Dispatcher {
     matched?: readonly Attachment[],
   ): Promise<void> {
     const handler = location(route);
+    const handlerPhase: ErrorPhase =
+      task.event.kind === 'button' ? 'button' : matched === undefined ? 'command' : 'attachment';
     let phase: ErrorPhase = 'middleware';
     let parsing = false;
     let invoked = false;
     let outcome: DiagnosticsOutcome = 'success';
     let observation: Observation | undefined;
-    const previousContext = task.diagnosticContext;
-    const routeContext = task.observer
-      ? { ...previousContext, handler: route.diagnosticName }
-      : undefined;
-    const total = task.observer?.start('handler.total', routeContext, task.controller.signal);
-    if (routeContext) {
-      task.diagnosticContext = total?.context ?? routeContext;
-      task.observer?.bind(task.controller.signal, task.diagnosticContext);
-    }
+    const { observation: total, restore } = this.enterDiagnosticScope(task, route, 'handler.total');
     const canonicalRoute =
       route.metadata.kind === 'command' && !route.metadata.names?.includes(matchedName)
         ? route.metadata.name
         : matchedName;
-    if (this.onHandlerError && task.event.kind !== 'event') task.deferReports();
+    if (this.onHandlerError) task.deferReports();
     try {
       const cooldown = route.metadata.cooldown;
       const info =
@@ -264,7 +278,7 @@ export class Dispatcher {
             { ...task.diagnosticContext, component: index },
             task.controller.signal,
           );
-          const result = await runGuard(route.guards[index]!(), info, this.clock);
+          const result = await runGuard(route.guards[index]!(), info);
           if (result !== true) {
             observation?.end('rejected');
             outcome = 'rejected';
@@ -274,8 +288,7 @@ export class Dispatcher {
           observation?.end();
         }
       task.controller.signal.throwIfAborted();
-      phase =
-        task.event.kind === 'button' ? 'button' : matched === undefined ? 'command' : 'attachment';
+      phase = handlerPhase;
       const context = route.needsContext
         ? task.event.kind === 'button'
           ? task.buttonContext(handler)
@@ -320,15 +333,14 @@ export class Dispatcher {
           return;
         }
       }
-      phase =
-        task.event.kind === 'button' ? 'button' : matched === undefined ? 'command' : 'attachment';
+      phase = handlerPhase;
       invoked = true;
       observation = task.observer?.start(
         'handler.invoke',
         task.diagnosticContext,
         task.controller.signal,
       );
-      const result = await this.invoke(route, context, parameters);
+      const result = await this.invoke(route, parameters);
       observation?.end();
       if (result !== undefined) {
         if (task.manualReplies)
@@ -366,6 +378,7 @@ export class Dispatcher {
             this.clock.monotonic() + this.errorHandlerTimeoutMs,
             task.controller.signal,
             this.clock,
+            () => new FrameworkError('CONTEXT_TIMEOUT', 'onHandlerError timed out'),
           );
           if (decision !== undefined) {
             if (isMessageInput(decision)) {
@@ -392,7 +405,11 @@ export class Dispatcher {
       if (shouldReport) task.report(error, phase, handler);
       if (errorReply !== undefined && !task.manualReplies && !task.controller.signal.aborted) {
         try {
-          await task.send(errorReply, true, handler);
+          await task.send(
+            errorReply,
+            task.event.kind === 'message' || Boolean(task.event.raw.id),
+            handler,
+          );
         } catch (sendError) {
           task.report(sendError, phase, handler);
         }
@@ -423,8 +440,7 @@ export class Dispatcher {
       )
         task.ack(0, handler).catch(() => {});
       total?.end(outcome);
-      task.diagnosticContext = previousContext;
-      task.observer?.bind(task.controller.signal, previousContext);
+      restore();
     }
   }
 
@@ -433,11 +449,9 @@ export class Dispatcher {
   }
 
   private matchCommand(content: string): { route: Route; name: string } | undefined {
-    const trimmed = content.trimStart();
-    if (!trimmed.startsWith(this.prefix)) return undefined;
-    const name = /^\S+/.exec(trimmed.slice(this.prefix.length))?.[0];
-    const route = name === undefined ? undefined : this.commands.get(name);
-    return route && name !== undefined ? { route, name } : undefined;
+    const head = extractCommandHead(content, this.prefix);
+    const route = head ? this.commands.get(head.name) : undefined;
+    return route && head ? { route, name: head.name } : undefined;
   }
 
   handles(event: NormalizedEvent): boolean {
@@ -451,33 +465,30 @@ export class Dispatcher {
     );
   }
 
-  private async invoke(route: Route, context: unknown, parameters?: unknown[]): Promise<unknown> {
+  private async invoke(route: Route, parameters: unknown[]): Promise<unknown> {
     const instance = route.binding.instance();
     const method: unknown = Reflect.get(instance, route.metadata.method);
     if (!callable(method)) throw new FrameworkError('HANDLER_CONTRACT', 'Handler is not callable');
-    const params = parameters ?? route.metadata.parameters.map(() => context);
-    return await method.apply(instance, params);
+    return await method.apply(instance, parameters);
   }
 
   async dispatch(task: EventTask): Promise<void> {
     for (const route of this.events.get(task.event.raw.t) ?? this.wildcardObservers) {
-      const previous = task.diagnosticContext;
-      const context = task.observer ? { ...previous, handler: route.diagnosticName } : undefined;
-      const observation = task.observer?.start('handler.observer', context, task.controller.signal);
-      if (context) {
-        task.diagnosticContext = observation?.context ?? context;
-        task.observer?.bind(task.controller.signal, task.diagnosticContext);
-      }
+      const { observation, restore } = this.enterDiagnosticScope(task, route, 'handler.observer');
       try {
-        if ((await this.invoke(route, task.context())) !== undefined)
+        let params: unknown[] = [];
+        if (route.needsContext) {
+          const context = task.context();
+          params = route.metadata.parameters.map(() => context);
+        }
+        if ((await this.invoke(route, params)) !== undefined)
           throw new FrameworkError('HANDLER_CONTRACT', 'Event observers must return void');
       } catch (error) {
         observation?.fail(error, task.controller.signal);
         task.report(error, 'observer', location(route));
       } finally {
         observation?.end();
-        task.diagnosticContext = previous;
-        task.observer?.bind(task.controller.signal, previous);
+        restore();
       }
     }
     if (task.controller.signal.aborted) return;

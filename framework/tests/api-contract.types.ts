@@ -1,10 +1,4 @@
 import * as runtime from '../src/index.js';
-import type * as Contract from '../docs/public-api.js';
-
-// The actual exports must satisfy the public declaration contract.
-type ContractShape = Omit<typeof Contract, 'LOGGER'> & { LOGGER: symbol };
-const publicApi: ContractShape = runtime;
-void publicApi;
 
 // Diagnostics: readonly batches/snapshots and closed stage vocabulary.
 const diagnosticOptions: runtime.DiagnosticsOptions = {

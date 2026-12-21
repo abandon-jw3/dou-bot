@@ -13,7 +13,9 @@ import type {
 } from '../contracts.js';
 import { copyReply } from '../message/index.js';
 import { errorOf, FrameworkError } from './errors.js';
-import { bounded, waitUntilIdle, isRecord } from './utils.js';
+import { bounded, waitUntilIdle } from './utils.js';
+import { emptyLinkedQueue, pushLinked, unlinkLinked } from './linked-queue.js';
+import type { LinkedQueue } from './linked-queue.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
 import type { Diagnostics, Observation } from '../diagnostics/observer.js';
@@ -34,6 +36,7 @@ export interface ResolvedOutboundSettings {
 }
 
 export interface PreparedSendOptions {
+  readonly broadcast?: boolean;
   readonly beforeSend?: (
     delivery: BroadcastDelivery,
     signal: AbortSignal,
@@ -83,12 +86,12 @@ const LANE_INDEX: Readonly<Record<OutboundLanePriority, number>> = {
 };
 
 export function outboundSettings(input: OutboundOptions = {}): ResolvedOutboundSettings {
-  const { active, passiveReuse } = isRecord(input) ? (input as OutboundOptions) : {};
   keys(
     input,
     ['concurrency', 'queueCapacity', 'queueMaxBytes', 'active', 'passiveReuse'],
     'outbound',
   );
+  const { active, passiveReuse } = input as OutboundOptions;
   return Object.freeze({
     concurrency: integer(input.concurrency, 64, 'outbound.concurrency'),
     queueCapacity: integer(input.queueCapacity, 2000, 'outbound.queueCapacity'),
@@ -109,17 +112,13 @@ interface Job {
   previous: Job | undefined;
   next: Job | undefined;
 }
-interface PendingJobs {
-  first: Job | undefined;
-  last: Job | undefined;
-}
 
 /**
  * Fast-plane outbound queue with 4 strict priority lanes (interactive > high > normal > low)
  * and O(1) round-robin fairness across accounts inside each lane.
  */
 export class OutboundQueue {
-  private readonly lanes: readonly Map<string | symbol, PendingJobs>[] = [
+  private readonly lanes: readonly Map<string | symbol, LinkedQueue<Job>>[] = [
     new Map(),
     new Map(),
     new Map(),
@@ -131,6 +130,9 @@ export class OutboundQueue {
     undefined,
     undefined,
   ];
+  // Broadcast lookups and deliveries share a bounded staging queue. Only its
+  // running jobs compete for fast-plane capacity, leaving room for direct replies.
+  private readonly broadcasts?: OutboundQueue;
   private readonly jobs = new Set<Job>();
   private readonly accountJobs = new Map<string | symbol, number>();
   private readonly changed = new Set<() => void>();
@@ -144,14 +146,32 @@ export class OutboundQueue {
   private readonly queueWait = { count: 0, totalMs: 0, maxMs: 0 };
 
   constructor(
-    readonly settings: Pick<
+    private readonly settings: Pick<
       ResolvedOutboundSettings,
       'concurrency' | 'queueCapacity' | 'queueMaxBytes'
     >,
     private readonly clock: Clock = systemClock,
     private readonly observer?: Diagnostics,
     private readonly channel: 'outbound' | 'control' = 'outbound',
-  ) {}
+    broadcastCapacity?: number,
+  ) {
+    if (broadcastCapacity !== undefined) {
+      this.broadcasts = new OutboundQueue(
+        {
+          concurrency: Math.max(1, settings.concurrency - 1),
+          queueCapacity: broadcastCapacity,
+          queueMaxBytes: settings.queueMaxBytes,
+        },
+        clock,
+      );
+    }
+  }
+
+  cancelWaitingBroadcasts(account?: string): void {
+    if (!this.broadcasts) return;
+    for (const job of this.broadcasts.jobs)
+      if (!job.running && (account === undefined || job.account === account)) job.cancel();
+  }
 
   run<T>(
     account: string | symbol,
@@ -159,7 +179,22 @@ export class OutboundQueue {
     operation: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
     priority: OutboundLanePriority = 'interactive',
+    broadcast = false,
   ): Promise<T> {
+    if (broadcast && this.broadcasts)
+      return this.broadcasts.run(
+        account,
+        bytes,
+        (admitted) => {
+          this.observer?.inherit(signal, admitted);
+          // run() snapshots the parent diagnostic context synchronously.
+          const work = this.run(account, bytes, operation, admitted, priority);
+          this.observer?.unbind(admitted);
+          return work;
+        },
+        signal,
+        priority,
+      );
     let result: Promise<T>;
     const laneIndex = LANE_INDEX[priority];
     const context = this.observer
@@ -278,14 +313,10 @@ export class OutboundQueue {
       this.bytes += bytes;
       this.counts.accepted++;
       const waitingMap = this.lanes[laneIndex]!;
-      const list = waitingMap.get(account) ?? { first: undefined, last: undefined };
-      job.previous = list.last;
-      if (list.last) list.last.next = job;
-      else list.first = job;
-      list.last = job;
+      const list = waitingMap.get(account) ?? emptyLinkedQueue<Job>();
+      pushLinked(list, job);
       waitingMap.set(account, list);
       controller.signal.addEventListener('abort', aborted, { once: true });
-      if (signal?.aborted) cancel();
       this.pump();
     } catch (error) {
       waiting?.fail(error, signal);
@@ -301,12 +332,7 @@ export class OutboundQueue {
   private unlink(job: Job): void {
     const waitingMap = this.lanes[job.lane]!;
     const list = waitingMap.get(job.account)!;
-    if (job.previous) job.previous.next = job.next;
-    else list.first = job.next;
-    if (job.next) job.next.previous = job.previous;
-    else list.last = job.previous;
-    job.previous = undefined;
-    job.next = undefined;
+    unlinkLinked(list, job);
     if (!list.first) waitingMap.delete(job.account);
   }
 
@@ -346,6 +372,7 @@ export class OutboundQueue {
   }
 
   abortAccount(account: string): void {
+    this.broadcasts?.abortAccount(account);
     for (const job of [...this.jobs]) if (job.account === account) job.cancel();
   }
 
@@ -359,6 +386,7 @@ export class OutboundQueue {
 
   close(): void {
     this.closed = true;
+    this.broadcasts?.close();
     for (const job of [...this.jobs]) job.cancel();
   }
 

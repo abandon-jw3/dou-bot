@@ -30,6 +30,16 @@ export function integer(
     throw new FrameworkError(code, `${label} must be an integer in [${minimum}, ${maximum}]`);
   return value;
 }
+export function boolean(value: unknown, fallback: boolean, label: string): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') throw new FrameworkError('CONFIG', `${label} must be boolean`);
+  return value;
+}
+export function isOptionalHint(value: unknown): value is string | false | undefined {
+  return (
+    value === undefined || value === false || (typeof value === 'string' && value.trim().length > 0)
+  );
+}
 /** Dense array check without allocating an Array.from copy; sparse holes fail validation. */
 export function everyDense(
   array: readonly unknown[],

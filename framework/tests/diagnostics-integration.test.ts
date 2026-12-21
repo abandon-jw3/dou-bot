@@ -29,10 +29,9 @@ import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { HttpRuntime } from '../src/qq/http.js';
 import { Diagnostics, diagnosticsSettings } from '../src/diagnostics/observer.js';
 import { FakeClock } from './fake-clock.js';
-import { resolveOptions, until } from './helpers.js';
+import { noopTransport, resolveOptions, silentLogger as quiet, until } from './helpers.js';
 
 const privateKey = createContextKey<number>('PRIVATE-KEY-NAME');
-const quiet = { debug() {}, info() {}, warn() {}, error() {} };
 
 await test('input-error replies remain inside handler total time', async () => {
   const clock = new FakeClock();
@@ -58,7 +57,7 @@ await test('input-error replies remain inside handler total time', async () => {
     },
     {
       clock,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
       fetch: (url) => {
         if (typeof url === 'string' && url.includes('getAppAccessToken'))
           return Promise.resolve(Response.json({ access_token: 'fixture', expires_in: 7200 }));
@@ -378,7 +377,7 @@ await test('reply serialization is visible before the outbound queue and overlap
     },
     {
       clock,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
       fetch: (url) => {
         if (
           (typeof url === 'string' ? url : url instanceof URL ? url.href : url.url).includes(
@@ -541,7 +540,7 @@ for (const mode of ['received', 'cancelled', 'timeout'] as const) {
       },
       {
         clock,
-        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+        transport: noopTransport,
         fetch: (url) =>
           Promise.resolve(
             Response.json(

@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**稳定版为 dou-bot 2.5.1。** 以下命令安装稳定版。如需试用[群资料查询](./guide/events.md#查询群基本信息)和广播发送前复核，请运行 `npm install --save-exact dou-bot@2.6.0-rc.3` 安装 npm 预发布版。
+**dou-bot 2.6.0** 支持[群资料查询](./guide/events.md#查询群基本信息)和广播发送前复核。升级说明见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.5.1
+npm install --save-exact dou-bot@2.6.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

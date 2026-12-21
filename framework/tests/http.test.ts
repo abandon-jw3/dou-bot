@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { setImmediate as tick } from 'node:timers/promises';
 import { Module, QQApiError, FrameworkError, image, markdown } from '../src/index.js';
 import type { QQMessagePayload, RequestOptions } from '../src/index.js';
-import { HttpRuntime } from '../src/qq/http.js';
+import { FakeClock } from './fake-clock.js';
+import { decodeQQResponse, HttpRuntime } from '../src/qq/http.js';
 import { createTestApplication, type TestOptions } from '../src/testing/index.js';
-import { resolveOptions, serve } from './helpers.js';
+import { resolveOptions, serve, silentLogger } from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 
 @Module({})
@@ -14,7 +15,7 @@ class Root {}
 // Token tests need the HTTP API before start() performs the initial authentication.
 async function createHttpFixture(options: TestOptions) {
   const { app } = await createTestApplication(Root, options);
-  return { api: (app as Application).runtime.rawClient.api, close: () => app.close() };
+  return { api: (app as Application).runtime.rawApi, close: () => app.close() };
 }
 
 await test('concurrent requests share token acquisition and use the expected QQ headers', async () => {
@@ -284,10 +285,10 @@ await test('native fetch never follows token or API redirects to another origin'
         appId: 'fixture-app',
         secret: 'fixture-secret',
         api: { baseUrl: origin.url, tokenEndpoint: origin.url + '/app/getAppAccessToken' },
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        logger: silentLogger,
       });
       try {
-        await assert.rejects(app.runtime.rawClient.api.getSelf());
+        await assert.rejects(app.runtime.rawApi.getSelf());
       } finally {
         await app.close();
       }
@@ -485,4 +486,79 @@ await test('HTTP 401 invalidates cached access tokens and JSON bodies serialize 
   } finally {
     await h.app.close();
   }
+});
+
+await test('empty alternate codes never mask token expiration and pending audits omit blank message IDs', async (t) => {
+  for (const err_code of [null, '']) {
+    const response = new Response();
+    assert.equal(decodeQQResponse(response, JSON.stringify({ err_code, code: 11244 })).code, 11244);
+    assert.equal(decodeQQResponse(response, JSON.stringify({ err_code })).failed, false);
+  }
+  const h = await createTestApplication(Root, {
+    respond: ({ url }) =>
+      url.pathname.endsWith('/messages') ? Response.json({ audit_id: 'audit', id: '' }) : undefined,
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const result = await h.app.client.sendMessage({ scene: 'private', userId: 'u' }, 'body');
+  assert.equal(result.status, 'pending-audit');
+  assert.equal('messageId' in result, false);
+});
+
+await test('group reads use one FIFO pacing timer and cancel individual waiters without delaying their peers', async (t) => {
+  const clock = new FakeClock();
+  const timers = t.mock.method(clock, 'timeout');
+  const calls: string[] = [];
+  const http = new HttpRuntime(
+    resolveOptions({ appId: 'app', secret: 'fixture' }),
+    (url) => {
+      assert.equal(typeof url, 'string');
+      calls.push((url as string).split('/').at(-2)!);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    },
+    clock,
+  );
+  const abort = new AbortController();
+  const requests = Array.from({ length: 64 }, (_, i) =>
+    http.request(
+      'https://example.invalid/v2/groups/' + i + '/info',
+      { method: 'GET' },
+      i === 3 ? { signal: abort.signal } : {},
+    ),
+  );
+  const results = Promise.allSettled(requests);
+  abort.abort();
+  await clock.advance(2600);
+  assert.equal((await results).filter((r) => r.status === 'rejected').length, 1);
+  assert.deepEqual(
+    calls,
+    Array.from({ length: 64 }, (_, i) => String(i)).filter((id) => id !== '3'),
+  );
+  assert.equal(timers.mock.calls.filter((c) => c.arguments[1] === 40).length, 62);
+  assert.equal(clock.pending, 0);
+  http.close();
+});
+
+await test('image URLs reject embedded controls before any upload and decimal TTLs preserve milliseconds', async (t) => {
+  const uploads: string[] = [];
+  const h = await createTestApplication(Root, {
+    respond: ({ url }) => {
+      if (!url.pathname.endsWith('/files')) return;
+      uploads.push(url.pathname);
+      return Response.json({ file_info: 'media', ttl: '1.005' });
+    },
+  });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const target = { scene: 'private' as const, userId: 'u' };
+  for (const extra of ['\t', '\r\n', '\0']) {
+    await assert.rejects(
+      h.app.client.uploadImage(target, 'https://example.invalid/image' + extra),
+      { code: 'HANDLER_CONTRACT' },
+    );
+  }
+  assert.deepEqual(uploads, []);
+  const start = Date.now();
+  const uploaded = await h.app.client.uploadImage(target, 'https://example.invalid/image');
+  assert.ok(uploaded.expiresAt! >= start + 1005 && uploaded.expiresAt! <= Date.now() + 1005);
 });

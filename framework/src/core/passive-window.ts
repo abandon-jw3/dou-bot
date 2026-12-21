@@ -1,6 +1,6 @@
 import type { PassiveReuseOptions } from '../contracts.js';
-import { integer, keys } from './config-validation.js';
-import { FrameworkError, QQApiError } from './errors.js';
+import { boolean, integer, keys } from './config-validation.js';
+import { QQApiError } from './errors.js';
 import type { NormalizedEvent } from '../qq/normalize.js';
 
 export interface PassiveReuseSettings {
@@ -55,12 +55,8 @@ export function passiveReuseSettings(input: PassiveReuseOptions = {}): PassiveRe
     ['enabled', 'ttlMs', 'maxRepliesPerMessage', 'maxGroupsPerBot', 'fallbackToActive'],
     'outbound.passiveReuse',
   );
-  if (input.enabled !== undefined && typeof input.enabled !== 'boolean')
-    throw new FrameworkError('CONFIG', 'outbound.passiveReuse.enabled must be boolean');
-  if (input.fallbackToActive !== undefined && typeof input.fallbackToActive !== 'boolean')
-    throw new FrameworkError('CONFIG', 'outbound.passiveReuse.fallbackToActive must be boolean');
   return Object.freeze({
-    enabled: input.enabled ?? true,
+    enabled: boolean(input.enabled, true, 'outbound.passiveReuse.enabled'),
     ttlMs: integer(input.ttlMs, 3_540_000, 'outbound.passiveReuse.ttlMs', 1000, 3_590_000),
     maxRepliesPerMessage: integer(
       input.maxRepliesPerMessage,
@@ -76,7 +72,11 @@ export function passiveReuseSettings(input: PassiveReuseOptions = {}): PassiveRe
       1,
       1_000_000,
     ),
-    fallbackToActive: input.fallbackToActive ?? true,
+    fallbackToActive: boolean(
+      input.fallbackToActive,
+      true,
+      'outbound.passiveReuse.fallbackToActive',
+    ),
   });
 }
 
@@ -169,11 +169,8 @@ export class PassiveWindowStore {
     }
 
     if (existing) this.groups.delete(groupId);
-    while (this.groups.size >= this.settings.maxGroupsPerBot) {
-      const oldest = this.groups.keys().next().value;
-      if (oldest === undefined) break;
-      this.groups.delete(oldest);
-    }
+    if (this.groups.size >= this.settings.maxGroupsPerBot)
+      this.groups.delete(this.groups.keys().next().value!);
 
     this.groups.set(groupId, {
       messageId,
@@ -181,7 +178,13 @@ export class PassiveWindowStore {
       eventTimeMs,
       scope: existingScope ?? createReplyScope(),
     });
-    this.onWindowOpened(groupId);
+    if (!existingScope?.references) this.onWindowOpened(groupId);
+  }
+
+  released(event: NormalizedEvent, scope: ReplyScope): void {
+    if (event.kind !== 'message' || event.target.scene !== 'group') return;
+    const { groupId } = event.target;
+    if (this.groups.get(groupId)?.scope === scope) this.onWindowOpened(groupId);
   }
 
   getScope(groupId: string, messageId: string): ReplyScope | undefined {
@@ -219,16 +222,15 @@ export class PassiveWindowStore {
         if (!pending) return false;
         pending = false;
         entry.scope.reserved--;
-        if (this.groups.get(groupId) === entry) this.onWindowOpened(groupId);
+        if (!entry.scope.references && this.groups.get(groupId) === entry)
+          this.onWindowOpened(groupId);
         return true;
       },
       scope: entry.scope,
-      invalidate: () => this.invalidate(groupId, entry.messageId),
+      invalidate: () => {
+        if (this.groups.get(groupId)?.messageId === entry.messageId) this.groups.delete(groupId);
+      },
     };
-  }
-
-  invalidate(groupId: string, messageId: string): void {
-    if (this.groups.get(groupId)?.messageId === messageId) this.groups.delete(groupId);
   }
 
   clear(): void {

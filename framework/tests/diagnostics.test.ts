@@ -8,6 +8,7 @@ import type { DiagnosticsOptions, DiagnosticsSpan } from '../src/index.js';
 import { Module } from '../src/index.js';
 import { SingleTestApplication } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
+import { noopTransport } from './helpers.js';
 
 const execute = promisify(execFile);
 
@@ -81,7 +82,7 @@ await test('disabled diagnostics creates no stages, records, exporter work or ex
     {
       clock,
       fetch: () => Promise.resolve(Response.json({ access_token: 'fixture', expires_in: 7200 })),
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
     },
   );
   assert.equal(app.execution.observer, undefined);

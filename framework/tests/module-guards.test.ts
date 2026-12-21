@@ -6,7 +6,6 @@ import {
   Controller,
   Cooldown,
   Ctx,
-  FrameworkError,
   GroupManagersOnly,
   GroupOnly,
   GroupRoles,
@@ -26,35 +25,18 @@ import type {
   GuardContext,
   GuardResult,
   ModuleMetadata,
-  QQDispatch,
   Type,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
+import { buttonClickEvent, configError, messageEvent, openTestApp } from './helpers.js';
 
-let next = 0;
-function message(content: string, user = 'u', group?: string): QQDispatch {
-  return {
-    op: 0,
-    t: group === undefined ? 'C2C_MESSAGE_CREATE' : 'GROUP_MESSAGE_CREATE',
-    d: {
-      id: `module-guard-${++next}`,
-      content,
-      ...(group === undefined
-        ? { author: { user_openid: user } }
-        : { group_openid: group, author: { member_openid: user } }),
-    },
-  };
-}
-async function start(t: TestContext, root: Type, manual = false) {
-  const h = await createTestApplication(root, {
+const message = (content: string, user = 'u', group?: string) =>
+  messageEvent(content, { scene: group === undefined ? 'private' : 'group', user, group });
+const start = (t: TestContext, root: Type, manual = false) =>
+  openTestApp(t, root, {
     commands: { invalidInput: 'reply' },
     interactions: { acknowledge: manual ? 'manual' : 'auto' },
   });
-  t.after(() => h.app.close());
-  await h.app.start();
-  return h;
-}
-const configError = (error: unknown) => error instanceof FrameworkError && error.code === 'CONFIG';
 
 await test('module guards cover every own controller and run before class, method, parsing and cooldown', async (t) => {
   const calls: string[] = [];
@@ -370,16 +352,7 @@ await test('module guards protect callback handlers, preserve manual ACK fallbac
   const h = await start(t, Root, true);
   for (const value of [false, true]) {
     allowed = value;
-    await h.dispatch({
-      op: 0,
-      t: 'INTERACTION_CREATE',
-      d: {
-        id: `click-${++next}`,
-        chat_type: 2,
-        user_openid: 'u',
-        data: { resolved: { button_id: 'button' } },
-      },
-    });
+    await h.dispatch(buttonClickEvent({ scene: 'private', user: 'u', buttonId: 'button' }));
   }
   assert.equal(observed, 2);
   assert.equal(handled, 1);

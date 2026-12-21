@@ -1,6 +1,6 @@
 import type { CooldownOptions, GuardContext } from '../contracts.js';
 import type { Clock, Timer } from './clock.js';
-import { keys } from './config-validation.js';
+import { isOptionalHint, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 
 export function cooldownOptions(raw: CooldownOptions): Readonly<CooldownOptions> {
@@ -10,9 +10,7 @@ export function cooldownOptions(raw: CooldownOptions): Readonly<CooldownOptions>
     !Number.isSafeInteger(raw.durationMs) ||
     raw.durationMs < 1 ||
     raw.durationMs > 2147483647 ||
-    (raw.message !== undefined &&
-      raw.message !== false &&
-      (typeof raw.message !== 'string' || !raw.message.trim()))
+    !isOptionalHint(raw.message)
   )
     throw new FrameworkError('CONFIG', 'Invalid @Cooldown options');
   return Object.freeze({ ...raw });

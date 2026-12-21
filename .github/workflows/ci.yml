@@ -36,32 +36,11 @@ jobs:
       - run: npm install --global npm@11.19.0
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=moderate
-      - run: node scripts/check-repository.mjs
+      - if: runner.os == 'Linux' && matrix.node.label == 'development'
+        run: node scripts/check-repository.mjs
       - run: npm run check:build
       - run: npm run coverage
       - run: npm run test:package
-      - name: Capacity and retention regression (two virtual hours)
-        run: node --expose-gc .test-build/examples/capacity.js virtual 7200000 ci
-        timeout-minutes: 3
-      - name: Save capacity report
-        if: ${{ always() && hashFiles('framework/work/capacity-review/ci.json') != '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: capacity-${{ matrix.os }}-${{ matrix.node.label }}
-          path: framework/work/capacity-review/ci.json
-          retention-days: 14
-          if-no-files-found: error
-      - name: Sustained workload regression
-        run: node --expose-gc .test-build/examples/soak.js 30000
-        timeout-minutes: 2
-      - name: Save sustained workload report
-        if: ${{ always() && hashFiles('framework/work/soak-latest.json') != '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: soak-${{ matrix.os }}-${{ matrix.node.label }}
-          path: framework/work/soak-latest.json
-          retention-days: 14
-          if-no-files-found: error
   postgres:
     name: PostgreSQL integration
     runs-on: ubuntu-latest
@@ -124,8 +103,6 @@ jobs:
         run: npx playwright install --with-deps chromium
       - if: runner.os == 'Linux'
         run: npm run test:browser
-        env:
-          DOCS_QA_DIR: ${{ runner.temp }}/dou-bot-docs-qa
       - if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
         with:

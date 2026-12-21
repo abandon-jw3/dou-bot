@@ -1,4 +1,4 @@
-import type { PersistentIdentity } from './identity-service.js';
+import { conflictingRemoval, type PersistentIdentity } from './identity-service.js';
 import type { BotSnapshot, BotStatus } from '../contracts.js';
 import type { ResolvedOptions, ResolvedWebhookTransport, ResolvedWsTransport } from './config.js';
 import type { Dispatcher } from './dispatcher.js';
@@ -9,7 +9,7 @@ import type { ActiveOutboundScheduler } from './active-scheduler.js';
 import { PassiveWindowStore } from './passive-window.js';
 import type { PassiveReuseSettings } from './passive-window.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
-import { groupMemberRemoval } from './group-members.js';
+import { groupMemberRemoval, memberKey } from './group-members.js';
 import type { PersistentGroupMembers } from './group-members.js';
 import { FrameworkError } from './errors.js';
 import { ErrorReporter } from './logging.js';
@@ -19,8 +19,8 @@ import { HttpRuntime } from '../qq/http.js';
 import type { FetchPort } from '../qq/http.js';
 import { TokenManager } from '../qq/token.js';
 import { HttpQQApi } from '../qq/api.js';
-import { DefaultQQClient } from '../qq/client.js';
 import { ManagedQQClient } from '../qq/managed-client.js';
+import type { NormalizedEvent } from '../qq/normalize.js';
 import { WebhookTransport } from '../transport/webhook.js';
 import { WsTransport } from '../transport/ws.js';
 import type { SocketFactory } from '../transport/ws.js';
@@ -36,13 +36,13 @@ export interface AccountPorts {
 export class BotRuntime {
   status: BotStatus = 'created';
   readonly client: ManagedQQClient;
-  readonly rawClient: DefaultQQClient;
+  readonly rawApi: HttpQQApi;
   readonly execution: Execution;
   readonly passiveWindow: PassiveWindowStore;
   readonly transport: Transport;
-  readonly http: HttpRuntime;
+  private readonly http: HttpRuntime;
   readonly tokens: TokenManager;
-  readonly reporter: ErrorReporter;
+  private readonly reporter: ErrorReporter;
   private readonly startup = new AbortController();
   private skippedMemberRemovals = 0;
   private readonly sendingSignals = new Set<AbortSignal>();
@@ -79,19 +79,38 @@ export class BotRuntime {
     );
     this.http = new HttpRuntime(config, ports.fetch, clock, observer);
     this.tokens = new TokenManager(config, this.http, this.reporter, clock, observer);
-    const api = new HttpQQApi(config, this.http, this.tokens, clock);
-    this.rawClient = new DefaultQQClient(api, config, clock);
+    this.rawApi = new HttpQQApi(config, this.http, this.tokens, clock);
+    const isManagedSignal = (signal: AbortSignal | undefined): boolean =>
+      signal !== undefined &&
+      (this.execution.managedSignals.has(signal) || this.sendingSignals.has(signal));
+    // Only accepted removals suppress throttling. A refused event must not change the cache.
+    const pendingRemovals = new Map<string, Promise<void>>();
+    const memberObservation = (event: NormalizedEvent) =>
+      !identities.enabled &&
+      event.kind === 'message' &&
+      event.target.scene === 'group' &&
+      event.identity.user.bot !== true &&
+      members.needsAdmit(
+        config.appId,
+        event.target.groupId,
+        event.userId,
+        event.identity.user.username,
+      )
+        ? {
+            groupId: event.target.groupId,
+            userId: event.userId,
+            username: event.identity.user.username,
+            receivedAt: event.receivedAt,
+          }
+        : undefined;
     this.client = new ManagedQQClient(
-      this.rawClient,
+      this.rawApi,
       config,
       outgoing,
       activeOutbound,
       (signal, admitted = false) => {
         signal?.throwIfAborted();
-        const managed =
-          admitted ||
-          (signal !== undefined &&
-            (this.execution.managedSignals.has(signal) || this.sendingSignals.has(signal)));
+        const managed = admitted || isManagedSignal(signal);
         if (!applicationAccepting() && !managed)
           throw new FrameworkError(
             'INVALID_STATE',
@@ -123,24 +142,7 @@ export class BotRuntime {
             : undefined;
         const needRoute =
           groupTargetId !== undefined && !routes.hasLearned(config.appId, groupTargetId);
-        const memberMessage =
-          !identities.enabled &&
-          event.kind === 'message' &&
-          event.target.scene === 'group' &&
-          event.identity.user.bot !== true &&
-          members.needsAdmit(
-            config.appId,
-            event.target.groupId,
-            event.userId,
-            event.identity.user.username,
-          )
-            ? {
-                groupId: event.target.groupId,
-                userId: event.userId,
-                username: event.identity.user.username,
-                receivedAt: event.receivedAt,
-              }
-            : undefined;
+        const memberMessage = memberObservation(event);
         const removal =
           !identities.enabled && event.kind === 'event' && members.enabled
             ? groupMemberRemoval(event.raw)
@@ -153,8 +155,13 @@ export class BotRuntime {
           identities.enabled && event.kind === 'button'
             ? clock.monotonic() + identities.lookupTimeoutMs
             : Infinity;
+        const runMemberJob = (work: Promise<void>) =>
+          bounded(work, Infinity, task.controller.signal, clock).catch((error: unknown) => {
+            task.report(error, 'database');
+          });
         if (identities.enabled) jobs.push(identities.prepare(config.appId, event, deadline));
         if (needRoute) {
+          let routeTimeout: FrameworkError | undefined;
           const learning = observer?.start(
             'route.learn',
             task.diagnosticContext,
@@ -166,10 +173,15 @@ export class BotRuntime {
               deadline,
               task.controller.signal,
               clock,
+              () => {
+                routeTimeout = new FrameworkError('DATABASE', 'Group route learning timed out');
+                return routeTimeout;
+              },
             )
               .catch((error: unknown) => {
                 learning?.fail(error, task.controller.signal);
-                task.report(error, 'routing');
+                if (routeTimeout && error === routeTimeout) identities.recordTimeout();
+                else task.report(error, 'routing');
               })
               .then(() => {
                 learning?.end();
@@ -178,7 +190,7 @@ export class BotRuntime {
         }
         if (memberMessage) {
           jobs.push(
-            bounded(
+            runMemberJob(
               members.observe(
                 config.appId,
                 memberMessage.groupId,
@@ -186,25 +198,11 @@ export class BotRuntime {
                 memberMessage.username,
                 memberMessage.receivedAt,
               ),
-              Infinity,
-              task.controller.signal,
-              clock,
-            ).catch((error: unknown) => {
-              task.report(error, 'database');
-            }),
+            ),
           );
         }
         if (removal) {
-          jobs.push(
-            bounded(
-              members.remove(config.appId, removal.groupId, removal.userId),
-              Infinity,
-              task.controller.signal,
-              clock,
-            ).catch((error: unknown) => {
-              task.report(error, 'database');
-            }),
-          );
+          jobs.push(runMemberJob(members.remove(config.appId, removal.groupId, removal.userId)));
         }
         const pending = jobs.length === 1 ? jobs[0]! : Promise.all(jobs);
         return pending.then(() =>
@@ -213,7 +211,11 @@ export class BotRuntime {
       },
       (event) => {
         if (event.kind === 'event' && members.enabled && event.raw.t === 'GROUP_MEMBER_REMOVE') {
-          if (groupMemberRemoval(event.raw)) return dispatcher.handles(event) ? true : 'observe';
+          if (
+            groupMemberRemoval(event.raw) &&
+            !(identities.enabled && conflictingRemoval(event.raw.d))
+          )
+            return dispatcher.handles(event) ? true : 'observe';
           // Count even without a raw listener. Never infer a group from a member ID.
           this.skippedMemberRemovals++;
           if (this.skippedMemberRemovals === 1 || this.skippedMemberRemovals % 100 === 0)
@@ -226,7 +228,12 @@ export class BotRuntime {
             );
         }
         if (dispatcher.handles(event)) return true;
-        if (identities.enabled && identities.needsObservation(config.appId, event))
+        if (
+          pendingRemovals.size &&
+          event.kind === 'message' &&
+          event.target.scene === 'group' &&
+          pendingRemovals.has(memberKey(config.appId, event.target.groupId, event.userId))
+        )
           return 'observe';
         if (
           event.kind !== 'event' &&
@@ -234,29 +241,31 @@ export class BotRuntime {
           !routes.hasObserved(config.appId, event.target.groupId)
         )
           return 'observe';
-        if (
-          !identities.enabled &&
-          event.kind === 'message' &&
-          event.target.scene === 'group' &&
-          event.identity.user.bot !== true &&
-          members.needsAdmit(
-            config.appId,
-            event.target.groupId,
-            event.userId,
-            event.identity.user.username,
-          )
-        )
+        if (identities.enabled && identities.needsObservation(config.appId, event))
           return 'observe';
+        if (memberObservation(event)) return 'observe';
         return false;
       },
       clock,
       incoming,
       this.passiveWindow,
+      (event, done) => {
+        if (!members.enabled || event.kind !== 'event' || event.raw.t !== 'GROUP_MEMBER_REMOVE')
+          return;
+        const target = groupMemberRemoval(event.raw);
+        if (!target || (identities.enabled && conflictingRemoval(event.raw.d))) return;
+        const key = memberKey(config.appId, target.groupId, target.userId);
+        pendingRemovals.set(key, done);
+        done
+          .then(() => {
+            if (pendingRemovals.get(key) === done) pendingRemovals.delete(key);
+          })
+          .catch(() => {});
+      },
+      identities.enabled ? (event) => identities.prepare(config.appId, event, Infinity) : undefined,
       observer,
     );
-    this.http.managed = (signal) =>
-      signal !== undefined &&
-      (this.execution.managedSignals.has(signal) || this.sendingSignals.has(signal));
+    this.http.managed = isManagedSignal;
     this.transport =
       ports.transport?.() ??
       (config.transport.type === 'webhook'
@@ -268,14 +277,24 @@ export class BotRuntime {
           )
         : new WsTransport(
             config as ResolvedOptions<ResolvedWsTransport>,
-            api,
+            this.rawApi,
             this.tokens,
             this.execution,
             this.reporter,
             (status) => {
-              if (this.status === 'running' || this.status === 'reconnecting') {
+              if (
+                this.status === 'running' ||
+                this.status === 'reconnecting' ||
+                (this.status === 'starting' && status === 'failed')
+              ) {
                 this.status = status;
                 changed();
+                if (status === 'failed') {
+                  this.stop(this.clock.monotonic() + config.execution.shutdownTimeoutMs).catch(
+                    (error: unknown) =>
+                      this.reporter.report(error, { phase: 'shutdown', appId: config.appId }),
+                  );
+                }
               }
             },
             ports.random,
@@ -340,6 +359,7 @@ export class BotRuntime {
     if (this.status !== 'failed' && this.status !== 'stopped') this.status = 'stopping';
     this.execution.stopAccepting();
     this.activeOutbound.drainAccount(this.config.appId);
+    this.outgoing.cancelWaitingBroadcasts(this.config.appId);
     this.tokens.suspend();
     this.http.beginDrain();
   }

@@ -1,4 +1,4 @@
-import type { RequiredExecution } from './runtime-config.js';
+import type { ExecutionOptions } from '../contracts.js';
 
 interface Participant {
   pending(): number;
@@ -13,7 +13,7 @@ export class ExecutionPool {
   private active = 0;
   private retainedBytes = 0;
   private pumping = false;
-  constructor(private readonly config: RequiredExecution) {}
+  constructor(private readonly config: Required<ExecutionOptions>) {}
   register(participant: Participant): () => void {
     this.participants.push(participant);
     return () => {

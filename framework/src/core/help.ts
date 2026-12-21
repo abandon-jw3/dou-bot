@@ -14,36 +14,36 @@ export class CommandCatalog {
   constructor(private readonly prefix: string) {}
   add(metadata: HandlerMetadata, arguments_: CommandArguments): void {
     const primaryNames = metadata.names ?? [metadata.name];
+    let first: CommandEntry | undefined;
     for (const primary of primaryNames) {
       const entry = { metadata: { ...metadata, name: primary }, arguments: arguments_ };
+      first ??= entry;
       this.entries.set(primary, entry);
-      if (primaryNames.length === 1) {
-        for (const alias of metadata.options.aliases ?? []) this.entries.set(alias, entry);
-      }
     }
-    if (primaryNames.length > 1) {
-      const first = this.entries.get(primaryNames[0]!)!;
+    if (first) {
       for (const alias of metadata.options.aliases ?? []) this.entries.set(alias, first);
     }
   }
+  private formatUsage(entry: CommandEntry, usage: string): string {
+    return `用法：${this.prefix}${entry.metadata.name}${usage ? ` ${usage}` : ''}`;
+  }
   usage(name: string): string {
     const entry = this.entries.get(name);
-    if (!entry) return '';
-    const usage = entry.arguments.help().usage;
-    return `用法：${this.prefix}${entry.metadata.name}${usage ? ` ${usage}` : ''}`;
+    return entry ? this.formatUsage(entry, entry.arguments.help().usage) : '';
   }
   render(name: string): string {
     const entry = this.entries.get(name);
     if (!entry) return '未找到该命令。';
     const { metadata, arguments: arguments_ } = entry;
+    const { usage, details } = arguments_.help();
     const aliases = metadata.options.aliases ?? [];
     return [
-      this.usage(name),
+      this.formatUsage(entry, usage),
       ...(metadata.options.description ? [metadata.options.description] : []),
       ...(aliases.length
         ? [`别名：${aliases.map((alias) => this.prefix + alias).join('、')}`]
         : []),
-      ...arguments_.help().details,
+      ...details,
     ].join('\n');
   }
 }

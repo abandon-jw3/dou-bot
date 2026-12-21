@@ -1,37 +1,64 @@
 import { GroupRoutes } from '../contracts.js';
 import type { GroupTarget } from '../contracts.js';
-import type { Persistence } from '../database/postgres.js';
+import type { Persistence } from '../database/persistence.js';
 import { FrameworkError } from './errors.js';
 import { hasControlCharacters } from './utils.js';
 
+export function isAddressId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    Boolean(value.trim()) &&
+    value.length <= 1024 &&
+    !hasControlCharacters(value)
+  );
+}
+
 export function addressId(value: unknown): asserts value is string {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > 1024 ||
-    hasControlCharacters(value)
-  )
+  if (!isAddressId(value))
     throw new FrameworkError('HANDLER_CONTRACT', 'Invalid account or OpenID');
 }
+
+const routeKey = (appId: string, groupId: string): string => `${appId}\0${groupId}`;
+
 export class PersistentGroupRoutes extends GroupRoutes {
   private readonly departures = new Map<string, number>();
+  private readonly failedDepartures = new Map<string, number>();
+  // Never revive stale persisted routes by evicting an unconfirmed departure.
+  // On sustained storage failure, quarantine automatic routing for that account.
+  private readonly unavailable = new Set<string>();
   suspend(appId: string, groupId: string, at: number) {
-    const key = appId + '\0' + groupId;
+    const key = routeKey(appId, groupId);
     if (at >= (this.departures.get(key) ?? 0)) this.departures.set(key, at);
   }
+  failedDeparture(appId: string, groupId: string, at: number) {
+    const key = routeKey(appId, groupId);
+    if (this.departures.get(key) !== at) return;
+    this.departures.delete(key);
+    if (this.failedDepartures.has(key) || this.failedDepartures.size < this.maxEntries) {
+      this.failedDepartures.set(key, Math.max(at, this.failedDepartures.get(key) ?? 0));
+    } else if (!this.unavailable.has(appId)) {
+      this.unavailable.add(appId);
+      this.onOverflow?.(appId);
+    }
+  }
   confirm(appId: string, groupId: string, at: number) {
-    const key = appId + '\0' + groupId;
+    const key = routeKey(appId, groupId);
     if (at >= (this.departures.get(key) ?? Infinity)) this.departures.delete(key);
+    if (at >= (this.failedDepartures.get(key) ?? Infinity)) this.failedDepartures.delete(key);
   }
   suspended(appId: string, groupId: string) {
-    return this.departures.has(appId + '\0' + groupId);
+    const key = routeKey(appId, groupId);
+    return (
+      this.unavailable.has(appId) || this.departures.has(key) || this.failedDepartures.has(key)
+    );
   }
   private readonly observed = new Map<string, { promise: Promise<void>; ready: boolean }>();
   constructor(
     private readonly store: Persistence,
     private readonly configured: ReadonlySet<string>,
     private readonly available: () => boolean,
-    private readonly maxEntries = 50000,
+    private readonly maxEntries: number,
+    private readonly onOverflow?: (appId: string) => void,
   ) {
     super();
   }
@@ -48,16 +75,16 @@ export class PersistentGroupRoutes extends GroupRoutes {
     return entry;
   }
   hasObserved(appId: string, groupId: string): boolean {
-    return this.touch(`${appId}\0${groupId}`) !== undefined;
+    return this.touch(routeKey(appId, groupId)) !== undefined;
   }
   hasLearned(appId: string, groupId: string): boolean {
-    return this.touch(`${appId}\0${groupId}`)?.ready === true;
+    return this.touch(routeKey(appId, groupId))?.ready === true;
   }
   async observe(appId: string, groupId: string): Promise<void> {
     this.assertAvailable();
     addressId(appId);
     addressId(groupId);
-    const key = `${appId}\0${groupId}`;
+    const key = routeKey(appId, groupId);
     const previous = this.touch(key);
     if (previous) return previous.promise;
     // Only successful writes are cached. Lookup/selection always consults persistence.
@@ -119,6 +146,8 @@ export class PersistentGroupRoutes extends GroupRoutes {
   }
   clear(): void {
     this.departures.clear();
+    this.failedDepartures.clear();
+    this.unavailable.clear();
     this.observed.clear();
   }
 }

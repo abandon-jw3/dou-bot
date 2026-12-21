@@ -5,10 +5,10 @@ import type {
   InjectionToken,
   UsersOnlyOptions,
 } from '../contracts.js';
-import { everyDense, keys } from './config-validation.js';
+import { everyDense, isOptionalHint, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 
-export type BuiltinGuard = Readonly<
+type BuiltinGuard = Readonly<
   { message: string | false } & (
     | { kind: 'scene'; scene: 'group' | 'private' }
     | { kind: 'users'; userIds: readonly string[]; scene?: 'group' | 'private'; groupId?: string }
@@ -23,11 +23,7 @@ export function isGroupRole(value: unknown): value is GroupRole {
 
 function hint(options: AccessOptions, fallback: string, allowed = ['message']): string | false {
   keys(options, allowed, 'access options');
-  if (
-    options.message !== undefined &&
-    options.message !== false &&
-    (typeof options.message !== 'string' || !options.message.trim())
-  )
+  if (!isOptionalHint(options.message))
     throw new FrameworkError('CONFIG', 'Invalid access options');
   return options.message ?? fallback;
 }
@@ -63,8 +59,12 @@ export function usersGuard(userIds: readonly string[], options: UsersOnlyOptions
   });
 }
 
-export function rolesGuard(roles: readonly GroupRole[], options: AccessOptions = {}): BuiltinGuard {
-  const message = hint(options, '此操作仅限群内指定角色，当前身份不符合要求或无法确认。');
+export function rolesGuard(
+  roles: readonly GroupRole[],
+  options: AccessOptions = {},
+  fallback = '此操作仅限群内指定角色，当前身份不符合要求或无法确认。',
+): BuiltinGuard {
+  const message = hint(options, fallback);
   if (!roles.length || !roles.every(isGroupRole))
     throw new FrameworkError('CONFIG', 'GroupRoles requires member, admin or owner');
   return Object.freeze({ kind: 'roles', roles: Object.freeze([...new Set(roles)]), message });

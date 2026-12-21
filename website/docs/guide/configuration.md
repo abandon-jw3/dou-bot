@@ -99,9 +99,9 @@
 
 | outbound 字段 | 默认值   |
 | ------------- | -------- |
-| concurrency   | 8        |
-| queueCapacity | 1000     |
-| queueMaxBytes | 16777216 |
+| concurrency   | 64       |
+| queueCapacity | 2000     |
+| queueMaxBytes | 67108864 |
 
 - 所有账号共用预算；发送图片的上传和发送占同一个名额。
 - Token 和协议确认走独立控制通道；增大出站并发不能绕过 QQ 频控。

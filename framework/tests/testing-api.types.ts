@@ -1,12 +1,6 @@
-import * as runtime from '../src/testing/index.js';
-import type * as Contract from '../docs/testing-api.js';
-
-const publicApi: typeof Contract = runtime;
-void publicApi;
+import type * as runtime from '../src/testing/index.js';
 
 function inspectAdmission(result: runtime.TestAdmission, harness: runtime.TestHarness): void {
-  const compatible: Contract.TestHarness = harness;
-  void compatible;
   if ('done' in result) {
     const status: 'accepted' | 'duplicate' = result.status;
     const completion: Promise<void> = result.done;

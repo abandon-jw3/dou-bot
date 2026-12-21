@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ErrorReporter } from '../src/core/logging.js';
 import { QQApiError } from '../src/core/errors.js';
 import { FakeClock } from './fake-clock.js';
+import { silentLogger } from './helpers.js';
 
 await test('errors and nested logger fields are redacted before reaching user hooks', async () => {
   const clock = new FakeClock();
@@ -93,7 +94,7 @@ await test('closing the error reporter cancels its timer and drops waiting callb
       return new Promise(() => {});
     },
     20000,
-    { debug() {}, info() {}, warn() {}, error() {} },
+    silentLogger,
     clock,
   );
   reporter.report(new Error('first'), { phase: 'command', appId: 'fixture-app' });
@@ -138,7 +139,7 @@ await test('uninspectable thrown values remain reportable and error names or str
       errors.push(error);
     },
     20,
-    { debug() {}, info() {}, warn() {}, error() {} },
+    silentLogger,
     clock,
   );
   const context = { phase: 'command' as const, appId: 'fixture-app' };
@@ -277,5 +278,41 @@ await test('safeError preserves redacted stack traces and nested causes without 
   assert.equal(errors[0]!.cause.message, 'db failure [redacted]');
   assert.equal(JSON.stringify(logged).includes('fixture-secret'), false);
   assert.ok(logged[0]?.cause);
+  reporter.close();
+});
+
+await test('aggregate causes retain bounded, sanitized children and bigint fields remain serializable', async (t) => {
+  const output: string[] = [];
+  const captured: Error[] = [];
+  t.mock.method(process.stderr, 'write', (line: string) => {
+    output.push(line);
+    return true;
+  });
+  const clock = new FakeClock();
+  const reporter = new ErrorReporter(
+    () => ['example', 'example-long-marker'],
+    (e) => {
+      captured.push(e);
+    },
+    1000,
+    undefined,
+    clock,
+  );
+  reporter.logger.info('value', { counter: 42n });
+  const failure = new AggregateError(
+    Array.from({ length: 25 }, () => new Error('child example-long-marker')),
+  );
+  reporter.report(new Error('bootstrap', { cause: failure }), { phase: 'bootstrap' });
+  reporter.report(failure, { phase: 'shutdown' });
+  await clock.flush();
+  assert.equal(output.length, 3);
+  assert.ok(output[2]?.includes('child [redacted]'));
+  assert.match(output[0]!, /"counter":"42"/);
+  assert.ok(output[1]?.includes('child [redacted]'));
+  assert.ok(!output.join('').includes('long-marker'));
+  const cause = captured[0]?.cause;
+  assert.ok(cause instanceof AggregateError);
+  assert.equal(cause.errors.length, 20);
+  assert.equal((cause.errors[0] as Error).message, 'child [redacted]');
   reporter.close();
 });

@@ -10,7 +10,6 @@ import {
   Controller,
   Cooldown,
   Ctx,
-  FrameworkError,
   Group,
   GroupId,
   GroupOnly,
@@ -39,7 +38,6 @@ import type {
   GuardContext,
   GuardResult,
   MessageContext,
-  QQDispatch,
   QQEventContext,
   Type,
   UserInfo,
@@ -47,59 +45,26 @@ import type {
 import { createTestApplication } from '../src/testing/index.js';
 import type { TestOptions } from '../src/testing/index.js';
 import { normalize } from '../src/qq/normalize.js';
+import { buttonClickEvent, configError, messageEvent, openTestApp } from './helpers.js';
 
-let next = 0;
-function message(
-  content = '/identity',
-  scene = 'group',
-  extra: Record<string, unknown> = {},
-): QQDispatch {
-  return {
-    op: 0,
-    t:
-      scene === 'private'
-        ? 'C2C_MESSAGE_CREATE'
-        : scene === 'mentioned'
-          ? 'GROUP_AT_MESSAGE_CREATE'
-          : 'GROUP_MESSAGE_CREATE',
-    d: {
-      id: `identity-message-${++next}`,
-      content,
-      ...(scene === 'private'
-        ? { author: { user_openid: 'user' } }
-        : {
-            group_openid: 'group',
-            author: { member_openid: 'user' },
-          }),
-      ...extra,
-    },
-  };
-}
-function click(scene = 'group', extra: Record<string, unknown> = {}): QQDispatch {
-  return {
-    op: 0,
-    t: 'INTERACTION_CREATE',
-    d: {
-      id: `identity-button-${++next}`,
-      chat_type: scene === 'group' ? 1 : 2,
-      ...(scene === 'group'
-        ? { group_openid: 'group', group_member_openid: 'user' }
-        : { user_openid: 'user' }),
-      data: { resolved: { button_id: 'identity', button_data: 'value', user_id: 'fallback' } },
-      ...extra,
-    },
-  };
-}
+const message = (content = '/identity', scene = 'group', extra: Record<string, unknown> = {}) =>
+  messageEvent(content, {
+    scene: scene === 'private' ? 'private' : 'group',
+    at: scene === 'mentioned',
+    extra,
+  });
+const click = (scene = 'group', extra: Record<string, unknown> = {}) =>
+  buttonClickEvent({
+    scene: scene === 'group' ? 'group' : 'private',
+    buttonId: 'identity',
+    buttonData: 'value',
+    resolved: { user_id: 'fallback' },
+    extra,
+  });
 async function open(t: TestContext, controller: Type, options: TestOptions = {}) {
   @Module({ imports: [HelpModule], controllers: [controller] })
   class Root {}
-  const harness = await createTestApplication(Root, options);
-  t.after(() => harness.app.close());
-  await harness.app.start();
-  return harness;
-}
-function configError(error: unknown): boolean {
-  return error instanceof FrameworkError && error.code === 'CONFIG';
+  return openTestApp(t, Root, options);
 }
 
 await test('identity decorators inject current private/group/mentioned senders and all recognized roles', async (t) => {

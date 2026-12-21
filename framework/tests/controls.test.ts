@@ -23,39 +23,30 @@ import type {
   CooldownOptions,
   GuardContext,
   GuardResult,
-  QQDispatch,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { CooldownStore } from '../src/core/cooldown.js';
-import { resolveOptions, until } from './helpers.js';
+import {
+  buttonClickEvent,
+  messageEvent,
+  nextFixtureId,
+  noopTransport,
+  resolveOptions,
+  silentLogger,
+  until,
+} from './helpers.js';
 import { FakeClock } from './fake-clock.js';
 
-let next = 0;
-function message(content: string, user = 'user', group?: string): QQDispatch {
-  const id = `controls-${++next}`;
-  return group === undefined
-    ? { op: 0, t: 'C2C_MESSAGE_CREATE', d: { id, author: { user_openid: user }, content } }
-    : {
-        op: 0,
-        t: 'GROUP_MESSAGE_CREATE',
-        d: { id, group_openid: group, author: { member_openid: user }, content },
-      };
-}
-function buttonEvent(buttonId = 'choose', user = 'user'): QQDispatch {
-  return {
-    op: 0,
-    t: 'INTERACTION_CREATE',
-    id: `event-${++next}`,
-    d: {
-      id: `interaction-${next}`,
-      chat_type: 1,
-      group_openid: 'group',
-      group_member_openid: user,
-      data: { resolved: { button_id: buttonId, button_data: '北京' } },
-    },
-  };
-}
+const message = (content: string, user = 'user', group?: string) =>
+  messageEvent(content, { scene: group === undefined ? 'private' : 'group', user, group });
+const buttonEvent = () =>
+  buttonClickEvent({
+    eventId: nextFixtureId('event'),
+    id: nextFixtureId('interaction'),
+    buttonId: 'choose',
+    buttonData: '北京',
+  });
 
 await test('class and method guards resolve injected providers and run in declaration order before argument parsing', async (t) => {
   const calls: string[] = [];
@@ -642,13 +633,13 @@ await test('shutdown cancels a stuck async guard and a late allow cannot run a h
       appId: 'fixture',
       secret: 'fixture',
       execution: { shutdownTimeoutMs: 50 },
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
     },
     {
       clock,
       fetch: () =>
         Promise.resolve(Response.json({ access_token: 'fixture-token', expires_in: 7200 })),
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
     },
   );
   await app.start();
@@ -743,13 +734,13 @@ await test('normal application close clears active cooldown timers and expiry al
     {
       appId: 'fixture',
       secret: 'fixture',
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
     },
     {
       clock,
       fetch: () =>
         Promise.resolve(Response.json({ access_token: 'fixture-token', expires_in: 7200 })),
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
     },
   );
   await app.start();

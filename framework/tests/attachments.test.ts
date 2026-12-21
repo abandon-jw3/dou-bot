@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import {
   Arg,
@@ -30,50 +29,27 @@ import type {
   CanActivate,
   GuardResult,
   MessageContext,
-  QQDispatch,
-  Type,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
-import type { TestOptions } from '../src/testing/index.js';
+import {
+  attachmentPayload as file,
+  configError as configurationError,
+  messageEvent,
+  openTestApp as open,
+} from './helpers.js';
 
-let next = 0;
-function file(filename: string, contentType?: string, extra: Record<string, unknown> = {}) {
-  return {
-    url: `https://example.invalid/${filename}`,
-    filename,
-    ...(contentType === undefined ? {} : { content_type: contentType }),
-    ...extra,
-  };
-}
-function message(
+const message = (
   content: string,
   attachments: unknown = [],
   eventName = 'C2C_MESSAGE_CREATE',
   extra: Record<string, unknown> = {},
-): QQDispatch {
-  return {
-    op: 0,
-    t: eventName,
-    d: {
-      id: `attachments-${++next}`,
-      content,
-      ...(eventName === 'C2C_MESSAGE_CREATE'
-        ? { author: { user_openid: 'user' } }
-        : { group_openid: 'group', author: { member_openid: 'user' } }),
-      ...(attachments === undefined ? {} : { attachments }),
-      ...extra,
-    },
-  };
-}
-async function open(t: TestContext, root: Type, options: TestOptions = {}) {
-  const harness = await createTestApplication(root, options);
-  t.after(() => harness.app.close());
-  await harness.app.start();
-  return harness;
-}
-function configurationError(error: unknown): boolean {
-  return error instanceof FrameworkError && error.code === 'CONFIG';
-}
+) =>
+  messageEvent(content, {
+    scene: eventName === 'C2C_MESSAGE_CREATE' ? 'private' : 'group',
+    at: eventName === 'GROUP_AT_MESSAGE_CREATE',
+    attachments,
+    extra,
+  });
 const names = (files: readonly Attachment[]) => files.map((entry) => entry.filename);
 function selected(files: readonly Attachment[], kind: AttachmentKind): readonly Attachment[] {
   const result = selectAttachments(files, { kind });

@@ -91,11 +91,11 @@ CREATE TABLE bot_profiles (
 
 ## 框架库 v3 迁移
 
-2.5.1 的 `migrateDatabase()` 将空库、v1 和 v2 显式升级到 v3，可重复执行。PostgreSQL 使用事务和迁移锁，运行时不会迁移。SQLite 默认自动迁移，关闭 `autoMigrate` 后与 PostgreSQL 一样检查版本。v2 只允许关闭统一身份后启动，v1、未知版本及缺列的 v3 均拒绝启动。
+2.6.0 的 `migrateDatabase()` 将空库、v1 和 v2 显式升级到 v3，可重复执行。PostgreSQL 使用事务和迁移锁，运行时不会迁移。SQLite 默认自动迁移，关闭 `autoMigrate` 后与 PostgreSQL 一样检查版本。v2 只允许关闭统一身份后启动，v1、未知版本及缺列的 v3 均拒绝启动。
 
 升级前备份数据库和账号配置。v3 在 `bots` 登记域，以 `users`、`user_addresses`、`groups` 及扩展的 `group_addresses` 保存长期映射。原路由和 `group_bindings` 继续有效，单独观察群成员不会产生可发送路由。`group_members` 增加名片、更新时间和退群时间。旧 username 仅用于对应群。退群后清空展示资料，按 TTL 清理防止乱序的记录。
 
-回退应用行为时用 2.5.1 关闭 `identity.enabled` 并保留 v3。旧 2.4.0 只接受 v2。需要回退库时先保留升级后写入，单独验证备份，再由运维决定恢复方案。
+回退应用行为时用 2.6.0 关闭 `identity.enabled` 并保留 v3。旧 2.4.0 只接受 v2。需要回退库时先保留升级后写入，单独验证备份，再由运维决定恢复方案。
 
 ### 发言、退群与显示名
 

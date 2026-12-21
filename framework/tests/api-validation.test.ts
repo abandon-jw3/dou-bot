@@ -2,22 +2,21 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { FrameworkError, Module, button, keyboard, markdown } from '../src/index.js';
 import type { MessageInput, QQMessagePayload, QQUploadImagePayload } from '../src/index.js';
-import { createTestApplication, type TestOptions, type TestRequest } from '../src/testing/index.js';
+import type { TestOptions, TestRequest } from '../src/testing/index.js';
+import { openTestApp } from './helpers.js';
 
 @Module({})
 class Root {}
 
 async function startBot(t: TestContext, options: TestOptions = {}) {
   const requests: TestRequest[] = [];
-  const { app, messages } = await createTestApplication(Root, {
+  const { app, messages } = await openTestApp(t, Root, {
     ...options,
     respond(request) {
       requests.push(request);
       return options.respond?.(request);
     },
   });
-  t.after(() => app.close());
-  await app.start();
   requests.length = 0; // Only count requests after initial authentication.
   return { client: app.client, messages, requests };
 }

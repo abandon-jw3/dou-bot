@@ -5,7 +5,6 @@ import {
   Controller,
   Ctx,
   GroupManagersOnly,
-  GroupOnly,
   Injectable,
   Module,
   Rest,
@@ -32,7 +31,6 @@ class ProfileController {
   }
 
   @Command('mute')
-  @GroupOnly()
   @GroupManagersOnly()
   async mute(
     @Ctx() ctx: GroupMessageContext,

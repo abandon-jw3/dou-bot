@@ -21,6 +21,7 @@ import type {
 } from '../src/index.js';
 import { encodeKeyboard } from '../src/message/index.js';
 import { createTestApplication } from '../src/testing/index.js';
+import { contractError } from './helpers.js';
 
 @Module({})
 class EmptyModule {}
@@ -124,9 +125,6 @@ await test('keyboard and raw QQApi reject >5 rows, invalid schemes, non-callback
   t.after(() => bot.app.close());
   await bot.app.start();
   requests = 0;
-
-  const contractError = (error: unknown) =>
-    error instanceof FrameworkError && error.code === 'HANDLER_CONTRACT';
 
   // >5 rows rejected in both flat default (6 buttons -> 6 rows) and explicit 6 rows.
   const sixButtons = Array.from({ length: 6 }, (_, i) => button.callback(`b-${i}`, `B${i}`));

@@ -12,6 +12,7 @@ import {
 import type { DatabaseOptions, UserInfo, GroupInfo } from '../src/index.js';
 import { Application } from '../src/core/application.js';
 import { createFixtures } from '../src/testing/fixtures.js';
+import { noopTransport, silentLogger } from './helpers.js';
 
 export async function identityDatabase(database: DatabaseOptions) {
   const bots = Array.from({ length: 9 }, (_, i) => ({ appId: 'a' + i, secret: 'fixture' }));
@@ -32,11 +33,11 @@ export async function identityDatabase(database: DatabaseOptions) {
         database,
         bots: bots.slice(0, count),
         identity: { enabled: true, domain },
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        logger: silentLogger,
       },
       {
         fetch: createFixtures({}).fetcher,
-        transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+        transport: noopTransport,
       },
     );
     try {
@@ -86,6 +87,26 @@ export async function identityDatabase(database: DatabaseOptions) {
     assert.equal((await ids.getUserAddresses(user.identityId)).length, 9);
     assert.equal((await ids.getGroupAddresses(group.identityId)).length, 9);
     await app.get(GroupRoutes).bind(target);
+    const local = { ...target, groupId: 'local' };
+    for (const [at, card] of [
+      [10, 'first'],
+      [20, 'second'],
+      [30, ''],
+    ] as const) {
+      await emit(0, 'GROUP_MESSAGE_CREATE', {
+        group_openid: local.groupId,
+        content: 'local',
+        timestamp: start + at,
+        author: {
+          member_openid: 'local-member',
+          member_nickname: card,
+          ...(at === 10 ? { username: 'Local' } : {}),
+        },
+      });
+      const member = await app.get(GroupMembers).get(local, 'local-member');
+      assert.equal(member?.username, 'Local');
+      assert.equal(member.displayName, card || 'Local');
+    }
     ids.invalidateGroupActivity(target);
     await emit(0, 'GROUP_MESSAGE_CREATE', {
       timestamp: start + 100,

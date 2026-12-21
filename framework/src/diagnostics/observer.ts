@@ -11,7 +11,7 @@ import type {
 } from './contracts.js';
 import type { Clock, Timer } from '../core/clock.js';
 import { errorOf, FrameworkError } from '../core/errors.js';
-import { integer, keys } from '../core/config-validation.js';
+import { boolean, integer, keys } from '../core/config-validation.js';
 import { bounded } from '../core/utils.js';
 
 const upperBounds = Object.freeze([
@@ -42,15 +42,13 @@ export function diagnosticsSettings(input: DiagnosticsOptions = {}) {
     ],
     'diagnostics',
   );
-  if (input.enabled !== undefined && typeof input.enabled !== 'boolean')
-    throw new FrameworkError('CONFIG', 'diagnostics.enabled must be boolean');
   const rate = input.traceSampleRate ?? 0;
   if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 1)
     throw new FrameworkError('CONFIG', 'diagnostics.traceSampleRate must be in [0, 1]');
   if (input.onSpans !== undefined && typeof input.onSpans !== 'function')
     throw new FrameworkError('CONFIG', 'diagnostics.onSpans must be callable');
   return Object.freeze({
-    enabled: input.enabled ?? false,
+    enabled: boolean(input.enabled, false, 'diagnostics.enabled'),
     traceSampleRate: rate,
     maxSeries: integer(input.maxSeries, 2048, 'diagnostics.maxSeries', 1, 65536),
     maxActiveSpans: integer(input.maxActiveSpans, 4096, 'diagnostics.maxActiveSpans', 1, 65536),
@@ -60,7 +58,7 @@ export function diagnosticsSettings(input: DiagnosticsOptions = {}) {
     exportTimeoutMs: integer(input.exportTimeoutMs, 1000, 'diagnostics.exportTimeoutMs'),
   });
 }
-export type DiagnosticsSettings = ReturnType<typeof diagnosticsSettings>;
+type DiagnosticsSettings = ReturnType<typeof diagnosticsSettings>;
 
 /** Internal correlation is explicitly passed or associated with framework-owned signals. */
 export interface ObservationContext {
@@ -81,10 +79,6 @@ interface Series {
   buckets: number[];
   active: Set<Observation>;
 }
-type Operations = Map<ObservationContext['operation'], Series>;
-type Components = Map<ObservationContext['component'], Operations>;
-type Handlers = Map<ObservationContext['handler'], Components>;
-type Accounts = Map<ObservationContext['appId'], Handlers>;
 interface SignalWatch {
   spans: Set<Observation>;
   abort: () => void;
@@ -155,8 +149,8 @@ export class Diagnostics {
   readonly reader: DiagnosticsReader;
   private exporter: DiagnosticsOptions['onSpans'];
   private readonly series: Series[] = [];
-  // Prefix maps are created only for admitted series: bounded by maxSeries, never by events.
-  private readonly seriesIndex = new Map<DiagnosticsStage, Accounts>();
+  // Entries are created only for admitted series: bounded by maxSeries, never by events.
+  private readonly seriesIndex = new Map<string, Series>();
   private readonly active = new Set<Observation>();
   private readonly contexts = new WeakMap<AbortSignal, ObservationContext>();
   private readonly watches = new WeakMap<AbortSignal, SignalWatch>();
@@ -176,7 +170,7 @@ export class Diagnostics {
   private droppedSpans = 0;
   private exportFailures = 0;
   constructor(
-    readonly settings: DiagnosticsSettings,
+    private readonly settings: DiagnosticsSettings,
     readonly clock: Clock,
     private readonly random: () => number = Math.random,
     private readonly accounts?: ReadonlySet<string>,
@@ -233,11 +227,14 @@ export class Diagnostics {
       if (context.traceId) this.droppedSpans++;
       return;
     }
-    let accounts = this.seriesIndex.get(stage);
-    let handlers = accounts?.get(context.appId);
-    let components = handlers?.get(context.handler);
-    let operations = components?.get(context.component);
-    let series = operations?.get(context.operation);
+    const seriesKey = JSON.stringify([
+      stage,
+      context.appId,
+      context.handler,
+      context.component,
+      context.operation,
+    ]);
+    let series = this.seriesIndex.get(seriesKey);
     if (!series) {
       if (this.series.length >= this.settings.maxSeries) {
         this.droppedMeasurements++;
@@ -260,24 +257,7 @@ export class Diagnostics {
         active: new Set(),
       };
       this.series.push(series);
-      if (!accounts)
-        this.seriesIndex.set(stage, (accounts = new Map<ObservationContext['appId'], Handlers>()));
-      if (!handlers)
-        accounts.set(
-          context.appId,
-          (handlers = new Map<ObservationContext['handler'], Components>()),
-        );
-      if (!components)
-        handlers.set(
-          context.handler,
-          (components = new Map<ObservationContext['component'], Operations>()),
-        );
-      if (!operations)
-        components.set(
-          context.component,
-          (operations = new Map<ObservationContext['operation'], Series>()),
-        );
-      operations.set(context.operation, series);
+      this.seriesIndex.set(seriesKey, series);
     }
     const span = new Observation(this, series, context, signal);
     this.active.add(span);
@@ -393,10 +373,7 @@ export class Diagnostics {
       return;
     this.timer = this.clock.timeout(() => {
       this.timer = undefined;
-      this.flush().catch(() => {
-        this.exportFailures++;
-        this.exportDisabled = true;
-      });
+      this.flush().catch(() => {});
     }, this.settings.exportIntervalMs);
     this.timer.unref();
   }

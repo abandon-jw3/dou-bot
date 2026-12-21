@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import {
   Arg,
@@ -38,43 +37,29 @@ import type {
   UserInfo,
 } from '../src/index.js';
 import { createTestApplication } from '../src/testing/index.js';
-import type { TestOptions } from '../src/testing/index.js';
-import { until } from './helpers.js';
+import {
+  attachmentPayload as file,
+  configError as config,
+  messageEvent,
+  noopTransport,
+  openTestApp as open,
+  silentLogger,
+  until,
+} from './helpers.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 
-let next = 0;
-const file = (filename?: string, content_type?: string) => ({
-  url: 'https://example.invalid/upload.docx',
-  ...(filename === undefined ? {} : { filename }),
-  ...(content_type === undefined ? {} : { content_type }),
-});
-function message(
+const message = (
   attachments: unknown[] = [],
   content = '',
   group = false,
   role = 'member',
-): QQDispatch {
-  return {
-    op: 0,
-    t: group ? 'GROUP_MESSAGE_CREATE' : 'C2C_MESSAGE_CREATE',
-    d: {
-      id: `route-${++next}`,
-      content,
-      attachments,
-      ...(group
-        ? { group_openid: 'group', author: { member_openid: 'user', member_role: role } }
-        : { author: { user_openid: 'user' } }),
-    },
-  };
-}
-async function open(t: TestContext, root: Type, options: TestOptions = {}) {
-  const harness = await createTestApplication(root, options);
-  t.after(() => harness.app.close());
-  await harness.app.start();
-  return harness;
-}
-const config = (error: unknown) => error instanceof FrameworkError && error.code === 'CONFIG';
+): QQDispatch =>
+  messageEvent(content, {
+    scene: group ? 'group' : 'private',
+    attachments,
+    ...(group ? { role } : {}),
+  });
 
 await test('attachment filters AND on one item; parameters select matches while context retains all', async (t) => {
   const calls: string[][] = [];
@@ -653,14 +638,14 @@ async function timed(root: Type) {
       secret: 'offline-only',
       transport: { type: 'ws' },
       execution: { concurrency: 1, shutdownTimeoutMs: 20 },
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      logger: silentLogger,
       onError: (error) => {
         errors.push(error);
       },
     },
     {
       clock,
-      transport: () => ({ start: () => Promise.resolve(), stop: () => Promise.resolve() }),
+      transport: noopTransport,
       fetch: (input, init) => {
         const path = new URL(
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,

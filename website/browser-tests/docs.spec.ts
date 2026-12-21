@@ -1,6 +1,4 @@
 import { test, expect, type Page } from '@playwright/test';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 async function waitForClient(page: Page): Promise<void> {
   // VitePress 在异步加载首个页面后才挂载 Vue；load 事件并不保证按钮已绑定事件。
@@ -11,12 +9,24 @@ async function waitForClient(page: Page): Promise<void> {
   });
 }
 
-test('首页、快速开始、主题切换与手机导航', async ({ page, isMobile }) => {
+function collectErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
+  return errors;
+}
+
+async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(overflow).toBe(false);
+}
+
+test('首页、快速开始、主题切换与手机导航', async ({ page, isMobile }) => {
+  const errors = collectErrors(page);
   await page.goto('./');
   await waitForClient(page);
   await expect(page).toHaveTitle(/dou-bot/);
@@ -40,10 +50,7 @@ test('首页、快速开始、主题切换与手机导航', async ({ page, isMob
   await expect
     .poll(async () => (await page.locator('html').getAttribute('class')) ?? '')
     .not.toBe(initial);
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > window.innerWidth + 1,
-  );
-  expect(overflow).toBe(false);
+  await expectNoHorizontalOverflow(page);
   expect(errors).toEqual([]);
 });
 
@@ -72,12 +79,8 @@ for (const query of [
   });
 }
 
-test('附件和身份指南可以进入可运行示例', async ({ page }, info) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
-  });
+test('附件和身份指南可以进入可运行示例', async ({ page }) => {
+  const errors = collectErrors(page);
   await page.goto('guide/attachments.html');
   await waitForClient(page);
   await expect(page.locator('h1')).toHaveText('接收图片与文件');
@@ -86,18 +89,12 @@ test('附件和身份指南可以进入可运行示例', async ({ page }, info) 
   await page.waitForLoadState('networkidle');
   await expect(page.locator('h1')).toBeInViewport();
   await expect(page.locator('.vp-doc')).toContainText('@OnAttachment');
-  await page.screenshot({
-    path: join(tmpdir(), `dou-bot-source-attachments-${info.project.name}.png`),
-    animations: 'disabled',
-  });
   await page.goto('guide/identity.html');
   await waitForClient(page);
   await page.getByRole('link', { name: '运行身份与按钮示例', exact: true }).click();
   await expect(page).toHaveURL(/examples\/identity/);
   await expect(page.locator('.vp-doc')).toContainText('@UserId');
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
-  ).toBe(false);
+  await expectNoHorizontalOverflow(page);
   expect(errors).toEqual([]);
 });
 
@@ -117,13 +114,11 @@ test('深层页面直接刷新、页内目录与代码复制', async ({ page, co
   await code.locator('button.copy').click({ force: true });
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('dou-bot@2.5.1');
+    .toContain('dou-bot@2.6.0');
   await page.goto('guide/guards.html#模块统一配置');
   await waitForClient(page);
   await expect(page.locator('#模块统一配置')).toBeInViewport();
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
-  ).toBe(false);
+  await expectNoHorizontalOverflow(page);
   await page.goto('guide/project.html');
   await waitForClient(page);
   await expect(page.getByRole('link', { name: '完整 hello 示例', exact: true })).toHaveAttribute(
@@ -132,9 +127,8 @@ test('深层页面直接刷新、页内目录与代码复制', async ({ page, co
   );
 });
 
-test('上下文与容量指南使用当前公开 API', async ({ page }, info) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+test('上下文与容量指南使用当前公开 API', async ({ page }) => {
+  const errors = collectErrors(page);
   await page.goto('guide/context.html');
   await waitForClient(page);
   await expect(page.locator('h1')).toHaveText('上下文中间件');
@@ -145,20 +139,14 @@ test('上下文与容量指南使用当前公开 API', async ({ page }, info) =>
   await waitForClient(page);
   await expect(page.locator('h1')).toHaveText('容量与运行监测');
   await expect(page.locator('.vp-doc')).toContainText('snapshot.inbound');
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
-  ).toBe(false);
-  await page.screenshot({
-    path: join(tmpdir(), `dou-bot-source-capacity-${info.project.name}.png`),
-    animations: 'disabled',
-  });
+  await expectNoHorizontalOverflow(page);
   expect(errors).toEqual([]);
 });
 
 test('新版本导航、多机器人、数据库和诊断索引', async ({ page, isMobile }) => {
   await page.goto('./');
   await waitForClient(page);
-  await expect(page.locator('.vp-doc')).toContainText('2.5.1');
+  await expect(page.locator('.vp-doc')).toContainText('2.6.0');
   await page.goto('guide/multi-bot.html');
   await waitForClient(page);
   await expect(page.locator('h1')).toHaveText('多机器人与主动发送');
@@ -180,8 +168,6 @@ test('新版本导航、多机器人、数据库和诊断索引', async ({ page,
   await expect(page.locator('.vp-doc')).toContainText('p95UpperMs');
   await page.getByRole('link', { name: '类型索引', exact: true }).click();
   await expect(page.locator('#root-DiagnosticsOptions')).toBeInViewport();
-  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.6.0-rc.3');
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
-  ).toBe(false);
+  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.6.0');
+  await expectNoHorizontalOverflow(page);
 });

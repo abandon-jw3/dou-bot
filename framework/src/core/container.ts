@@ -14,7 +14,7 @@ import {
   readModuleMiddlewares,
 } from './metadata.js';
 import type { GuardDeclaration } from './access.js';
-import { bounded, callable, isObject, isType, throwIfAborted, tokenName } from './utils.js';
+import { bounded, callable, isObject, isType, tokenName } from './utils.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
 
@@ -112,6 +112,31 @@ export class Container {
     private readonly clock: Clock = systemClock,
     extraProviders: readonly Provider[] = [],
   ) {
+    const registerProviders = (
+      providers: readonly Provider[],
+      target: Map<InjectionToken, Binding>,
+      owner: ModuleNode,
+      invalidMessage: string,
+      duplicateMessage: (token: InjectionToken) => string,
+    ) => {
+      for (const provider of providers) {
+        const { token, recipe } = recipeOf(provider);
+        if (!(typeof token === 'string' || typeof token === 'symbol' || isType(token)))
+          throw new FrameworkError('DEPENDENCY', invalidMessage);
+        if (builtinValues.has(token) || target.has(token))
+          throw new FrameworkError('DEPENDENCY', duplicateMessage(token));
+        target.set(token, {
+          token,
+          owner,
+          recipe,
+          dependencies: [],
+          ready: false,
+          value: undefined,
+          controller: false,
+        });
+        if (recipe.kind === 'value' && isObject(recipe.value)) this.external.add(recipe.value);
+      }
+    };
     const modulePath: Type[] = [];
     const visit = (type: Type): ModuleNode => {
       if (!isType(type)) throw new FrameworkError('DEPENDENCY', 'Module imports must be classes');
@@ -135,26 +160,13 @@ export class Container {
       modulePath.push(type);
       node.imports = [...new Set(metadata.imports ?? [])].map(visit);
       modulePath.pop();
-      for (const provider of metadata.providers ?? []) {
-        const { token, recipe } = recipeOf(provider);
-        if (!(typeof token === 'string' || typeof token === 'symbol' || isType(token)))
-          throw new FrameworkError('DEPENDENCY', `Invalid token in ${type.name}`);
-        if (builtinValues.has(token) || node.bindings.has(token))
-          throw new FrameworkError(
-            'DEPENDENCY',
-            `Duplicate or reserved provider ${tokenName(token)} in ${type.name}`,
-          );
-        node.bindings.set(token, {
-          token,
-          owner: node,
-          recipe,
-          dependencies: [],
-          ready: false,
-          value: undefined,
-          controller: false,
-        });
-        if (recipe.kind === 'value' && isObject(recipe.value)) this.external.add(recipe.value);
-      }
+      registerProviders(
+        metadata.providers ?? [],
+        node.bindings,
+        node,
+        `Invalid token in ${type.name}`,
+        (token) => `Duplicate or reserved provider ${tokenName(token)} in ${type.name}`,
+      );
       for (const controller of metadata.controllers ?? []) {
         if (!isType(controller) || !isController(controller))
           throw new FrameworkError('DEPENDENCY', `Invalid controller in ${type.name}`);
@@ -186,26 +198,13 @@ export class Container {
         value,
         controller: false,
       });
-    for (const provider of extraProviders) {
-      const { token, recipe } = recipeOf(provider);
-      if (!(typeof token === 'string' || typeof token === 'symbol' || isType(token)))
-        throw new FrameworkError('DEPENDENCY', 'Invalid application provider token');
-      if (builtinValues.has(token) || this.appBindings.has(token))
-        throw new FrameworkError(
-          'DEPENDENCY',
-          `Duplicate or reserved application provider ${tokenName(token)}`,
-        );
-      this.appBindings.set(token, {
-        token,
-        owner: this.root,
-        recipe,
-        dependencies: [],
-        ready: false,
-        value: undefined,
-        controller: false,
-      });
-      if (recipe.kind === 'value' && isObject(recipe.value)) this.external.add(recipe.value);
-    }
+    registerProviders(
+      extraProviders,
+      this.appBindings,
+      this.root,
+      'Invalid application provider token',
+      (token) => `Duplicate or reserved application provider ${tokenName(token)}`,
+    );
     const resolveDependencies = (binding: Binding, scope: ModuleNode) => {
       const tokens =
         binding.recipe.kind === 'class'
@@ -259,25 +258,31 @@ export class Container {
     return this.root.type;
   }
 
-  private find(token: InjectionToken, node: ModuleNode): Binding {
-    const ownBinding = node.bindings.get(token);
-    if (ownBinding) return ownBinding;
+  private findExported(
+    sources: readonly ModuleNode[],
+    token: InjectionToken,
+    node: ModuleNode,
+  ): Binding | undefined {
     const candidates = new Set<Binding>();
-    for (const imported of node.imports) {
-      if (imported.metadata.exports?.includes(token)) candidates.add(this.find(token, imported));
+    for (const source of sources) {
+      if (source === node || !source.metadata.exports?.includes(token)) continue;
+      // Imports are already checked for cycles. Resolve only that tree here,
+      // and fall back to globals and application bindings once in find().
+      const binding =
+        source.bindings.get(token) ?? this.findExported(source.imports, token, source);
+      if (binding) candidates.add(binding);
     }
     if (candidates.size > 1)
       throw new FrameworkError('DEPENDENCY', `Ambiguous ${tokenName(token)} in ${node.type.name}`);
-    const candidate = candidates.values().next().value;
+    return candidates.values().next().value;
+  }
+
+  private find(token: InjectionToken, node: ModuleNode): Binding {
+    const ownBinding = node.bindings.get(token);
+    if (ownBinding) return ownBinding;
+    const candidate = this.findExported(node.imports, token, node);
     if (candidate) return candidate;
-    const globalCandidates = new Set<Binding>();
-    for (const globalModule of this.globals) {
-      if (globalModule !== node && globalModule.metadata.exports?.includes(token))
-        globalCandidates.add(this.find(token, globalModule));
-    }
-    if (globalCandidates.size > 1)
-      throw new FrameworkError('DEPENDENCY', `Ambiguous ${tokenName(token)} in ${node.type.name}`);
-    const globalCandidate = globalCandidates.values().next().value;
+    const globalCandidate = this.findExported(this.globals, token, node);
     if (globalCandidate) return globalCandidate;
     const appBinding = this.appBindings.get(token);
     if (appBinding) return appBinding;
@@ -350,16 +355,14 @@ export class Container {
     };
   }
 
-  moduleGuards(): { module: Type; guards: readonly GuardDeclaration[] }[] {
-    return [...this.modules.values()].map((node) => ({ module: node.type, guards: node.guards }));
-  }
-
-  moduleMiddlewares(): {
+  moduleControls(): {
     module: Type;
+    guards: readonly GuardDeclaration[];
     middlewares: readonly InjectionToken<ContextMiddleware>[];
   }[] {
     return [...this.modules.values()].map((node) => ({
       module: node.type,
+      guards: node.guards,
       middlewares: node.middlewares,
     }));
   }
@@ -391,29 +394,20 @@ export class Container {
     );
   }
 
-  async callInitHooks(signal: AbortSignal): Promise<void> {
-    for (const instance of this.managed) {
-      throwIfAborted(signal);
-      const hook: unknown = Reflect.get(instance, 'onModuleInit');
-      if (callable(hook)) await hook.call(instance, signal);
-      throwIfAborted(signal);
-    }
-  }
-
   async callApplicationHooks(
-    name: 'onApplicationReady' | 'onApplicationStopping',
+    name: 'onModuleInit' | 'onApplicationReady' | 'onApplicationStopping',
     signal: AbortSignal,
   ): Promise<void> {
     const instances = name === 'onApplicationStopping' ? [...this.managed].reverse() : this.managed;
     const failures: unknown[] = [];
     for (const instance of instances) {
       try {
-        throwIfAborted(signal);
+        signal.throwIfAborted();
         const hook: unknown = Reflect.get(instance, name);
         if (callable(hook)) await hook.call(instance, signal);
-        throwIfAborted(signal);
+        signal.throwIfAborted();
       } catch (error) {
-        if (name === 'onApplicationReady') throw error;
+        if (name !== 'onApplicationStopping') throw error;
         failures.push(error);
       }
     }

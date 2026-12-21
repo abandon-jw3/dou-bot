@@ -47,7 +47,7 @@ for (let i = 0; i < entries.length; i++) {
     count++;
   }
 }
-const options = JSON.parse(await readFile('.prettierrc.json', 'utf8'));
+const options = JSON.parse(await readFile(resolve(root, '../.prettierrc.json'), 'utf8'));
 const formatted = await format(body, { ...options, parser: 'markdown' });
 const target = 'docs/api/types.md';
 if (process.argv.includes('--check')) {

@@ -31,7 +31,6 @@ import type {
   CanActivate,
   MessageContext,
   OptionOptions,
-  QQDispatch,
   SlotOptions,
   Type,
 } from '../src/index.js';
@@ -39,32 +38,20 @@ import { createTestApplication } from '../src/testing/index.js';
 import type { TestOptions } from '../src/testing/index.js';
 import { CommandArguments } from '../src/core/arguments.js';
 import { tokenizeCommand } from '../src/core/parser.js';
+import { messageEvent, openTestApp } from './helpers.js';
 
-let next = 0;
-function message(content: string, group = false, withImage = false): QQDispatch {
-  return {
-    op: 0,
-    t: group ? 'GROUP_MESSAGE_CREATE' : 'C2C_MESSAGE_CREATE',
-    d: {
-      id: `slot-normalization-${++next}`,
-      content,
-      ...(group
-        ? { group_openid: 'group', author: { member_openid: 'user' } }
-        : { author: { user_openid: 'user' } }),
-      ...(withImage
-        ? { attachments: [{ content_type: 'image/png', url: 'https://example.test/image.png' }] }
-        : {}),
-    },
-  };
-}
+const message = (content: string, group = false, withImage = false) =>
+  messageEvent(content, {
+    scene: group ? 'group' : 'private',
+    ...(withImage
+      ? { attachments: [{ content_type: 'image/png', url: 'https://example.test/image.png' }] }
+      : {}),
+  });
 
 async function open(t: TestContext, controller: Type, options: TestOptions = {}) {
   @Module({ imports: [HelpModule], controllers: [controller] })
   class Root {}
-  const harness = await createTestApplication(Root, options);
-  t.after(() => harness.app.close());
-  await harness.app.start();
-  return harness;
+  return openTestApp(t, Root, options);
 }
 
 await test('Slot normalizes aliases selected by choices, match or their intersection in both scenes', async (t) => {

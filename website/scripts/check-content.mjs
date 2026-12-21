@@ -1,18 +1,19 @@
 import { readFile, readdir, access } from 'node:fs/promises';
-import { resolve, dirname, relative, isAbsolute } from 'node:path';
+import { resolve, dirname, relative, isAbsolute, sep } from 'node:path';
 import ts from 'typescript';
 
 const root = process.cwd(),
   docs = resolve(root, 'docs');
-async function walk(path) {
-  const result = [];
-  for (const item of await readdir(path, { withFileTypes: true })) {
-    if (item.name.startsWith('.')) continue;
-    const target = resolve(path, item.name);
-    if (item.isDirectory()) result.push(...(await walk(target)));
-    else result.push(target);
-  }
-  return result;
+async function walk(dir) {
+  return (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((item) => item.isFile())
+    .map((item) => resolve(item.parentPath, item.name))
+    .filter(
+      (target) =>
+        !relative(dir, target)
+          .split(sep)
+          .some((part) => part.startsWith('.')),
+    );
 }
 const pages = (await walk(docs)).filter((path) => path.endsWith('.md'));
 const required = [

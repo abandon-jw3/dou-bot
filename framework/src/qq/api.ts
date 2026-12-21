@@ -16,18 +16,19 @@ import type {
   SendResult,
 } from '../contracts.js';
 import type { ResolvedOptions } from '../core/config.js';
-import { FrameworkError, QQApiError } from '../core/errors.js';
+import { orderedSecrets } from '../core/logging.js';
+import { FrameworkError } from '../core/errors.js';
 import { everyDense, keys } from '../core/config-validation.js';
 import { bounded, hasControlCharacters, isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock } from '../core/clock.js';
 import type { TokenManager } from './token.js';
-import { decodeQQResponse, type HttpRuntime } from './http.js';
+import { decodeQQResponse, qqApiError, type HttpRuntime } from './http.js';
 import { lifetimeSeconds } from './lifetime.js';
 import { parseQQGroupInfo } from './group-info.js';
 import { parseQQGroupBotState } from './bot-state.js';
 import { parseQQGroupMuteState, validateSetGroupMemberMutesPayload } from './mute.js';
-import { assertKeyboardScene, linkUrl } from '../message/index.js';
+import { assertKeyboardScene, httpUrl, linkUrl } from '../message/index.js';
 
 function segment(value: string): string {
   if (
@@ -39,6 +40,10 @@ function segment(value: string): string {
   )
     throw new FrameworkError('CONFIG', 'Invalid QQ path identifier');
   return encodeURIComponent(value);
+}
+
+function scenePath(scene: 'group' | 'private', id: string, suffix: string): string {
+  return `/v2/${scene === 'group' ? 'groups' : 'users'}/${segment(id)}/${suffix}`;
 }
 
 function hasText(value: unknown): value is string {
@@ -166,7 +171,7 @@ function validateKeyboard(payload: unknown): void {
     }
   }
 }
-export function validateMessagePayload(payload: QQMessagePayload): void {
+function validateMessagePayload(payload: QQMessagePayload): void {
   if (!isRecord(payload) || ![0, 2, 7].includes(payload.msg_type))
     throw new FrameworkError('HANDLER_CONTRACT', 'Invalid QQ message type');
   const messageReference = payload.msg_id !== undefined;
@@ -303,25 +308,22 @@ export class HttpQQApi extends QQApi {
     if (failed) {
       if (response.status === 401 || code === 11244 || code === '11244')
         this.tokens.invalidate(token);
-      const message =
-        isRecord(data) && typeof data.message === 'string'
-          ? data.message
-          : `QQ HTTP ${response.status}`;
-      const sensitiveValues = [...this.tokens.sensitive(), token];
+      const sensitiveValues = orderedSecrets([...this.tokens.sensitive(), token]);
       const redact = (value: string) => {
         for (const sensitive of sensitiveValues)
           if (sensitive) value = value.split(sensitive).join('[redacted]');
         return value;
       };
-      throw new QQApiError(redact(message), {
-        method,
-        path,
-        httpStatus: response.status,
-        ...(typeof code === 'number' || typeof code === 'string'
-          ? { qqCode: typeof code === 'string' ? redact(code) : code }
-          : {}),
-        ...(traceId === undefined ? {} : { traceId: redact(traceId) }),
-      });
+      throw qqApiError(
+        { data, code, traceId },
+        {
+          method,
+          path,
+          httpStatus: response.status,
+          fallbackMessage: `QQ HTTP ${response.status}`,
+          redact,
+        },
+      );
     }
     if (!textResponse && (data === undefined || typeof data === 'string'))
       throw new FrameworkError('PROTOCOL', 'QQ endpoint returned non-JSON data');
@@ -367,7 +369,7 @@ export class HttpQQApi extends QQApi {
       return {
         status: 'pending-audit',
         auditId: data.audit_id,
-        ...(typeof data.id === 'string' ? { messageId: data.id } : {}),
+        ...(typeof data.id === 'string' && data.id ? { messageId: data.id } : {}),
         ...tracing,
         raw: data,
       };
@@ -382,36 +384,28 @@ export class HttpQQApi extends QQApi {
       raw: data,
     };
   }
-  /** Internal path for DefaultQQClient: payload was compiled from a validated PreparedMessage. */
+  /** Internal path for ManagedQQClient: payload was compiled from a validated PreparedMessage. */
   sendPrepared(
     scene: 'group' | 'private',
     id: string,
     payload: QQMessagePayload,
     options?: RequestOptions,
   ): Promise<SendResult> {
-    return this.send(
-      scene === 'group'
-        ? `/v2/groups/${segment(id)}/messages`
-        : `/v2/users/${segment(id)}/messages`,
-      payload,
-      scene,
-      options,
-      true,
-    );
+    return this.send(scenePath(scene, id, 'messages'), payload, scene, options, true);
   }
   override sendGroupMessage(
     id: string,
     payload: QQMessagePayload,
     options?: RequestOptions,
   ): Promise<SendResult> {
-    return this.send(`/v2/groups/${segment(id)}/messages`, payload, 'group', options);
+    return this.send(scenePath('group', id, 'messages'), payload, 'group', options);
   }
   override sendPrivateMessage(
     id: string,
     payload: QQMessagePayload,
     options?: RequestOptions,
   ): Promise<SendResult> {
-    return this.send(`/v2/users/${segment(id)}/messages`, payload, 'private', options);
+    return this.send(scenePath('private', id, 'messages'), payload, 'private', options);
   }
   private async upload(
     path: string,
@@ -428,19 +422,7 @@ export class HttpQQApi extends QQApi {
       )
         throw new FrameworkError('HANDLER_CONTRACT', 'Invalid image upload request');
       if (payload.url !== undefined) {
-        let url: URL;
-        try {
-          url = new URL(payload.url);
-        } catch {
-          throw new FrameworkError('HANDLER_CONTRACT', 'Invalid image upload URL');
-        }
-        if (
-          !hasText(payload.url) ||
-          !['http:', 'https:'].includes(url.protocol) ||
-          url.username ||
-          url.password
-        )
-          throw new FrameworkError('HANDLER_CONTRACT', 'Invalid image upload URL');
+        httpUrl(payload.url);
       } else {
         if (typeof payload.file_data !== 'string' || !payload.file_data)
           throw new FrameworkError('HANDLER_CONTRACT', 'Invalid base64 image data');
@@ -465,57 +447,55 @@ export class HttpQQApi extends QQApi {
       ...(ttl === undefined ? {} : { ttl }),
     };
   }
-  /** Internal path for DefaultQQClient: URL or base64 was just produced from validated input. */
+  /** Internal path for ManagedQQClient: URL or base64 was just produced from validated input. */
   uploadPrepared(
     scene: 'group' | 'private',
     id: string,
     payload: QQUploadImagePayload,
     options?: RequestOptions,
   ): Promise<QQFileResult> {
-    return this.upload(
-      scene === 'group' ? `/v2/groups/${segment(id)}/files` : `/v2/users/${segment(id)}/files`,
-      payload,
-      options,
-      true,
-    );
+    return this.upload(scenePath(scene, id, 'files'), payload, options, true);
   }
   override uploadGroupImage(
     id: string,
     payload: QQUploadImagePayload,
     options?: RequestOptions,
   ): Promise<QQFileResult> {
-    return this.upload(`/v2/groups/${segment(id)}/files`, payload, options);
+    return this.upload(scenePath('group', id, 'files'), payload, options);
   }
   override uploadPrivateImage(
     id: string,
     payload: QQUploadImagePayload,
     options?: RequestOptions,
   ): Promise<QQFileResult> {
-    return this.upload(`/v2/users/${segment(id)}/files`, payload, options);
+    return this.upload(scenePath('private', id, 'files'), payload, options);
   }
-  override async deleteGroupMessage(
+  private async deleteMessage(
+    scene: 'group' | 'private',
     id: string,
     messageId: string,
     options?: RequestOptions,
   ): Promise<void> {
     await this.perform(
       'DELETE',
-      `/v2/groups/${segment(id)}/messages/${segment(messageId)}`,
+      `${scenePath(scene, id, 'messages')}/${segment(messageId)}`,
       options ?? {},
       true,
     );
   }
-  override async deletePrivateMessage(
+  override deleteGroupMessage(
     id: string,
     messageId: string,
     options?: RequestOptions,
   ): Promise<void> {
-    await this.perform(
-      'DELETE',
-      `/v2/users/${segment(id)}/messages/${segment(messageId)}`,
-      options ?? {},
-      true,
-    );
+    return this.deleteMessage('group', id, messageId, options);
+  }
+  override deletePrivateMessage(
+    id: string,
+    messageId: string,
+    options?: RequestOptions,
+  ): Promise<void> {
+    return this.deleteMessage('private', id, messageId, options);
   }
   override async acknowledgeInteraction(
     id: string,

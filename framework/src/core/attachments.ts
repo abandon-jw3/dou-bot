@@ -51,16 +51,6 @@ export function attachmentCounts(
   return { minCount: minimum, ...(maximum === undefined ? {} : { maxCount: maximum }) };
 }
 
-/** Shared classification without cardinality validation. */
-export function filterAttachmentValues(
-  attachments: readonly Attachment[],
-  kind: AttachmentKind,
-): Attachment[] {
-  return kind === 'all'
-    ? [...attachments]
-    : attachments.filter((attachment) => matchesAttachmentKind(attachment, kind));
-}
-
 export function matchesAttachmentKind(attachment: Attachment, kind: AttachmentKind): boolean {
   return kind === 'all' || category(attachment.contentType) === kind;
 }
@@ -71,7 +61,11 @@ export function selectAttachmentValues(
   kind: AttachmentKind,
   counts: AttachmentCounts,
 ): AttachmentSelectionResult {
-  const selected = Object.freeze(filterAttachmentValues(attachments, kind));
+  const selected = Object.freeze(
+    kind === 'all'
+      ? [...attachments]
+      : attachments.filter((attachment) => matchesAttachmentKind(attachment, kind)),
+  );
   if (selected.length < counts.minCount)
     return Object.freeze({
       status: 'invalid',

@@ -1,50 +1,28 @@
-import { AppModule as Context } from '../examples/context/app.module.js';
-import { AppModule as Query } from '../examples/query/app.module.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
-import type { QQDispatch, Type } from 'dou-bot';
-import { createTestApplication } from 'dou-bot/testing';
 import { AppModule as Attachments } from '../examples/attachments/app.module.js';
+import { AppModule as Context } from '../examples/context/app.module.js';
 import { AppModule as Identity } from '../examples/identity/app.module.js';
+import { AppModule as Query } from '../examples/query/app.module.js';
+import { message as createMessage, nextId, setup as createSetup, until } from './helpers.js';
 
-let next = 0;
-function message(content: string, group: boolean, attachments: unknown[] = []): QQDispatch {
-  return {
-    op: 0,
-    t: group ? 'GROUP_MESSAGE_CREATE' : 'C2C_MESSAGE_CREATE',
-    d: {
-      id: `docs-new-${++next}`,
-      content,
-      attachments,
-      ...(group
-        ? { group_openid: 'group', author: { member_openid: 'user', member_role: 'admin' } }
-        : { author: { user_openid: 'user' } }),
-    },
-  };
-}
+const message = (content: string, group: boolean, attachments: unknown[] = []) =>
+  createMessage(content, {
+    scene: group ? 'group' : 'private',
+    user: 'user',
+    group: 'group',
+    ...(group ? { role: 'admin' as const } : {}),
+    attachments,
+  });
+
 const file = (type: string) => ({
   url: 'https://example.invalid/upload',
   content_type: type,
   filename: '报告_20261007.docx',
 });
-async function setup(t: TestContext, root: Type) {
-  const bot = await createTestApplication(root, {
-    commands: { invalidInput: 'reply' },
-    execution: { concurrency: 1 },
-  });
-  t.after(() => bot.app.close());
-  await bot.app.start();
-  return bot;
-}
-async function until(predicate: () => boolean) {
-  const deadline = performance.now() + 2000;
-  while (!predicate()) {
-    if (performance.now() > deadline) throw new Error('等待文档示例超时');
-    await delay(5);
-  }
-}
+
+const setup: typeof createSetup = (t, root) =>
+  createSetup(t, root, { execution: { concurrency: 1 } });
 
 for (const group of [false, true]) {
   await test(`文档附件示例 ${group ? '群聊' : '私聊'}：同条、自动上传和三种分条附件`, async (t) => {
@@ -80,13 +58,13 @@ for (const group of [false, true]) {
       `用户：user；群：${group ? 'group' : '私聊'}；角色：${group ? 'admin' : '未知或不适用'}。`,
     );
     await bot.dispatch(message('/身份按钮', group));
-    const eventId = `event-identity-click-${next++}`;
+    const eventId = nextId('event-identity-click');
     await bot.dispatch({
       op: 0,
       id: eventId,
       t: 'INTERACTION_CREATE',
       d: {
-        id: `docs-identity-click-${next}`,
+        id: nextId('docs-identity-click'),
         chat_type: group ? 1 : 2,
         ...(group
           ? { group_openid: 'group', group_member_openid: 'operator' }
@@ -102,9 +80,7 @@ for (const group of [false, true]) {
     assert.equal(bot.acknowledgments.length, 1);
     assert.equal(bot.errors.length, 0);
   });
-}
 
-for (const group of [false, true]) {
   await test(`文档：${group ? '群聊' : '私聊'} 的别名与默认服务器`, async (t) => {
     const bot = await setup(t, Query);
     for (const input of ['/状态 双梦', '/状态 梦江南', '/状态']) {
@@ -113,6 +89,7 @@ for (const group of [false, true]) {
     }
     assert.equal(bot.errors.length, 0);
   });
+
   await test(`文档：${group ? '群聊' : '私聊'} 的上下文注入与懒加载`, async (t) => {
     const bot = await setup(t, Context);
     await bot.dispatch(message('/上下文', group));

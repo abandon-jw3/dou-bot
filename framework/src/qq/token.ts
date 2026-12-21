@@ -1,8 +1,8 @@
 import type { ResolvedOptions } from '../core/config.js';
 import type { ErrorReporter } from '../core/logging.js';
-import { FrameworkError, QQApiError } from '../core/errors.js';
+import { FrameworkError } from '../core/errors.js';
 import { isRecord } from '../core/utils.js';
-import { decodeQQResponse, type HttpRuntime } from './http.js';
+import { decodeQQResponse, qqApiError, type HttpRuntime } from './http.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock, Timer } from '../core/clock.js';
 import { lifetimeSeconds } from './lifetime.js';
@@ -79,19 +79,16 @@ export class TokenManager {
       );
       const { data: body, code, traceId, failed } = decodeQQResponse(response, text);
       if (failed) {
-        const message =
-          isRecord(body) && typeof body.message === 'string'
-            ? this.reporter.redact(body.message)
-            : `QQ token request failed (HTTP ${response.status})`;
-        throw new QQApiError(message, {
-          method: 'POST',
-          path: new URL(this.config.api.tokenEndpoint).pathname,
-          httpStatus: response.status,
-          ...(typeof code === 'number' || typeof code === 'string'
-            ? { qqCode: typeof code === 'string' ? this.reporter.redact(code) : code }
-            : {}),
-          ...(traceId === undefined ? {} : { traceId: this.reporter.redact(traceId) }),
-        });
+        throw qqApiError(
+          { data: body, code, traceId },
+          {
+            method: 'POST',
+            path: new URL(this.config.api.tokenEndpoint).pathname,
+            httpStatus: response.status,
+            fallbackMessage: `QQ token request failed (HTTP ${response.status})`,
+            redact: (value) => this.reporter.redact(value),
+          },
+        );
       }
       if (!isRecord(body)) throw new FrameworkError('PROTOCOL', 'Invalid QQ token response');
       const seconds = lifetimeSeconds(body.expires_in);
@@ -99,12 +96,12 @@ export class TokenManager {
         throw new FrameworkError('PROTOCOL', 'Invalid QQ access token or lifetime');
       if (this.closed || generation !== this.generation)
         throw new FrameworkError('INVALID_STATE', 'Stale token refresh');
-      const expiresAt = started + seconds * 1000;
+      const expiresAt = started + Math.round(seconds * 1000);
       const remaining = expiresAt - this.clock.monotonic();
       if (remaining <= 0) {
         throw new FrameworkError('PROTOCOL', 'Token expired while being fetched');
       }
-      this.previous = this.token;
+      if (this.token) this.previous = this.token;
       this.token = body.access_token;
       this.expiresAt = expiresAt;
       this.retries = 0;
@@ -125,9 +122,11 @@ export class TokenManager {
     if (this.closed || this.suspended) return;
     this.timer = this.clock.timeout(
       () => {
-        this.refresh().catch((error: unknown) =>
-          this.reporter.report(error, { phase: 'transport', appId: this.config.appId }),
-        );
+        const generation = this.generation;
+        this.refresh().catch((error: unknown) => {
+          if (!this.closed && generation === this.generation)
+            this.reporter.report(error, { phase: 'transport', appId: this.config.appId });
+        });
       },
       Math.min(2147483647, delay),
     );
@@ -136,6 +135,7 @@ export class TokenManager {
   invalidate(expected?: string): void {
     if (expected !== undefined && this.token !== expected) return;
     this.generation++;
+    if (this.token) this.previous = this.token;
     this.token = '';
     this.expiresAt = 0;
     this.controller?.abort(new FrameworkError('INVALID_STATE', 'Token invalidated'));

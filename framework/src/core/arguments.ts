@@ -2,9 +2,8 @@ import type { ParameterBinding } from './metadata.js';
 import type { ArgumentToken } from './parser.js';
 import type { Attachment } from '../contracts.js';
 import { attachmentCounts, attachmentLabels, selectAttachmentValues } from './attachments.js';
-import { keys as assertKeys } from './config-validation.js';
-import { FrameworkError } from './errors.js';
-import { CommandInputError } from './input-error.js';
+import { boolean, keys as assertKeys } from './config-validation.js';
+import { CommandInputError, FrameworkError } from './errors.js';
 
 type Scalar = string | number | boolean;
 interface Description {
@@ -70,9 +69,7 @@ function describe(options: Record<string, unknown>, fallback: string): Descripti
     config('Parameter name must be a nonempty single-line string');
   if (options.description !== undefined && typeof options.description !== 'string')
     config('Parameter description must be a string');
-  if (options.required !== undefined && typeof options.required !== 'boolean')
-    config('Parameter required must be boolean');
-  if (options.required === true && options.default !== undefined)
+  if (boolean(options.required, false, 'Parameter required') && options.default !== undefined)
     config('A required parameter cannot have a default');
   return {
     name,
@@ -153,43 +150,39 @@ function valueRule(options: Record<string, unknown>, fallback: string): ValueRul
   return rule;
 }
 
-function matches(slot: SlotParameter, value: string): boolean {
-  if (slot.choiceSet && !slot.choiceSet.has(value)) return false;
-  if (!slot.match) return true;
+function invokeSlotCallback<T extends boolean | string>(
+  fn: (value: string) => T,
+  value: string,
+  role: 'matcher' | 'normalizer',
+  expected: 'boolean' | 'string',
+  key: string,
+): T {
   let result: unknown;
   try {
-    result = slot.match(value);
+    result = fn(value);
   } catch (cause) {
-    throw new FrameworkError('HANDLER_CONTRACT', `Slot matcher failed: ${slot.key}`, { cause });
+    throw new FrameworkError('HANDLER_CONTRACT', `Slot ${role} failed: ${key}`, { cause });
   }
-  if (typeof result !== 'boolean') {
-    // Absorb a mistakenly returned rejected Promise, while rejecting async matchers as a contract error.
+  if (typeof result !== expected) {
+    // Absorb a mistakenly returned rejected Promise while rejecting async callbacks as a contract error.
     void Promise.resolve(result).catch(() => {});
     throw new FrameworkError(
       'HANDLER_CONTRACT',
-      `Slot matcher must return a synchronous boolean: ${slot.key}`,
+      `Slot ${role} must return a synchronous ${expected}: ${key}`,
     );
   }
-  return result;
+  return result as T;
+}
+
+function matches(slot: SlotParameter, value: string): boolean {
+  if (slot.choiceSet && !slot.choiceSet.has(value)) return false;
+  return !slot.match || invokeSlotCallback(slot.match, value, 'matcher', 'boolean', slot.key);
 }
 
 function normalizeSlot(slot: SlotParameter, value: string): string {
-  if (!slot.normalize) return value;
-  let result: unknown;
-  try {
-    result = slot.normalize(value);
-  } catch (cause) {
-    throw new FrameworkError('HANDLER_CONTRACT', `Slot normalizer failed: ${slot.key}`, { cause });
-  }
-  if (typeof result !== 'string') {
-    // A rejected Promise is still a contract error, not an unhandled asynchronous rejection.
-    void Promise.resolve(result).catch(() => {});
-    throw new FrameworkError(
-      'HANDLER_CONTRACT',
-      `Slot normalizer must return a synchronous string: ${slot.key}`,
-    );
-  }
-  return result;
+  return slot.normalize
+    ? invokeSlotCallback(slot.normalize, value, 'normalizer', 'string', slot.key)
+    : value;
 }
 
 const commonKeys = ['name', 'description', 'required', 'default'];
@@ -513,7 +506,7 @@ export class CommandArguments {
           .filter((p) => p.kind !== 'attachments')
           .map(usage)
           .filter(Boolean),
-        ...(!this.enhanced && ordered.some((p) => p.kind === 'args') ? ['[参数...]'] : []),
+        ...(!this.enhanced && this.hasArgs ? ['[参数...]'] : []),
         ...ordered.filter((p) => p.kind === 'attachments').map(usage),
       ].join(' '),
       details: ordered.flatMap((parameter) => {

@@ -56,6 +56,7 @@ const app = await AppFactory.create(Root, {
 - 命令、附件、按钮、中间件与守卫共享冻结的 `ctx.user`、`ctx.group` 和装饰器结果。私聊无群。`@On()` 的 `ctx.raw` 保留原始事件。普通群消息无需业务监听器也能学习身份。按钮仅按操作者地址查询，缺资料仍可执行。
 - `user.displayName` 依次取当前群名片、QQ 昵称、当前群历史显示名。`memberNickname` 只在当前账号和群内可用，显式空字符串清除名片，缺字段则保留。`groupMembers.enabled` 独立控制成员采集，关闭时仅使用当次名片。退群立即隐藏资料，默认 30 天过期。角色和头像不持久化。
 - 注入 `IdentityService`，以 `getUser(appId, scene, openid)` 和 `getGroup(appId, openid)` 查询已确认的身份，未确认返回 `undefined`。群名片另查 `GroupMembers.get(target, userId)`。`getUserAddresses(identityId)` 返回当前应用同域的账号、场景和 OpenID，`getGroupAddresses(identityId)` 返回仍有效的群地址。地址不保证发送权限，也不会改变显式发送归属。
+- 群退出事件写库失败时，框架会暂时隐藏该群的路由，直到收到更新的已确认状态。若未确认的退群记录超过 `groupMembers.maxCacheEntries`，框架会记录错误并暂停相关账号的自动选路，防止误用旧地址。修复存储问题后请核对群状态，再重启应用。显式指定账号的发送不依赖自动选路。
 - `maxCacheEntries` 默认每类 50000，`refreshIntervalMs` 默认 21600000。按钮并行查询共用 `lookupTimeoutMs` 的 300 ms 默认预算，超时使用已取得的信息。`app.snapshot().identity` 提供 learned、cacheHits、conflicts、timeouts、degraded 计数。请勿记录身份标识或原始消息。
 
 通过 `memberDisplayName(user)` 兼容开启和关闭统一身份的应用。成员列表里的 `displayName` 也优先展示本群名片。发言时间、名片与账号昵称独立处理乱序更新。群成员加入事件只学习身份，不计入发言记录。

@@ -1,14 +1,15 @@
 import { IdentityService } from '../contracts.js';
 import type { UserAddress, UserInfo, GroupInfo, GroupTarget } from '../contracts.js';
-import type { NormalizedEvent } from '../qq/normalize.js';
+import { timestamp, type NormalizedEvent } from '../qq/normalize.js';
 import type { ApplicationSettings } from './runtime-config.js';
 import type { Clock } from './clock.js';
-import type { Persistence } from '../database/postgres.js';
+import type { Persistence } from '../database/persistence.js';
 import { IdentityStore, IdentityConflict } from '../database/identity-store.js';
 import type { Observation, UserRecord, GroupRecord } from '../database/identity-store.js';
-import { memberKey } from './group-members.js';
+import { assertGroupTarget, memberKey } from './group-members.js';
 import type { PersistentGroupMembers, AddressWrites } from './group-members.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
+import { FrameworkError } from './errors.js';
 import { memberDisplayName } from './identity.js';
 import { bounded, isRecord, hasControlCharacters } from './utils.js';
 
@@ -44,13 +45,20 @@ function disagree(a: unknown, b: unknown) {
 function eventTime(value: unknown, now: number) {
   if (typeof value !== 'string' && typeof value !== 'number') return now;
   const n = Number(value);
-  const time = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(String(value));
+  const time = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : (timestamp(value) ?? now);
   return Number.isSafeInteger(time) && time > 0 && time <= now ? time : now;
 }
 function internal(value: number | string) {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id < 1) throw new RangeError('Invalid internal identity ID');
   return id;
+}
+export function conflictingRemoval(data: unknown) {
+  return (
+    isRecord(data) &&
+    (disagree(data.group_id, data.group_openid) ||
+      disagree(data.member_openid, data.group_member_openid))
+  );
 }
 function observation(
   appId: string,
@@ -116,6 +124,9 @@ class Cache<T> {
     private readonly capacity: number,
     private readonly ttl: number,
   ) {}
+  clear() {
+    this.entries.clear();
+  }
   get(key: string) {
     const entry = this.entries.get(key);
     if (entry && entry.expires <= this.clock.monotonic()) {
@@ -124,14 +135,10 @@ class Cache<T> {
     }
     return entry;
   }
-  delete(key: string) {
-    this.entries.delete(key);
-  }
-  set(key: string, value: T, ttl = this.ttl) {
+  set(key: string, value: T) {
     this.entries.delete(key);
     if (this.entries.size >= this.capacity) this.entries.delete(this.entries.keys().next().value!);
-    const synced = this.clock.monotonic();
-    this.entries.set(key, { value, expires: synced + Math.min(this.ttl, ttl) });
+    this.entries.set(key, { value, expires: this.clock.monotonic() + this.ttl });
   }
 }
 interface Profile {
@@ -162,6 +169,7 @@ function groupAddress(row: GroupRecord | undefined): GroupAddress {
 }
 
 export class PersistentIdentity extends IdentityService {
+  private closed = false;
   private readonly db: IdentityStore;
   private readonly addresses: Cache<Address>;
   private readonly profiles: Cache<Profile>;
@@ -190,8 +198,20 @@ export class PersistentIdentity extends IdentityService {
   get lookupTimeoutMs() {
     return this.settings.lookupTimeoutMs;
   }
+  recordTimeout() {
+    this.stats.timeouts++;
+  }
   snapshot() {
     return Object.freeze({ ...this.stats });
+  }
+  close() {
+    this.closed = true;
+    this.addresses.clear();
+    this.profiles.clear();
+    this.groups.clear();
+  }
+  private assertOpen() {
+    if (this.closed) throw new FrameworkError('INVALID_STATE', 'Identity service is closed');
   }
   async verify() {
     if (this.enabled) await this.db.verify(this.settings.domains);
@@ -257,7 +277,8 @@ export class PersistentIdentity extends IdentityService {
       changes.groupUnion = undefined;
     changes.readGroup = !!o.groupId && !g && !o.groupUnion && o.active === undefined;
     if (a && !refresh && a.union === o.union) changes.union = undefined;
-    changes.readUser = !!o.userId && (!a || (!!a.id && !profile)) && !o.union;
+    changes.readUser = !!o.userId && (!a || (!!a.id && !profile)) && !changes.union;
+    let unchangedLocal = false;
     if (changes.union && a?.local) {
       if (a.local.name && (!changes.username || a.local.at > o.at)) {
         changes.username = a.local.name;
@@ -265,9 +286,14 @@ export class PersistentIdentity extends IdentityService {
       }
     } else if (profile && changes.username) {
       if (o.at < profile.at) changes.username = undefined;
-      else if (changes.username === profile.name && !refresh) changes.username = undefined;
+      else if (changes.username === profile.name && !refresh) {
+        // A local name can still differ in another group's member row.
+        unchangedLocal = !a?.id && o.member === 'observe';
+        if (!unchangedLocal) changes.username = undefined;
+      }
     }
-    this.members.plan(changes, !!a?.id, g?.active ? g.changedAt : undefined);
+    const advance = this.members.plan(changes, !!a?.id, g?.active ? g.changedAt : undefined);
+    if (unchangedLocal && !changes.member) changes.username = undefined;
     if (
       changes.union ||
       changes.groupUnion ||
@@ -277,7 +303,8 @@ export class PersistentIdentity extends IdentityService {
       changes.readUser ||
       changes.username
     )
-      return changes;
+      return { changes, advance };
+    advance?.();
     if (profile && o.username === profile.name) profile.at = Math.max(profile.at, o.at);
   }
   needsObservation(appId: string, e: NormalizedEvent) {
@@ -320,37 +347,33 @@ export class PersistentIdentity extends IdentityService {
     if (m && saved.member) this.members.complete(m, saved.member, o.at);
   }
   private async write(o: Observation) {
+    const strip = (overrides?: Pick<Observation, 'member' | 'at'>): Observation => ({
+      ...o,
+      ...overrides,
+      union: undefined,
+      groupUnion: undefined,
+      username: undefined,
+      nickname: undefined,
+    });
     // An interrupted removal must clear durable state before the next message can revive membership.
     const pending = this.members.pendingDeparture(o);
     if (o.member === 'observe' && pending !== undefined && o.at > pending) {
-      const revoke: Observation = {
-        ...o,
-        member: 'remove',
-        at: pending,
-        union: undefined,
-        groupUnion: undefined,
-        username: undefined,
-        nickname: undefined,
-      };
+      const revoke = strip({ member: 'remove', at: pending });
       await this.persist(revoke, revoke);
     }
     try {
-      const changes = this.plan(o);
-      if (changes) await this.persist(o, changes);
-      else this.stats.cacheHits++;
+      const plan = this.plan(o);
+      if (plan) {
+        await this.persist(o, plan.changes);
+        plan.advance?.();
+      } else this.stats.cacheHits++;
     } catch (error) {
       if (!(error instanceof IdentityConflict)) throw error;
       this.stats.conflicts++;
       this.warn();
       // The platform address can revoke a membership even when the supplied mapping is rejected.
       if (o.member === 'remove' || o.active === false) {
-        const revoke = {
-          ...o,
-          union: undefined,
-          groupUnion: undefined,
-          username: undefined,
-          nickname: undefined,
-        };
+        const revoke = strip();
         this.members.plan(revoke);
         if (revoke.member || revoke.active === false) await this.persist(revoke, revoke);
         return;
@@ -465,30 +488,37 @@ export class PersistentIdentity extends IdentityService {
         if (o.member === 'remove') await this.removePeers(o);
       } catch (error) {
         rejected = true;
+        if (o.active === false && o.groupId) this.routes.failedDeparture(o.appId, o.groupId, o.at);
         if (!(error instanceof IdentityConflict)) this.stats.degraded++;
       }
     }
     if (event.kind === 'event') return;
     const a = { appId, scene: event.target.scene, openid: event.userId };
     const groupId = event.target.scene === 'group' ? event.target.groupId : undefined;
-    if (event.kind === 'button' || rejected)
+    const original = event.identity.user;
+    if (event.kind === 'button' || rejected || (!o && !original.bot))
       await this.lookup(
         a,
         groupId,
         Math.min(deadline, this.clock.monotonic() + this.lookupTimeoutMs),
       );
-    const original = event.identity.user;
-    const user = this.user(a);
+    const user: UserInfo = original.bot ? { id: original.id } : this.user(a);
     const member =
       groupId && this.members.enabled
         ? this.members.cached(memberKey(appId, groupId, event.userId))?.member
         : undefined;
-    const nickname = this.members.enabled
-      ? member?.memberNickname
-      : rejected
-        ? undefined
-        : o?.nickname;
-    const username = user.username ?? member?.username;
+    // Bot and contradictory alias payloads are never identity observations.
+    // Keep their event-only labels without teaching them to other addresses.
+    const eventOnly =
+      original.bot || (!o && event.kind === 'message' && !user.identityId && !member);
+    const nickname = eventOnly
+      ? original.memberNickname
+      : this.members.enabled
+        ? member?.memberNickname
+        : rejected
+          ? undefined
+          : o?.nickname;
+    const username = eventOnly ? original.username : (user.username ?? member?.username);
     const displayName = memberDisplayName({
       ...(nickname ? { memberNickname: nickname } : {}),
       ...(username ? { username } : {}),
@@ -497,6 +527,7 @@ export class PersistentIdentity extends IdentityService {
     event.identity = Object.freeze({
       user: Object.freeze({
         ...user,
+        ...(eventOnly && username ? { username } : {}),
         ...(original.avatar ? { avatar: original.avatar } : {}),
         ...(original.bot === undefined ? {} : { bot: original.bot }),
         ...(original.memberRole === undefined ? {} : { memberRole: original.memberRole }),
@@ -507,9 +538,12 @@ export class PersistentIdentity extends IdentityService {
     });
   }
   override invalidateGroupActivity(target: GroupTarget) {
+    this.assertOpen();
+    assertGroupTarget(target);
     if (this.enabled && this.settings.domains.has(target.appId)) this.members.resetActivity(target);
   }
   override async getUser(appId: string, scene: UserAddress['scene'], openid: string) {
+    this.assertOpen();
     if (!this.enabled || !this.settings.domains.has(appId)) return;
     const a = { appId, scene, openid };
     await this.readUser(a);
@@ -517,12 +551,14 @@ export class PersistentIdentity extends IdentityService {
     return user.identityId ? user : undefined;
   }
   override async getGroup(appId: string, openid: string) {
+    this.assertOpen();
     if (!this.enabled || !this.settings.domains.has(appId)) return;
     await this.readGroup(appId, openid);
     const group = this.group(appId, openid);
     return group.identityId ? group : undefined;
   }
   override async getUserAddresses(id: number) {
+    this.assertOpen();
     if (!this.enabled) return [];
     const rows = await this.db.users(internal(id));
     return Object.freeze(
@@ -532,6 +568,7 @@ export class PersistentIdentity extends IdentityService {
     );
   }
   override async getGroupAddresses(id: number) {
+    this.assertOpen();
     if (!this.enabled) return [];
     const rows = await this.db.groups(internal(id));
     return Object.freeze(

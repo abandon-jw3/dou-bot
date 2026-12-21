@@ -1,9 +1,9 @@
-import type { RequestOptions } from '../contracts.js';
+import type { HttpMethod, RequestOptions } from '../contracts.js';
 import type { ResolvedOptions } from '../core/config.js';
-import { FrameworkError } from '../core/errors.js';
+import { FrameworkError, QQApiError } from '../core/errors.js';
 import { bounded, isRecord, waitUntilIdle } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
-import type { Clock } from '../core/clock.js';
+import type { Clock, Timer } from '../core/clock.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 import type { DiagnosticsOperation } from '../diagnostics/contracts.js';
 
@@ -33,7 +33,8 @@ export function decodeQQResponse(response: Response, text: string) {
   const body = isRecord(data) ? data : undefined;
   // A zero in one format must not mask a failure in the other.
   const current = body?.err_code;
-  const code = current === undefined || current === 0 || current === '0' ? body?.code : current;
+  const code =
+    current == null || current === '' || current === 0 || current === '0' ? body?.code : current;
   const traceId =
     response.headers.get('x-tps-trace-id') ||
     (typeof body?.trace_id === 'string' && body.trace_id.trim() ? body.trace_id : undefined);
@@ -41,9 +42,52 @@ export function decodeQQResponse(response: Response, text: string) {
   return { data, code, traceId, failed };
 }
 
+export function qqApiError(
+  decoded: Pick<ReturnType<typeof decodeQQResponse>, 'data' | 'code' | 'traceId'>,
+  details: {
+    method: HttpMethod;
+    path: string;
+    httpStatus: number;
+    fallbackMessage: string;
+    redact: (value: string) => string;
+  },
+): QQApiError {
+  const { data, code, traceId } = decoded;
+  const { method, path, httpStatus, fallbackMessage, redact } = details;
+  const message =
+    isRecord(data) && typeof data.message === 'string' ? redact(data.message) : fallbackMessage;
+  return new QQApiError(message, {
+    method,
+    path,
+    httpStatus,
+    ...(typeof code === 'number' || typeof code === 'string'
+      ? { qqCode: typeof code === 'string' ? redact(code) : code }
+      : {}),
+    ...(traceId === undefined ? {} : { traceId: redact(traceId) }),
+  });
+}
+
 export type FetchPort = typeof globalThis.fetch;
 export class HttpRuntime {
   private nextGroupInfo = 0;
+  private readonly groupWaiters = new Set<() => void>();
+  private groupTimer: Timer | undefined;
+
+  private wakeGroupInfo(): void {
+    if (!this.groupWaiters.size) {
+      this.groupTimer?.cancel();
+      this.groupTimer = undefined;
+      return;
+    }
+    if (this.groupTimer) return;
+    const remaining = this.nextGroupInfo - this.clock.monotonic();
+    if (remaining <= 0) this.groupWaiters.values().next().value?.();
+    else
+      this.groupTimer = this.clock.timeout(() => {
+        this.groupTimer = undefined;
+        this.wakeGroupInfo();
+      }, Math.ceil(remaining));
+  }
   private state: 'open' | 'draining' | 'closed' = 'open';
   private readonly requests = new Set<AbortController>();
   private readonly waiters = new Set<() => void>();
@@ -88,7 +132,7 @@ export class HttpRuntime {
         }
       : undefined;
     const total = this.observer?.start('qq.http', context, signal);
-    const headers = this.observer?.start('qq.http.headers', total?.context ?? context, signal);
+    let headers: ReturnType<Diagnostics['start']>;
     let body: ReturnType<Diagnostics['start']>;
     this.requests.add(controller);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -96,24 +140,25 @@ export class HttpRuntime {
       // A backlog or token refresh can bunch up calls admitted at different times.
       // Pace at the last synchronous boundary before fetch, independently for each account.
       if (init.method === 'GET' && /^\/v2\/groups\/[^/]+\/info$/u.test(new URL(url).pathname)) {
-        for (;;) {
-          signal.throwIfAborted();
-          const now = this.clock.monotonic();
-          if (now >= deadline) throw httpTimeoutError();
-          const delay = this.nextGroupInfo - now;
-          if (delay <= 0) {
-            this.nextGroupInfo = now + 40;
-            break;
-          }
+        const now = this.clock.monotonic();
+        if (now >= deadline) throw httpTimeoutError();
+        if (!this.groupWaiters.size && now >= this.nextGroupInfo) this.nextGroupInfo = now + 40;
+        else {
+          // FIFO with one pacing timer. Each caller still owns its cancellation and deadline.
           const { promise, resolve } = Promise.withResolvers<void>();
-          const timer = this.clock.timeout(resolve, Math.ceil(delay));
+          this.groupWaiters.add(resolve);
+          this.wakeGroupInfo();
           try {
             await bounded(promise, deadline, signal, this.clock, httpTimeoutError);
+            signal.throwIfAborted();
+            this.nextGroupInfo = this.clock.monotonic() + 40;
           } finally {
-            timer.cancel();
+            this.groupWaiters.delete(resolve);
+            this.wakeGroupInfo();
           }
         }
       }
+      headers = this.observer?.start('qq.http.headers', total?.context ?? context, signal);
       const response = await bounded(
         this.fetcher(url, { ...init, redirect: 'manual', signal }),
         deadline,

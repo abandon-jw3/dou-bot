@@ -57,7 +57,7 @@ onHandlerError?: (error: Error, context: HandlerErrorContext) => Awaitable<Handl
 - 通过 `AppOptions.onHandlerError` 注册，统一拦截 `@Command`、`@OnButton`、`@OnAttachment` 在 `middleware`、`guard`、非输入参数契约（如 `@Slot` 回调抛错）、`context`、`cooldown` 及处理器执行/返回发送阶段的异常。
 - 不拦截 `PARAMETER_PARSE` 输入解析错误（完全由 `invalidInput` 控制）以及 `@On` 原始观察器、接入层或后台独立发送错误。
 - `HandlerErrorContext` 提供 `phase`、`appId`、`scene`、`userId`、可选 `groupId`、`controller`、`method`、`route` 与 `replied`（是否已调用过 `ctx.reply()` 或 `ctx.prompt()`）。
-- 返回 `MessageInput` 或 `{ reply?, report? }`：`report: false` 抑制向 `onError`/日志上报原错误；当 `replied === false` 且未取消时，框架将 `reply` 作为被动回复发出（命令/附件引用消息，按钮通过 `event_id` 回复）。
+- 返回 `MessageInput` 或 `{ reply?, report? }`：`report: false` 抑制向 `onError`/日志上报原错误；当 `replied === false` 且未取消时，框架将 `reply` 作为被动回复发出（命令/附件引用消息，按钮通过 `event_id` 回复）。按钮事件缺少 `event_id` 时采用主动发送，与 Guard 提示一致，受主动发送权限和额度限制。
 
 ## Logger 与 LOGGER
 

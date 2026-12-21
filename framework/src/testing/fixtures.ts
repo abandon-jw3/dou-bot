@@ -1,16 +1,67 @@
 import type {
   ErrorContext,
+  ErrorHandler,
+  Logger,
+  OutboundOptions,
+  QQDispatch,
   QQMemberMuteState,
   QQMessagePayload,
   QQSetMemberMuteItem,
 } from '../contracts.js';
-import type { RecordedGroupMute, RecordedMessage, TestOptions, TestRequest } from './index.js';
-import type { RecordedBotGroupMute } from './multi-bot.js';
+import type {
+  RecordedGroupMute,
+  RecordedMessage,
+  TestAdmission,
+  TestOptions,
+  TestRequest,
+} from './index.js';
+import type { RecordedBotGroupMute, RecordedBotMessage } from './multi-bot.js';
 import type { FetchPort } from '../qq/http.js';
 import { isRecord } from '../core/utils.js';
+
+export const OFFLINE_APP_ID = 'offline-app';
+export const OFFLINE_SECRET = 'offline-fixture-secret-only';
+export const OFFLINE_DATABASE = {
+  host: '127.0.0.1',
+  user: 'offline',
+  database: 'offline',
+  password: '',
+} as const;
+export const silentLogger: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+export const noopTransport = () => ({
+  start: () => Promise.resolve(),
+  stop: () => Promise.resolve(),
+});
+export function offlineOutbound(outbound?: OutboundOptions): OutboundOptions {
+  return {
+    ...outbound,
+    active: { maxPerMinute: 0, ...outbound?.active },
+  };
+}
+export function recordOnError(
+  errors: { error: Error; context: ErrorContext }[],
+  onError?: ErrorHandler,
+): ErrorHandler {
+  return (error, context) => {
+    errors.push({ error, context });
+    return onError?.(error, context);
+  };
+}
+export function acceptDispatch(
+  execution: { accept(payload: unknown, bytes: number): TestAdmission },
+  payload: QQDispatch,
+): TestAdmission {
+  const bytes = JSON.stringify(payload);
+  return execution.accept(JSON.parse(bytes) as unknown, Buffer.byteLength(bytes));
+}
+export async function dispatchWith(admission: TestAdmission): Promise<TestAdmission['status']> {
+  if ('done' in admission) await admission.done;
+  return admission.status;
+}
+
 export function createFixtures(options: Pick<TestOptions, 'respond'>) {
   const messages: RecordedMessage[] = [];
-  const botMessages: (RecordedMessage & { appId: string })[] = [];
+  const botMessages: RecordedBotMessage[] = [];
   const mutes: RecordedGroupMute[] = [];
   const botMutes: RecordedBotGroupMute[] = [];
   const groupMutes = new Map<string, Map<string, QQMemberMuteState>>();

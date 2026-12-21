@@ -8,7 +8,7 @@ import type { DiagnosticsOptions, ErrorContext, WebhookTransportOptions } from '
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import { WebhookVerifier } from '../src/transport/webhook.js';
 import { FakeClock } from './fake-clock.js';
-import { resolveOptions, serve, until } from './helpers.js';
+import { resolveOptions, serve, silentLogger as silent, until } from './helpers.js';
 
 const secret = '0123456789abcdef';
 const key = createPrivateKey({
@@ -19,7 +19,6 @@ const key = createPrivateKey({
   format: 'der',
   type: 'pkcs8',
 });
-const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 await test('native async verification preserves raw bytes, timestamps and strict signature syntax', async () => {
   const clock = new FakeClock();
@@ -144,6 +143,7 @@ async function pendingVerification(
     app,
     clock,
     jobs,
+    url: host.url,
     errors,
     get handled() {
       return handled;
@@ -359,4 +359,33 @@ await test('diagnostics keeps native verification active after its HTTP wait tim
   const records = f.app.diagnostics.takeSpans().filter((s) => s.stage.startsWith('webhook.'));
   assert.equal(new Set(records.map((s) => s.traceId)).size, 1);
   assert.equal(JSON.stringify(records).includes('private-message'), false);
+});
+
+await test('challenge validation rejects invalid or stale fields and times out stalled signing', async (t) => {
+  const f = await pendingVerification(t);
+  const timestamp = String(f.clock.wallTime() / 1000);
+  const verifier = new WebhookVerifier(secret, 1000, () => f.clock.wallTime());
+  for (const token of ['', 'x'.repeat(257), 'bad\nvalue', '[invalid]']) {
+    await assert.rejects(verifier.signChallenge(timestamp, token), { code: 'PROTOCOL' });
+  }
+  await assert.rejects(verifier.signChallenge('1', 'opaque'), { code: 'PROTOCOL' });
+  const gate = Promise.withResolvers<string>();
+  const entered = Promise.withResolvers<void>();
+  t.mock.method(WebhookVerifier.prototype, 'signChallenge', () => {
+    entered.resolve();
+    return gate.promise;
+  });
+  try {
+    const result = fetch(f.url + '/qq', {
+      method: 'POST',
+      headers: { 'x-bot-appid': 'fixture-app', 'content-encoding': 'IDENTITY' },
+      body: JSON.stringify({ op: 13, d: { event_ts: timestamp, plain_token: 'opaque' } }),
+    });
+    await entered.promise;
+    await f.clock.advance(100);
+    assert.equal((await result).status, 503);
+    assert.equal(f.handled, 0);
+  } finally {
+    gate.resolve('completed');
+  }
 });

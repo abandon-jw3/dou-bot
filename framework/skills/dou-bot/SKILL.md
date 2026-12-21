@@ -47,4 +47,4 @@ description: '使用 dou-bot 开发、测试和排查 QQ 官方群聊与私聊�
 
 用简短条目给出使用指令、配置或运行方式、实际验证结果。分别说明离线测试、真实接口和 QQ 客户端确认的范围；未实测的行为直接说明。
 
-2.5 统一身份与按钮补全见[身份参考](references/attachments-identity.md)。开启前迁移框架库至 v3，使用原生 IdentityService 和只读上下文，保留发送地址与权限检查。
+2.5 统一身份见[身份参考](references/attachments-identity.md)，按钮能力见[权限与交互](references/runtime.md)。开启统一身份前先迁移框架库至 v3，使用原生 IdentityService 和只读上下文，保留发送地址与权限检查。
