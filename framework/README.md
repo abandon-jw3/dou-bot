@@ -2,6 +2,8 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
+**2.7.1** 防止迟到事件重新关联已退群并解绑的地址。外部核实群身份后，可调用 `IdentityService.invalidateGroupActivity()` 清除该入口的群身份缓存。
+
 **2.7.0** 的 `getGroupBotState()` 增加可选的 `adminPermissions`，用于核对群主授权的移除成员、撤回他人消息和 @全体成员权限。权限快照缺失或为空时应重新查询。
 
 从 2.5.1 升级无需额外迁移数据库。自行实现 `QQClient` 或 `QQApi` 的项目请补齐 `getGroupInfo()`。按钮事件缺少 `event_id` 时，`onHandlerError` 返回的提示将尝试主动发送，受主动消息权限和额度限制。
@@ -32,7 +34,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.7.0
+npm install --save-exact dou-bot@2.7.1
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置（使用 SQLite 时可省略 PostgreSQL 项，直接传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }`）：

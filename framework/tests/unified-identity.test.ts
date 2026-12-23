@@ -885,3 +885,48 @@ await test('a claimed prompt answer has the same identity enrichment as a comman
   assert.equal(answers[1]?.user.displayName, 'New card');
   assert.deepEqual(h.errors, []);
 });
+
+await test('departed addresses stay unlinked through late events until a newer join', async (t) => {
+  const { h, send, db } = await fixture(t);
+  const ids = h.app.get(IdentityService);
+  await send(chat());
+  const group = await ids.getGroup('a', 'g');
+  assert.ok(group?.identityId);
+  const event = (type: string, offset: number) =>
+    raw(type, {
+      group_openid: 'g',
+      union_group_openid: 'Gg',
+      timestamp: start + offset,
+    });
+  await send(event('GROUP_DEL_ROBOT', 1000));
+  db.prepare(
+    "UPDATE dou_bot_group_addresses SET identity_id=NULL WHERE app_id='a' AND group_id='g'",
+  ).run();
+  ids.invalidateGroupActivity(target);
+  const stored = () =>
+    db
+      .prepare("SELECT identity_id FROM dou_bot_group_addresses WHERE app_id='a' AND group_id='g'")
+      .get()?.identity_id;
+  await send(chat('g', 'A', 'QQ', start + 500));
+  assert.equal(stored(), null);
+  await send(event('GROUP_ADD_ROBOT', 999));
+  assert.equal(stored(), null);
+  await send(event('GROUP_ADD_ROBOT', 1001));
+  assert.equal(stored(), group.identityId);
+  assert.equal((await ids.getGroup('a', 'g'))?.identityId, group.identityId);
+});
+
+await test('an externally confirmed address replaces the cached missing identity', async (t) => {
+  const { h, send, db } = await fixture(t);
+  const ids = h.app.get(IdentityService);
+  await send(chat('other'));
+  const known = await ids.getGroup('a', 'other');
+  assert.ok(known?.identityId);
+  await send(raw('GROUP_ADD_ROBOT', { group_openid: 'g', timestamp: start + 20 }));
+  assert.equal(await ids.getGroup('a', 'g'), undefined);
+  db.prepare(
+    "UPDATE dou_bot_group_addresses SET identity_id=? WHERE app_id='a' AND group_id='g'",
+  ).run(known.identityId);
+  ids.invalidateGroupActivity(target);
+  assert.equal((await ids.getGroup('a', 'g'))?.identityId, known.identityId);
+});

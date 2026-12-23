@@ -172,7 +172,8 @@ export class IdentityStore {
         sql: `INSERT INTO ${p}group_addresses AS a(app_id,group_id,identity_id,route_learned,active,state_changed_at,last_seen_at)
        VALUES ($1,$2,(SELECT id FROM ${p}groups WHERE identity_domain=$3 AND union_group_openid=$4),false,${active === false ? 'false' : 'true'},$5,$6)
        ON CONFLICT(app_id,group_id) DO UPDATE SET
-       identity_id=COALESCE(a.identity_id,excluded.identity_id),
+       identity_id=CASE WHEN a.active OR (excluded.active AND ${change})
+         THEN COALESCE(a.identity_id,excluded.identity_id) ELSE a.identity_id END,
        active=CASE WHEN ${change} THEN excluded.active ELSE a.active END,
        state_changed_at=CASE WHEN ${change} THEN excluded.state_changed_at ELSE a.state_changed_at END,
        last_seen_at=CASE WHEN a.last_seen_at>excluded.last_seen_at THEN a.last_seen_at ELSE excluded.last_seen_at END

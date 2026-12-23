@@ -127,6 +127,9 @@ class Cache<T> {
   clear() {
     this.entries.clear();
   }
+  delete(key: string) {
+    this.entries.delete(key);
+  }
   get(key: string) {
     const entry = this.entries.get(key);
     if (entry && entry.expires <= this.clock.monotonic()) {
@@ -540,7 +543,11 @@ export class PersistentIdentity extends IdentityService {
   override invalidateGroupActivity(target: GroupTarget) {
     this.assertOpen();
     assertGroupTarget(target);
-    if (this.enabled && this.settings.domains.has(target.appId)) this.members.resetActivity(target);
+    if (this.enabled && this.settings.domains.has(target.appId)) {
+      // External lifecycle checks may also have changed the durable address.
+      this.groups.delete(groupKey(target.appId, target.groupId));
+      this.members.resetActivity(target);
+    }
   }
   override async getUser(appId: string, scene: UserAddress['scene'], openid: string) {
     this.assertOpen();
