@@ -1,6 +1,6 @@
 # 文档站维护
 
-面向新建机器人项目，介绍 **dou-bot 2.7.0** 正式版，包含命令/按钮路由、全局模块与异常钩子、AppFactory、多账号、双平面出站限流与被动窗口复用广播、SQLite/PostgreSQL、群活跃成员缓存、群状态与禁言管理与性能观测。
+面向新建机器人项目，介绍 **dou-bot 2.7.1** 正式版，包含命令/按钮路由、全局模块与异常钩子、AppFactory、多账号、双平面出站限流与被动窗口复用广播、SQLite/PostgreSQL、群活跃成员缓存、群状态与禁言管理与性能观测。
 
 ## 预览与检查
 
@@ -20,7 +20,7 @@ npm run test:browser
 
 ## SDK 来源
 
-- 本站从 npm 安装精确版本 `dou-bot@2.7.0`。详见 [SDK 来源记录](vendor/README.md)。
+- 本站从 npm 安装精确版本 `dou-bot@2.7.1`。详见 [SDK 来源记录](vendor/README.md)。
 - API 索引从实际安装的公开声明生成：`npm run api:generate`。
 - 验证尚未发布的新 API 时，在 framework 执行 `node scripts/prepare-user-sdk.mjs`，在 website 执行 `npm install --save-exact --save-dev --ignore-scripts ./vendor/dou-bot-source.tgz`，更新索引并验证。
 - 更新时核对实际 registry 版本与完整性，再同步锁文件和页面版本。未发布功能的验证与正式依赖更新分开进行。
