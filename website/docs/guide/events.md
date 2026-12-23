@@ -85,6 +85,8 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 ### 机器人管理员权限与角色
 
+从 2.7.0 起，`getGroupBotState(groupId)` 可以读取 `memberRole` 和 `adminPermissions`。只有当前机器人仍为管理员且目标项的 `groupAuthorized` 明确为 `true` 时，才按已授权处理。未返回列表、空列表或缺少某一项表示相应状态未知。请按机器人账号和群分别保存。
+
 **哪些权限发生了变化？** 监听 [GROUP_BOT_PERMISSION_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_bot_permission_change.html)，使用 [QQGroupBotPermissionChangeEvent](../api/types.md#root-QQGroupBotPermissionChangeEvent)。`changes` 可能含多项。遍历数组，按 `permission` 更新每一项的 `enabled`，保留未列出的权限。
 
 **机器人是否成为管理员？** 监听 [GROUP_MEMBER_ROLE_CHANGE](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_member_role_change.html)，使用 [QQGroupMemberRoleChangeEvent](../api/types.md#root-QQGroupMemberRoleChangeEvent)。`previous_member_role` 和 `member_role` 分别是变更前后的角色。升为 `admin` 时，`admin_permissions` 快照中每项的 `group_authorized` 表示群主是否授权。快照为空可能是查询失败，此时不能推断所有权限已关闭。取消管理员后应停止使用旧授权。

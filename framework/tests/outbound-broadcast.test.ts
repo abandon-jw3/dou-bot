@@ -1150,6 +1150,26 @@ await test('getGroupBotState exposes typed QQClient & QQApi methods with offline
       if (req.url.pathname === '/v2/groups/g-partial/bot_state') {
         return Response.json({ allow_proactive_msg: false, recv_msg_setting: 'only_mention' });
       }
+      if (req.url.pathname === '/v2/groups/g-admin/bot_state') {
+        return Response.json({
+          allow_proactive_msg: true,
+          member_role: 'admin',
+          admin_permissions: [
+            { permission: 'remove_member', group_authorized: false },
+            { permission: 'at_all_members', group_authorized: true },
+            { permission: 'future_item', group_authorized: true },
+          ],
+        });
+      }
+      if (req.url.pathname === '/v2/groups/g-empty/bot_state') {
+        return Response.json({ allow_proactive_msg: true, admin_permissions: [] });
+      }
+      if (req.url.pathname === '/v2/groups/g-invalid/bot_state') {
+        return Response.json({
+          allow_proactive_msg: true,
+          admin_permissions: [{ permission: 'remove_member', group_authorized: 'false' }],
+        });
+      }
       if (req.url.pathname === '/v2/groups/g-bad/bot_state') {
         return Response.json({ allow_proactive_msg: 'yes' });
       }
@@ -1180,6 +1200,24 @@ await test('getGroupBotState exposes typed QQClient & QQApi methods with offline
     // 2. Partial response omits absent optional fields cleanly.
     const partial = await client.getGroupBotState('g-partial');
     assert.deepEqual(partial, { allowProactiveMsg: false, recvMsgSetting: 'only_mention' });
+
+    const admin = await client.getGroupBotState('g-admin');
+    assert.deepEqual(admin.adminPermissions, [
+      { permission: 'remove_member', groupAuthorized: false },
+      { permission: 'at_all_members', groupAuthorized: true },
+      { permission: 'future_item', groupAuthorized: true },
+    ]);
+    assert.ok(
+      Object.isFrozen(admin.adminPermissions) && Object.isFrozen(admin.adminPermissions?.[0]),
+    );
+    const rawAdmin = await client.api.getGroupBotState('g-admin');
+    assert.equal(rawAdmin.admin_permissions?.[0]?.group_authorized, false);
+    assert.ok(Object.isFrozen(rawAdmin.admin_permissions));
+    assert.deepEqual((await client.getGroupBotState('g-empty')).adminPermissions, []);
+    await assert.rejects(
+      client.getGroupBotState('g-invalid'),
+      (e: unknown) => e instanceof FrameworkError && e.code === 'PROTOCOL',
+    );
 
     // 3. Works via ctx.client inside a message handler.
     await dispatch(app, 'b1', groupAtMessage('g-ctx', 'm-state', '/state'));

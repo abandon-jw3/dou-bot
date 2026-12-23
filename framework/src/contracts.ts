@@ -1554,6 +1554,7 @@ export interface QQGroupBotState {
   readonly allow_proactive_msg: boolean;
   readonly recv_msg_setting?: QQGroupRecvMsgSetting;
   readonly member_role?: QQGroupBotMemberRole;
+  readonly admin_permissions?: QQGroupMemberRoleChangeEvent['admin_permissions'];
 }
 
 export interface GroupBotState {
@@ -1563,6 +1564,11 @@ export interface GroupBotState {
   readonly allowProactiveMsg: boolean;
   readonly recvMsgSetting?: QQGroupRecvMsgSetting;
   readonly memberRole?: QQGroupBotMemberRole;
+  /** Per-permission owner grants. Missing or empty is not proof of authorization. */
+  readonly adminPermissions?: readonly {
+    readonly permission: QQGroupBotPermission;
+    readonly groupAuthorized: boolean;
+  }[];
 }
 
 export interface Logger {

@@ -40,7 +40,7 @@
 | setGroupMemberMutes(groupId, changes, options?)   | 群 OpenID、GroupMemberMuteChange[]（1～20 项）    | Promise&lt;void&gt;           |
 | api                                               | 只读 QQApi                                        | 底层客户端                    |
 
-- 使用前明确账号、目标和平台权限，主动发送仍受平台限制；`getGroupInfo` 需要开放平台白名单权限，框架底层对该接口按账号独立执行 40ms 间隔的 FIFO 节流（约 25 QPS，等待耗时计入调用方 `timeoutMs` 与 `signal`）；`getGroupBotState` 查询机器人在群内的状态（角色、入群时间、主动消息开关与收消息范围）。
+- 使用前明确账号、目标和平台权限，主动发送仍受平台限制；`getGroupInfo` 需要开放平台白名单权限，框架底层对该接口按账号独立执行 40ms 间隔的 FIFO 节流（约 25 QPS，等待耗时计入调用方 `timeoutMs` 与 `signal`）；`getGroupBotState` 查询机器人在群内的状态（角色、入群时间、主动消息开关、收消息范围与可选的管理员权限）。`adminPermissions` 中的 `permission` 为权限名，`groupAuthorized` 表示群主是否已授权。底层 `client.api` 返回 `admin_permissions` 与 `group_authorized`。
 - 群禁言接口要求机器人具备该群管理员身份，`until` 支持毫秒数、`'30s'`/`'10m'`/`'2h'`/`'7d'` 时长字面量、`Date` 或 RFC3339 时间戳（上限 30 天，仅可操作普通群成员，更新已生效禁言传 `{ op: 'update' }`）。
 - 以下示例通过 `BotManager` 选择来源账号。群管理员发送 `/mute @成员 15m` 时，请使用 QQ 的提及功能。示例核对 `ctx.mentions`，仅操作可确认身份的一名普通成员。禁言成功后直接反馈，另需统计人数时单独查询 `getGroupMuteState`。
 
