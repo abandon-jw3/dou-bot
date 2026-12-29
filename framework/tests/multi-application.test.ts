@@ -186,6 +186,33 @@ await test('same user/event strings are independent across accounts, cooldowns a
   }
 });
 
+await test('explicit route learning is account-scoped and never changes the preferred sender', async (t) => {
+  @Module({})
+  class Root {}
+  const h = await createMultiTestApplication(Root, { bots });
+  t.after(() => h.app.close());
+  await h.app.start();
+  const routes = h.app.get(GroupRoutes);
+  const a = { scene: 'group' as const, appId: 'a', groupId: 'verified' };
+  const b = { ...a, appId: 'b' };
+  await assert.rejects(routes.learn({ ...a, appId: 'unknown' }), code('HANDLER_CONTRACT'));
+  await assert.rejects(routes.learn({ ...a, groupId: ' ' }), code('HANDLER_CONTRACT'));
+  await assert.rejects(routes.learn(a, { identityId: 1, joinedAt: 0 }), code('HANDLER_CONTRACT'));
+  await assert.rejects(routes.learn(a, { identityId: 1, joinedAt: 1 }), code('ROUTE_NOT_FOUND'));
+  assert.deepEqual(await routes.list(a.groupId), []);
+  await routes.learn(a);
+  assert.deepEqual(await routes.resolve(a.groupId), a);
+  await routes.bind(a);
+  await Promise.all([routes.learn(b), routes.learn(b)]);
+  assert.deepEqual(await routes.list(a.groupId), [a, b]);
+  assert.deepEqual(await routes.resolve(a.groupId), a);
+  await routes.unbind(a.groupId);
+  await assert.rejects(routes.resolve(a.groupId), code('ROUTE_AMBIGUOUS'));
+  assert.equal(h.messages.length, 0);
+  await h.app.close();
+  await assert.rejects(routes.learn(a), code('INVALID_STATE'));
+});
+
 await test('group routing uses account-scoped OpenIDs, explicit preferences and no cross-bot failover', async () => {
   @Controller()
   class Commands {
@@ -1167,7 +1194,7 @@ await test('delayed button route learning uses the lookup budget without reporti
   assert.deepEqual(errors, []);
 });
 
-await test('unconfirmed departures remain hidden on storage failure and overflow stays account scoped', () => {
+await test('unconfirmed departures remain hidden on storage failure and overflow stays account scoped', async () => {
   const routes = new PersistentGroupRoutes(
     new MemoryPersistence(),
     new Set(['a', 'b']),
@@ -1175,6 +1202,10 @@ await test('unconfirmed departures remain hidden on storage failure and overflow
     1,
   );
   routes.suspend('a', 'g', 10);
+  await assert.rejects(
+    routes.learn({ appId: 'a', scene: 'group', groupId: 'g' }),
+    code('ROUTE_NOT_FOUND'),
+  );
   routes.failedDeparture('a', 'g', 10);
   routes.confirm('a', 'g', 9);
   assert.equal(routes.suspended('a', 'g'), true);

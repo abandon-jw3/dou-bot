@@ -1,5 +1,5 @@
 import { GroupRoutes } from '../contracts.js';
-import type { GroupTarget } from '../contracts.js';
+import type { GroupRouteVerification, GroupTarget } from '../contracts.js';
 import type { Persistence } from '../database/persistence.js';
 import { FrameworkError } from './errors.js';
 import { hasControlCharacters } from './utils.js';
@@ -19,6 +19,11 @@ export function addressId(value: unknown): asserts value is string {
 }
 
 const routeKey = (appId: string, groupId: string): string => `${appId}\0${groupId}`;
+
+interface Observation {
+  promise: Promise<void>;
+  ready: boolean;
+}
 
 export class PersistentGroupRoutes extends GroupRoutes {
   private readonly departures = new Map<string, number>();
@@ -52,7 +57,7 @@ export class PersistentGroupRoutes extends GroupRoutes {
       this.unavailable.has(appId) || this.departures.has(key) || this.failedDepartures.has(key)
     );
   }
-  private readonly observed = new Map<string, { promise: Promise<void>; ready: boolean }>();
+  private readonly observed = new Map<string, Observation>();
   constructor(
     private readonly store: Persistence,
     private readonly configured: ReadonlySet<string>,
@@ -66,12 +71,15 @@ export class PersistentGroupRoutes extends GroupRoutes {
     if (!this.available())
       throw new FrameworkError('INVALID_STATE', 'Group routes are not available');
   }
-  private touch(key: string): { promise: Promise<void>; ready: boolean } | undefined {
+  private remember(key: string, entry: Observation): void {
+    this.observed.delete(key);
+    if (this.observed.size >= this.maxEntries)
+      this.observed.delete(this.observed.keys().next().value!);
+    this.observed.set(key, entry);
+  }
+  private touch(key: string): Observation | undefined {
     const entry = this.observed.get(key);
-    if (entry) {
-      this.observed.delete(key);
-      this.observed.set(key, entry);
-    }
+    if (entry) this.remember(key, entry);
     return entry;
   }
   hasObserved(appId: string, groupId: string): boolean {
@@ -89,10 +97,8 @@ export class PersistentGroupRoutes extends GroupRoutes {
     if (previous) return previous.promise;
     // Only successful writes are cached. Lookup/selection always consults persistence.
     const write = this.store.observe(appId, groupId);
-    if (this.observed.size >= this.maxEntries)
-      this.observed.delete(this.observed.keys().next().value!);
     const entry = { promise: write, ready: false };
-    this.observed.set(key, entry);
+    this.remember(key, entry);
     try {
       await write;
       entry.ready = true;
@@ -128,15 +134,35 @@ export class PersistentGroupRoutes extends GroupRoutes {
       );
     return { scene: 'group', appId: candidates[0]!, groupId };
   }
-  override async bind(target: GroupTarget): Promise<void> {
+  private assertTarget(target: GroupTarget): void {
     this.assertAvailable();
+    if (target?.scene !== 'group' || !this.configured.has(target.appId))
+      throw new FrameworkError('HANDLER_CONTRACT', 'Expected a configured bot and group address');
     addressId(target.appId);
     addressId(target.groupId);
-    if (target.scene !== 'group' || !this.configured.has(target.appId))
-      throw new FrameworkError(
-        'HANDLER_CONTRACT',
-        'Binding requires a configured bot and group address',
-      );
+  }
+  override async learn(target: GroupTarget, expected?: GroupRouteVerification): Promise<void> {
+    this.assertTarget(target);
+    const { appId, groupId } = target;
+    if (
+      expected !== undefined &&
+      (!Number.isSafeInteger(expected?.identityId) ||
+        expected.identityId <= 0 ||
+        !Number.isSafeInteger(expected.joinedAt) ||
+        expected.joinedAt <= 0)
+    )
+      throw new FrameworkError('HANDLER_CONTRACT', 'Invalid group identity or join timestamp');
+    // A cached observation can belong to a previous stay in this group.
+    if (
+      this.suspended(appId, groupId) ||
+      !(await this.store.learn(appId, groupId, expected)) ||
+      this.suspended(appId, groupId)
+    )
+      throw new FrameworkError('ROUTE_NOT_FOUND', 'No matching active group address');
+    this.remember(routeKey(appId, groupId), { promise: Promise.resolve(), ready: true });
+  }
+  override async bind(target: GroupTarget): Promise<void> {
+    this.assertTarget(target);
     await this.store.bind(target.appId, target.groupId);
   }
   override async unbind(groupId: string): Promise<void> {

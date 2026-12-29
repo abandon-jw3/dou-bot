@@ -679,10 +679,18 @@ export abstract class MessageSender {
     options?: BroadcastOptions<T>,
   ): Promise<BroadcastResult>;
 }
+/** Compare the verified group and the current join before recording its route. */
+export interface GroupRouteVerification {
+  readonly identityId: number;
+  /** Timestamp of GROUP_ADD_ROBOT in milliseconds. */
+  readonly joinedAt: number;
+}
 /** Addresses are account-scoped OpenIDs. They do not identify a physical group across bots. */
 export abstract class GroupRoutes {
   abstract list(groupId: string): Promise<readonly GroupTarget[]>;
   abstract resolve(groupId: string): Promise<GroupTarget>;
+  /** Learn one verified address without changing the explicit routing preference. */
+  abstract learn(target: GroupTarget, expected?: GroupRouteVerification): Promise<void>;
   abstract bind(target: GroupTarget): Promise<void>;
   /** Remove the explicit preference, keeping learned addresses. */
   abstract unbind(groupId: string): Promise<void>;

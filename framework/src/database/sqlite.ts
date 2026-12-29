@@ -9,7 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteDatabase } from '../contracts.js';
-import type { GroupMember, SqliteDatabaseOptions } from '../contracts.js';
+import type { GroupMember, GroupRouteVerification, SqliteDatabaseOptions } from '../contracts.js';
 import { boolean, integer, keys } from '../core/config-validation.js';
 import { errorOf, FrameworkError } from '../core/errors.js';
 import { hasControlCharacters, isObject } from '../core/utils.js';
@@ -183,6 +183,8 @@ function compileStatements(db: DatabaseSync, sql: PersistenceSql) {
   return {
     insertBot: db.prepare('INSERT OR IGNORE INTO dou_bot_bots (app_id) VALUES (?)'),
     observeRoute: db.prepare(sql.observeRoute),
+    learnRoute: sql.learnRoute ? db.prepare(sql.learnRoute) : undefined,
+    learnVerifiedRoute: sql.learnVerifiedRoute ? db.prepare(sql.learnVerifiedRoute) : undefined,
     candidates: db.prepare(sql.candidates),
     lookup: db.prepare(sql.lookup),
     upsertBinding: db.prepare(sql.upsertBinding),
@@ -268,6 +270,19 @@ export class SqlitePersistence extends SqliteDatabase implements Persistence {
     });
   }
 
+  learn(appId: string, groupId: string, expected?: GroupRouteVerification): Promise<boolean> {
+    return tryAsync(() => {
+      const s = this.assertStatements();
+      if (expected)
+        return (
+          s.learnVerifiedRoute?.run(appId, groupId, expected.identityId, expected.joinedAt)
+            .changes === 1
+        );
+      if (s.learnRoute) return s.learnRoute.run(appId, groupId).changes === 1;
+      s.observeRoute.run(appId, groupId);
+      return true;
+    });
+  }
   candidates(groupId: string): Promise<readonly string[]> {
     return tryAsync(() => {
       const rows = this.assertStatements().candidates.all(groupId) as { app_id: string }[];

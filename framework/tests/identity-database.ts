@@ -127,9 +127,40 @@ export async function identityDatabase(database: DatabaseOptions) {
         ?.lastActiveAt,
       start + 600,
     );
+    // GROUP_ADD_ROBOT alone doesn't learn a route. A verified join can opt in before any chat.
+    const routes = app.get(GroupRoutes);
+    const joined = { ...target, groupId: 'onboarding' };
+    const change = (type: string, at: number) =>
+      emit(0, type, {
+        group_openid: joined.groupId,
+        union_group_openid: 'onboarding-union',
+        timestamp: at,
+      });
+    await assert.rejects(routes.learn(joined), { code: 'ROUTE_NOT_FOUND' });
+    await change('GROUP_ADD_ROBOT', start);
+    const identityId = (await ids.getGroup(joined.appId, joined.groupId))?.identityId;
+    assert.ok(identityId);
+    assert.deepEqual(await routes.list(joined.groupId), []);
+    await change('GROUP_DEL_ROBOT', start + 1000);
+    await assert.rejects(routes.learn(joined), { code: 'ROUTE_NOT_FOUND' });
+    const joinedAt = start + 2000;
+    await change('GROUP_ADD_ROBOT', joinedAt);
+    await assert.rejects(routes.learn(joined, { identityId, joinedAt: start }), {
+      code: 'ROUTE_NOT_FOUND',
+    });
+    await assert.rejects(routes.learn(joined, { identityId: identityId + 1, joinedAt }), {
+      code: 'ROUTE_NOT_FOUND',
+    });
+    assert.deepEqual(await routes.list(joined.groupId), []);
+    await routes.learn(joined, { identityId, joinedAt });
+    await routes.learn(joined);
+    assert.deepEqual(await routes.resolve(joined.groupId), joined);
+    assert.equal(await app.get(GroupMembers).count(joined), 0);
     await app.close();
     await assert.rejects(open('reassigned'), /domain/iu);
     app = await open('shared', 1);
+    assert.deepEqual(await app.get(GroupRoutes).resolve(joined.groupId), joined);
+    await change('GROUP_DEL_ROBOT', start + 3000);
     await chat(0, 'conflict');
     assert.equal(app.snapshot().identity?.conflicts, 1);
     await click();
@@ -142,6 +173,8 @@ export async function identityDatabase(database: DatabaseOptions) {
     await emit(0, 'GROUP_DEL_ROBOT', { timestamp: start + 2000 });
     await app.close();
     app = await open();
+    await assert.rejects(app.get(GroupRoutes).learn(joined), { code: 'ROUTE_NOT_FOUND' });
+    assert.deepEqual(await app.get(GroupRoutes).list(joined.groupId), []);
     const other = { appId: 'a1', scene: 'group' as const, groupId: 'g1' };
     const members = app.get(GroupMembers);
     assert.equal(await members.get(other, 'u1'), undefined);

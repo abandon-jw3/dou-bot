@@ -10,7 +10,12 @@ import { Pool } from 'pg';
 import { Socket } from 'node:net';
 import type { PoolClient, PoolConfig, QueryResult, QueryResultRow } from 'pg';
 import { Database } from '../contracts.js';
-import type { Awaitable, GroupMember, PostgresDatabaseOptions } from '../contracts.js';
+import type {
+  Awaitable,
+  GroupMember,
+  GroupRouteVerification,
+  PostgresDatabaseOptions,
+} from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import { boolean, integer, keys } from '../core/config-validation.js';
 import { bounded, isRecord, nonempty } from '../core/utils.js';
@@ -222,6 +227,19 @@ export class PostgresDatabase extends Database implements Persistence {
   }
   async observe(appId: string, groupId: string): Promise<void> {
     await this.query(this.assertSql().observeRoute, [appId, groupId]);
+  }
+  async learn(appId: string, groupId: string, expected?: GroupRouteVerification): Promise<boolean> {
+    const sql = this.assertSql();
+    const statement = expected ? sql.learnVerifiedRoute : sql.learnRoute;
+    if (!statement) {
+      if (expected) return false;
+      await this.observe(appId, groupId);
+      return true;
+    }
+    const params = expected
+      ? [appId, groupId, expected.identityId, expected.joinedAt]
+      : [appId, groupId];
+    return (await this.query(statement, params)).rowCount === 1;
   }
   async candidates(groupId: string): Promise<readonly string[]> {
     const result = await this.query<{ app_id: string }>(this.assertSql().candidates, [groupId]);

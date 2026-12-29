@@ -1,4 +1,9 @@
-import type { Database, GroupMember, SqliteDatabase } from '../contracts.js';
+import type {
+  Database,
+  GroupMember,
+  GroupRouteVerification,
+  SqliteDatabase,
+} from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import { SCHEMA_VERSION, memberColumns } from './identity-schema.js';
 
@@ -9,6 +14,7 @@ export interface Persistence {
   open(identity?: boolean): Promise<void>;
   registerBots(appIds: readonly string[]): Promise<void>;
   observe(appId: string, groupId: string): Promise<void>;
+  learn(appId: string, groupId: string, expected?: GroupRouteVerification): Promise<boolean>;
   candidates(groupId: string): Promise<readonly string[]>;
   lookup(groupId: string): Promise<{ explicit?: string; candidates: readonly string[] }>;
   bind(appId: string, groupId: string): Promise<void>;
@@ -92,6 +98,10 @@ export function persistenceSql(prefix: string, v3: boolean, identity: boolean) {
   const q = (index: number): string => (sqlite ? '?' : `$${index}`);
   const filter = v3 ? ' AND route_learned' + (identity ? ' AND active' : '') : '';
   const conflict = v3 ? '(app_id,group_id) DO UPDATE SET route_learned=true' : 'DO NOTHING';
+  // Explicit learning must not create or reactivate an address managed by identity storage.
+  const activeRoute = identity
+    ? `UPDATE ${prefix}group_addresses SET route_learned=true WHERE app_id=${q(1)} AND group_id=${q(2)} AND active`
+    : undefined;
   const removed = v3 ? 'AND removed_at IS NULL ' : '';
   const fields = memberColumns(prefix, identity);
   const greatest = sqlite ? 'MAX' : 'GREATEST';
@@ -99,6 +109,9 @@ export function persistenceSql(prefix: string, v3: boolean, identity: boolean) {
   const rowId = sqlite ? 'rowid' : 'ctid';
   return {
     observeRoute: `INSERT INTO ${prefix}group_addresses (app_id, group_id) VALUES (${q(1)}, ${q(2)}) ON CONFLICT ${conflict}`,
+    learnRoute: activeRoute,
+    learnVerifiedRoute:
+      activeRoute && `${activeRoute} AND identity_id=${q(3)} AND state_changed_at=${q(4)}`,
     candidates: `SELECT app_id FROM ${prefix}group_addresses WHERE group_id = ${q(1)}${filter} ORDER BY app_id`,
     lookup: `SELECT a.app_id, (b.app_id IS NOT NULL) AS preferred
        FROM ${prefix}group_addresses a

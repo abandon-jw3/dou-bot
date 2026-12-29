@@ -20,7 +20,9 @@
     - `onItemResult(result)`：每项完成时回调 `BroadcastItemResult<T>`（`status: 'sent'` 含 `delivery` 与 `result`，`failed`/`expired`/`cancelled` 含 `error`）；回调自身异常会上报错误通道，不中断整批广播。
   - 返回 `BroadcastResult`：`{ total, sent, sentPassive, sentActive, failed, expired, cancelled, failures }`，其中 `failures` 按 `index` 升序包含每条失败/过期/取消明细（`BroadcastFailure`）。单项失败不会拒绝 `broadcast()` 返回的 Promise，需检查汇总或 `onItemResult`；参数非法或应用正在关闭时拒绝 Promise。
 - 私聊目标必须包含 appId；群目标可按持久化归属解析。
-- GroupRoutes 提供 list(groupId)、resolve(groupId)、bind(target)、unbind(groupId)。
+- `GroupRoutes.list(groupId)` 列出可用地址，`resolve(groupId)` 解析发送目标。
+- [`learn(target, expected?)`](../guide/multi-bot.md#入群后学习路由) 记录已核实的地址并保留原偏好，返回 `Promise<void>`。可选的 `expected` 需要开启统一身份，并同时提供 `identityId` 和毫秒时间戳 `joinedAt`。
+- `bind(target)` 记录并指定首选地址，`unbind(groupId)` 仅删除偏好。
 - 无归属/归属歧义分别报 ROUTE_NOT_FOUND / ROUTE_AMBIGUOUS；账号不可用报 BOT_UNAVAILABLE。
 - 同一真实群的不同账号 OpenID 不能混用，见 [多机器人](../guide/multi-bot.md)；近 30 天群活跃成员查询见 [GroupMembers](./runtime.md#groupmembers)。
 

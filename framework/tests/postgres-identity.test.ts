@@ -55,7 +55,14 @@ await test(
         }
         await identityDatabase(options);
         assert.equal((await control.query(`SELECT * FROM ${p}users`)).rowCount, 1);
-        assert.equal((await control.query(`SELECT * FROM ${p}groups`)).rowCount, 1);
+        assert.deepEqual(
+          (
+            await control.query(
+              `SELECT union_group_openid FROM ${p}groups ORDER BY union_group_openid`,
+            )
+          ).rows,
+          [{ union_group_openid: 'G' }, { union_group_openid: 'onboarding-union' }],
+        );
         await control.query(`ALTER TABLE ${p}users DROP COLUMN username_updated_at`);
         const broken = db();
         try {

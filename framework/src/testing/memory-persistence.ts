@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Pool } from 'pg';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { Database, SqliteDatabase } from '../contracts.js';
-import type { GroupMember } from '../contracts.js';
+import type { GroupMember, GroupRouteVerification } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import type { Persistence } from '../database/postgres.js';
 import { runSqliteTransaction, SqlitePersistence, sqliteSettings } from '../database/sqlite.js';
@@ -84,6 +84,11 @@ export class MemoryPersistence implements Persistence {
     set.add(appId);
     this.groups.set(groupId, set);
     return Promise.resolve();
+  }
+  async learn(appId: string, groupId: string, expected?: GroupRouteVerification): Promise<boolean> {
+    if (expected) return false;
+    await this.observe(appId, groupId);
+    return true;
   }
   private sortedCandidates(groupId: string): string[] {
     return [...(this.groups.get(groupId) ?? [])].sort();

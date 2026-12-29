@@ -47,6 +47,43 @@ webhook: { host: '127.0.0.1', port: 3000 },
 - `unbind(groupId)` 仅移除偏好，保留已学习地址。
 - 私聊发送必须指定 appId；归属记录不会获得额外的平台发送权限。
 
+## 入群后学习路由
+
+收到 `GROUP_ADD_ROBOT` 时，框架默认只处理入群状态。希望在首条群消息之前登记发送地址的项目，可在业务完成核验后调用 `await routes.learn({ scene: 'group', appId, groupId })`。同一地址重复登记只保留一份记录。已有的首选账号仍然生效。
+
+以下示例要求开启统一身份，且本次入群的群地址已有可信映射。在收到接口响应之前，机器人可能已经退群或再次入群，因此同时传入本次入群的时间。
+
+```ts
+import { Controller, Ctx, GroupRoutes, IdentityService, On } from 'dou-bot';
+import type { QQEventContext, QQGroupAddRobotEvent } from 'dou-bot';
+
+@Controller()
+export class JoinController {
+  constructor(
+    private readonly routes: GroupRoutes,
+    private readonly identities: IdentityService,
+  ) {}
+
+  @On('GROUP_ADD_ROBOT')
+  async joined(@Ctx() ctx: QQEventContext<QQGroupAddRobotEvent>) {
+    const { group_openid: groupId, timestamp } = ctx.raw.d;
+    const group = await this.identities.getGroup(ctx.appId, groupId);
+    if (!group?.identityId || !group.unionOpenId) return;
+    const info = await ctx.client.getGroupInfo(groupId, { signal: ctx.signal, timeoutMs: 3000 });
+    if (info.groupOpenId !== groupId || info.unionGroupOpenId !== group.unionOpenId) return;
+    const joinedAt = timestamp < 1e12 ? timestamp * 1000 : timestamp;
+    await this.routes.learn(
+      { scene: 'group', appId: ctx.appId, groupId },
+      { identityId: group.identityId, joinedAt },
+    );
+  }
+}
+```
+
+- 开启统一身份时，`learn` 只更新当前账号已登记且仍在群的地址。传入核验条件时，统一群编号与入群时间也必须匹配。地址不可用或核验条件不符会抛出 `ROUTE_NOT_FOUND`。
+- 未开启统一身份时，`learn(target)` 可以登记新地址。传入核验条件会被拒绝。目标必须是已配置的机器人和该账号的群 OpenID，非法参数会抛出 `HANDLER_CONTRACT`。
+- `learn` 本身不请求 QQ，不发送消息，也不会创建成员活跃记录或被动回复窗口。仍需检查[主动消息权限和业务订阅](./events.md#监听群设置变更)。
+
 ## 批量广播与发送限流
 
 对多个目标批量发送时，使用 `MessageSender.broadcast()`，框架会结合按账号主动限流、优先级调度与群被动窗口复用并发投递并汇总结果：
