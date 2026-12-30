@@ -1,5 +1,10 @@
 # 更新日志
 
+## 2.9.0 · 2026-12-30
+
+- 入群和退群使用同一份 `ctx.groupLifecycle`。可先通过原账号[核验并补齐群身份](./guide/identity.md#group-lifecycle)，再[登记投递路由](./guide/multi-bot.md#入群后学习路由)。迟到的核验和退群前的旧消息不能恢复已解除的映射。
+- 提供 `GroupIdentityError` 以及 PostgreSQL 事务内登记、解绑、恢复和离线导入接口。身份表保持 v3。自定义 `IdentityService` 实现需补齐 `confirmGroup`、`recordGroupDeparture`、`recordGroupPresence`。
+
 ## 2.8.0 · 2026-12-29
 
 - 新增 [`GroupRoutes.learn()`](./guide/multi-bot.md#入群后学习路由)。核实地址后可在首条群消息前登记路由，保留已有账号偏好。入群事件本身仍不会自动登记路由。

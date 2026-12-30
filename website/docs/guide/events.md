@@ -14,6 +14,8 @@
 | GROUP_ADD_ROBOT / GROUP_DEL_ROBOT      | QQGroupAddRobotEvent / QQGroupDelRobotEvent      |
 | FRIEND_ADD                             | QQFriendAddEvent                                 |
 
+2.9.0 起，机器人入群和退群时可读 `ctx.groupLifecycle`。群地址缺失或 `group_id` 与 `group_openid` 冲突时该字段为空。有效时，`kind` 为 `'join'` 或 `'leave'`，`at` 为框架记录的毫秒时间。时间缺失、无效或超前时沿用接收时间。请将这个值直接用于[核验与路由登记](./multi-bot.md#入群后学习路由)，原始 `ctx.raw` 保留不变。
+
 群事件中的 `union_group_openid` 可能缺失或为空。开启活跃成员缓存后，退群事件缺少有效的群或成员标识时，框架保留缓存并累计 `app.bots.get(appId).snapshot().events.skippedMemberRemovals`，首次和每满 100 次告警。
 
 ## 全量监听

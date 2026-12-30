@@ -34,6 +34,7 @@
 - 完整 BotTarget 直接选定账号；群目标未提供 appId 时，`MessageSender` 查询已学习地址及 `GroupRoutes`。
 - 无记录报 `ROUTE_NOT_FOUND`，多个候选报 `ROUTE_AMBIGUOUS`。
 - 2.8.0 起，核实原机器人群地址后可以调用 `GroupRoutes.learn(target)`，只登记路由，保留已有偏好。统一身份模式只更新有效入口，可用第二个参数 `{ identityId, joinedAt }` 原子核对本次群身份和入群时间（毫秒）。过期结果会报 `ROUTE_NOT_FOUND`，不授予消息权限。
+- 2.9.0 起，从 `ctx.groupLifecycle` 获取原群地址和有效入退群时间。处理入群时传 `joinedAt: change.at` 给 `IdentityService.confirmGroup` 和 `GroupRoutes.learn`。处理外部核实的退群时传请求发起时间。详见[身份接口](attachments-identity.md)。
 - `GroupRoutes.bind(target)` 指定发送归属；`unbind(groupId)` 移除偏好，保留已学习地址。
 - 群归属不负责转换不同机器人的 OpenID，也不保证 QQ 允许主动发送。
 - 目标账号不可用报 `BOT_UNAVAILABLE`，不会自动切换账号；私聊必须提供 appId。

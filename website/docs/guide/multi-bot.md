@@ -51,7 +51,7 @@ webhook: { host: '127.0.0.1', port: 3000 },
 
 收到 `GROUP_ADD_ROBOT` 时，框架默认只处理入群状态。希望在首条群消息之前登记发送地址的项目，可在业务完成核验后调用 `await routes.learn({ scene: 'group', appId, groupId })`。同一地址重复登记只保留一份记录。已有的首选账号仍然生效。
 
-以下示例要求开启统一身份，且本次入群的群地址已有可信映射。在收到接口响应之前，机器人可能已经退群或再次入群，因此同时传入本次入群的时间。
+以下示例使用 2.9.0 的[群身份核验](./identity.md#group-lifecycle)。开启统一身份后，框架可以用原账号查询 QQ 群资料并登记首次映射。查询期间可能发生退群和重入，两次操作都使用同一个入群时间。
 
 ```ts
 import { Controller, Ctx, GroupRoutes, IdentityService, On } from 'dou-bot';
@@ -66,16 +66,15 @@ export class JoinController {
 
   @On('GROUP_ADD_ROBOT')
   async joined(@Ctx() ctx: QQEventContext<QQGroupAddRobotEvent>) {
-    const { group_openid: groupId, timestamp } = ctx.raw.d;
-    const group = await this.identities.getGroup(ctx.appId, groupId);
-    if (!group?.identityId || !group.unionOpenId) return;
-    const info = await ctx.client.getGroupInfo(groupId, { signal: ctx.signal, timeoutMs: 3000 });
-    if (info.groupOpenId !== groupId || info.unionGroupOpenId !== group.unionOpenId) return;
-    const joinedAt = timestamp < 1e12 ? timestamp * 1000 : timestamp;
-    await this.routes.learn(
-      { scene: 'group', appId: ctx.appId, groupId },
-      { identityId: group.identityId, joinedAt },
-    );
+    const change = ctx.groupLifecycle;
+    if (change?.kind !== 'join') return;
+    const target = { scene: 'group' as const, appId: ctx.appId, groupId: change.groupId };
+    const { identityId } = await this.identities.confirmGroup(target, {
+      joinedAt: change.at,
+      signal: ctx.signal,
+      timeoutMs: 3000,
+    });
+    await this.routes.learn(target, { identityId, joinedAt: change.at });
   }
 }
 ```

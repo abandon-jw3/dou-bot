@@ -60,3 +60,42 @@ const app = await AppFactory.create(Root, {
 - `maxCacheEntries` 默认每类 50000，`refreshIntervalMs` 默认 21600000。按钮并行查询共用 `lookupTimeoutMs` 的 300 ms 默认预算，超时使用已取得的信息。开启统一身份时 `app.snapshot().identity` 提供 learned、cacheHits、conflicts、timeouts、degraded 计数（关闭时该字段省略，为 `undefined`）。请勿记录身份标识或原始消息。
 
 通过 `memberDisplayName(user)` 兼容开启和关闭统一身份的应用（当显式清空名片且无 `username` 时，`user.displayName` 与该方法均返回 `""`）。成员列表里的 `displayName` 也优先展示本群名片。发言时间、名片与账号昵称独立处理乱序更新。群成员加入事件只学习身份，不计入发言记录。
+
+## 群身份核验与退群 {#group-lifecycle}
+
+以下接口从 2.9.0 起可用。启用统一身份后，`IdentityService` 使用原账号的群地址。群消息、群资料和机器人在群状态分别提供不同的证据。
+
+- 在 `GROUP_ADD_ROBOT` 中使用 `ctx.groupLifecycle.at` 作为 `joinedAt`。调用 `confirmGroup(target, { joinedAt, signal, timeoutMs: 3000 })`，框架先读取当前入群版本，释放连接后请求原机器人的群资料，再核对版本、在群状态和身份域。首次核实可以补齐空映射，已有映射不能被覆盖。成功返回 `identityId`、`unionOpenId` 和 `changedAt`。需要主动投递时再[登记路由](./multi-bot.md#入群后学习路由)。
+- 框架观察到 `GROUP_DEL_ROBOT` 会停用原地址。若需要解除关联，在该事件中传入 `recordGroupDeparture(target, change.at)`。如果在发消息或查询机器人状态时通过 `isRemovedFromGroupError(error)` 确认退群，传入**请求发起时**的毫秒时间。返回值中的 `previousIdentityId` 只在原先有绑定时存在。同一时刻退群优先，更早的结果无法覆盖后来入群。其他机器人的地址和历史统一编号保留。
+- 较新的机器人状态查询证实仍在群时，可调用 `recordGroupPresence(target, checkedAt)`。它只恢复已停用、已解绑的地址。它不会补回身份、创建路由或成员活跃记录。重新核验身份、放行业务和申请消息权限由应用分别处理。
+
+`GroupIdentityError.code` 为 `IDENTITY`。按 `reason` 决定下一步，请勿匹配错误文案或记录原始标识。
+
+| reason                   | 建议                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| `missing`、`unavailable` | 缺少统一标识或暂时取不到资料。`retryable` 为真，重试时使用原入口与原入群版本。 |
+| `forbidden`              | 当前应用没有查询权限，先检查平台配置。                                         |
+| `mismatch`、`removed`    | 身份不符或已确认退群。`rejected` 为真，应暂停使用该入口并核对。                |
+| `stale`                  | 地址已不存在、已停用或版本过期。丢弃本次结果。                                 |
+
+### 与业务共用 PostgreSQL 事务
+
+只有需要与业务修改一起回滚时才使用以下方式。先读出原地址的版本，事务外用 `verifyGroupIdentity` 获取只读核验结果。在调用方的同一个事务中，框架锁定原地址并再次核对。调用失败时须回滚整个事务。
+
+```ts
+const proof = await verifyGroupIdentity(target, change.at, (appId) => bots.get(appId).client, {
+  signal: ctx.signal,
+  timeoutMs: 3000,
+});
+const options = { schema: database.schema, domain: 'team' };
+await database.transaction(async (client) => {
+  const saved = await confirmPostgresGroup(client, options, proof);
+  await saveBusinessGroup(client, target, saved.identityId);
+});
+identities.invalidateGroupActivity(target);
+```
+
+- 示例中的 `database`、`bots`、`identities` 分别是注入的 `Database`、`BotManager`、`IdentityService`。`saveBusinessGroup` 由应用实现。`domain` 使用该账号的配置值，无需添加前缀。未配置共享域时省略该项，按 AppID 隔离。
+- 版本为毫秒数。仅在已存在的地址没有事件时间时传 `null`，已核实的历史入口缺少地址行时才能传 `'missing'`。提交须使用原始核验对象，不能使用复制、反序列化或手写的对象。
+- 退群和恢复可分别在相同的事务中调用 `recordPostgresGroupDeparture(client, options, target, leftAt)` 和 `recordPostgresGroupPresence(client, options, target, checkedAt)`。事务接口要求同一个已执行 `BEGIN` 的 pg 客户端，提交后由调用方清理相应入口的缓存。使用上面的 `IdentityService` 方法时，框架自动清理。
+- 经审核的离线数据可用 `importPostgresIdentities(client, options, records)` 补空映射。只接受已登记账号，按账号和场景区分用户地址。群地址必须存在且默认要求在群，`lastSeenAt` 不能早于当前入群或恢复在群的时间。仅在停写的历史副本上确需补齐旧的非活跃群映射时设置 `allowInactiveGroups: true`。该选项不会恢复在群状态。遇到重复地址、旧证据或已有归属须回滚。

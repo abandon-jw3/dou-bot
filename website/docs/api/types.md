@@ -689,6 +689,26 @@ export interface CommandOptions {
 export type CommandReturn = MessageInput | void;
 ```
 
+### ConfirmedGroupIdentity {#root-ConfirmedGroupIdentity}
+
+```ts
+export interface ConfirmedGroupIdentity {
+  readonly identityId: number;
+  readonly unionOpenId: string;
+  readonly changedAt: number | null;
+}
+```
+
+### confirmPostgresGroup {#root-confirmPostgresGroup}
+
+```ts
+export declare function confirmPostgresGroup(
+  client: ClientBase,
+  options: PostgresIdentityOptions,
+  proof: VerifiedGroupIdentity,
+): Promise<ConfirmedGroupIdentity>;
+```
+
 ### ContextKey {#root-ContextKey}
 
 ```ts
@@ -1050,6 +1070,7 @@ export declare class FrameworkError extends Error {
 
 ```ts
 export type FrameworkErrorCode =
+  | 'IDENTITY'
   | 'DATABASE'
   | 'DATABASE_SCHEMA'
   | 'ROUTE_NOT_FOUND'
@@ -1150,10 +1171,48 @@ export interface GroupButtonContext extends ButtonContextBase {
 }
 ```
 
+### GroupConfirmationOptions {#root-GroupConfirmationOptions}
+
+```ts
+export interface GroupConfirmationOptions extends RequestOptions {
+  /** When handling a join, pass the effective time from ctx.groupLifecycle.at. */
+  readonly joinedAt?: number;
+}
+```
+
+### GroupDeparture {#root-GroupDeparture}
+
+```ts
+export interface GroupDeparture {
+  /** The former owner, if the address was bound when this departure was recorded. */
+  readonly previousIdentityId?: number;
+  readonly leftAt: number;
+}
+```
+
 ### GroupId {#root-GroupId}
 
 ```ts
 export declare const GroupId: () => ParameterDecorator;
+```
+
+### GroupIdentityError {#root-GroupIdentityError}
+
+```ts
+export declare class GroupIdentityError extends FrameworkError {
+  readonly reason: GroupIdentityFailure;
+  readonly name: string;
+  constructor(reason: GroupIdentityFailure);
+  get retryable(): boolean;
+  get rejected(): boolean;
+}
+```
+
+### GroupIdentityFailure {#root-GroupIdentityFailure}
+
+```ts
+export type GroupIdentityFailure =
+  'missing' | 'mismatch' | 'removed' | 'forbidden' | 'unavailable' | 'stale';
 ```
 
 ### GroupInfo {#root-GroupInfo}
@@ -1163,6 +1222,16 @@ export interface GroupInfo {
   readonly identityId?: number;
   readonly id: string;
   readonly unionOpenId?: string;
+}
+```
+
+### GroupLifecycleEvent {#root-GroupLifecycleEvent}
+
+```ts
+export interface GroupLifecycleEvent {
+  readonly kind: 'join' | 'leave';
+  readonly groupId: string;
+  readonly at: number;
 }
 ```
 
@@ -1470,6 +1539,32 @@ export interface IdentityDiagnostics {
 }
 ```
 
+### IdentityImportEntry {#root-IdentityImportEntry}
+
+```ts
+export interface IdentityImportEntry {
+  readonly kind: 'group' | 'user';
+  readonly scene: 'group' | 'private';
+  readonly appId: string;
+  readonly openid: string;
+  readonly unionOpenId: string;
+  readonly firstSeenAt: number;
+  readonly lastSeenAt: number;
+}
+```
+
+### IdentityImportResult {#root-IdentityImportResult}
+
+```ts
+export interface IdentityImportResult {
+  readonly claimedBots: number;
+  readonly users: number;
+  readonly groups: number;
+  readonly userAddresses: number;
+  readonly groupAddresses: number;
+}
+```
+
 ### IdentityOptions {#root-IdentityOptions}
 
 ```ts
@@ -1486,6 +1581,15 @@ export interface IdentityOptions {
 
 ```ts
 export declare abstract class IdentityService {
+  /** Verify through the original bot and conditionally bind an existing active address. Does not learn a route. */
+  abstract confirmGroup(
+    target: GroupTarget,
+    options?: GroupConfirmationOptions,
+  ): Promise<ConfirmedGroupIdentity>;
+  /** Record a confirmed departure in milliseconds, atomically detaching just this address. */
+  abstract recordGroupDeparture(target: GroupTarget, leftAt: number): Promise<GroupDeparture>;
+  /** Restore presence after a newer positive bot-state check, without assigning a group identity. */
+  abstract recordGroupPresence(target: GroupTarget, checkedAt: number): Promise<boolean>;
   /** Reset activity write throttling after an externally confirmed gap. Does not create activity. */
   abstract invalidateGroupActivity(target: GroupTarget): void;
   abstract getUser(
@@ -1532,6 +1636,18 @@ export declare const Images: (options?: AttachmentOptions) => ParameterDecorator
 export type ImageSource = string | Uint8Array | UploadedImage;
 ```
 
+### importPostgresIdentities {#root-importPostgresIdentities}
+
+```ts
+export declare function importPostgresIdentities(
+  client: ClientBase,
+  options: PostgresIdentityOptions & {
+    readonly allowInactiveGroups?: boolean;
+  },
+  records: readonly IdentityImportEntry[],
+): Promise<IdentityImportResult>;
+```
+
 ### Inject {#root-Inject}
 
 ```ts
@@ -1565,6 +1681,18 @@ export declare function inspectFrameworkSchema({
 
 ```ts
 export type InteractionAckCode = 0 | 1 | 2 | 3 | 4 | 5;
+```
+
+### isQQUnionOpenId {#root-isQQUnionOpenId}
+
+```ts
+export declare function isQQUnionOpenId(openid: string, value: unknown): value is string;
+```
+
+### isRemovedFromGroupError {#root-isRemovedFromGroupError}
+
+```ts
+export declare function isRemovedFromGroupError(error: unknown): boolean;
 ```
 
 ### keyboard {#root-keyboard}
@@ -2084,6 +2212,15 @@ export interface PostgresDatabaseOptions {
 export declare function postgresGroupMemberProfiles(schema: string): string;
 ```
 
+### PostgresIdentityOptions {#root-PostgresIdentityOptions}
+
+```ts
+export interface PostgresIdentityOptions {
+  readonly schema: string;
+  readonly domain?: string;
+}
+```
+
 ### PrivateButtonContext {#root-PrivateButtonContext}
 
 ```ts
@@ -2325,6 +2462,8 @@ export interface QQDispatch<T = unknown> {
 
 ```ts
 export interface QQEventContext<T = unknown> {
+  /** Present only for unambiguous GROUP_ADD_ROBOT and GROUP_DEL_ROBOT events. */
+  readonly groupLifecycle?: GroupLifecycleEvent;
   /** Present on normalized messages and buttons. The raw protocol object is unchanged. */
   readonly user?: UserInfo;
   readonly group?: GroupInfo;
@@ -2768,6 +2907,28 @@ export interface QueueSnapshot {
 }
 ```
 
+### recordPostgresGroupDeparture {#root-recordPostgresGroupDeparture}
+
+```ts
+export declare function recordPostgresGroupDeparture(
+  client: ClientBase,
+  options: PostgresIdentityOptions,
+  target: GroupTarget,
+  leftAt: number,
+): Promise<GroupDeparture>;
+```
+
+### recordPostgresGroupPresence {#root-recordPostgresGroupPresence}
+
+```ts
+export declare function recordPostgresGroupPresence(
+  client: ClientBase,
+  options: PostgresIdentityOptions,
+  target: GroupTarget,
+  checkedAt: number,
+): Promise<boolean>;
+```
+
 ### ReplyReference {#root-ReplyReference}
 
 ```ts
@@ -3057,6 +3218,28 @@ export interface ValueProvider<T = unknown> {
   provide: InjectionToken<T>;
   useValue: T;
 }
+```
+
+### VerifiedGroupIdentity {#root-VerifiedGroupIdentity}
+
+```ts
+export interface VerifiedGroupIdentity {
+  readonly target: GroupTarget;
+  readonly unionOpenId: string;
+  /** Exact address version before the request. 'missing' is reserved for historical imports. */
+  readonly changedAt: number | null | 'missing';
+}
+```
+
+### verifyGroupIdentity {#root-verifyGroupIdentity}
+
+```ts
+export declare function verifyGroupIdentity(
+  target: GroupTarget,
+  changedAt: VerifiedGroupIdentity['changedAt'],
+  clientFor: (appId: string) => Pick<QQClient, 'getGroupInfo'> | undefined,
+  options?: RequestOptions,
+): Promise<VerifiedGroupIdentity>;
 ```
 
 ### WebhookTransportOptions {#root-WebhookTransportOptions}

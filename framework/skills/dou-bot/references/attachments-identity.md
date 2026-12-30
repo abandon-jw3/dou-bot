@@ -104,6 +104,10 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 
 ## 2.5 统一身份（可选）
 
+从 2.9.0 起，`IdentityService.confirmGroup` 通过原账号执行 QQ 群资料核验和登记。`recordGroupDeparture` 仅解除并停用原入口，返回可选的旧编号。`recordGroupPresence` 只在较新证据到达后恢复已停用且未绑定的地址。按 `GroupIdentityError.reason` 判断结果。
+
+如需与业务写入共用 PostgreSQL 事务，先在事务外用 `verifyGroupIdentity` 获取原始核验对象。使用同一事务的 pg 客户端调用 `confirmPostgresGroup`、`recordPostgresGroupDeparture` 或 `recordPostgresGroupPresence`。失败时回滚，提交后调用 `invalidateGroupActivity`。停写的历史数据经审核后可用 `importPostgresIdentities` 补齐。应用无需直接修改框架身份表。
+
 PostgreSQL 或关闭 `autoMigrate` 的 SQLite 需先执行一次 `migrateDatabase(database)` 将框架库升级至 v3（SQLite 默认 `autoMigrate: true`，启动时自动升级；也可用 `inspectFrameworkSchema(snapshot)` 预检结构状态）。按应用设置共享域，也可以为特定账号指定独立的 `identityDomain`。
 
 ```ts

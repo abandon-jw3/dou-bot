@@ -10,20 +10,21 @@ new FrameworkError(code: FrameworkErrorCode, message: string, options?: ErrorOpt
 
 继承 Error，提供只读 code。options 可携带 cause。常见分类：
 
-| code                              | 含义                                         |
-| --------------------------------- | -------------------------------------------- |
-| CONFIG                            | 配置或声明不合法                             |
-| DEPENDENCY                        | 缺失、歧义、循环或不可见依赖                 |
-| ROUTE_CONFLICT                    | 命令、别名或路由冲突                         |
-| PARAMETER_PARSE                   | 输入解析、类型、缺参或匹配错误               |
-| HANDLER_CONTRACT                  | 处理器、消息或回调返回不符合约定             |
-| PROTOCOL / TRANSPORT              | 平台协议或接入问题                           |
-| QQ_API                            | QQ HTTP / 业务接口错误                       |
-| QUEUE_FULL / RESOURCE_LIMIT       | 队列或其他受管资源达到上限                   |
-| CONTEXT_TIMEOUT                   | 中间件准备、上下文加载或 onHandlerError 超时 |
-| BROADCAST_EXPIRED                 | 主动出站/广播消息超出 ttlMs 或发送前校验超时 |
-| INVALID_STATE                     | 已关闭上下文、重复等待等状态错误             |
-| SHUTDOWN_TIMEOUT / CLEANUP_FAILED | 关闭超时或资源销毁失败                       |
+| code                              | 含义                                                                                                 |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| CONFIG                            | 配置或声明不合法                                                                                     |
+| DEPENDENCY                        | 缺失、歧义、循环或不可见依赖                                                                         |
+| ROUTE_CONFLICT                    | 命令、别名或路由冲突                                                                                 |
+| PARAMETER_PARSE                   | 输入解析、类型、缺参或匹配错误                                                                       |
+| HANDLER_CONTRACT                  | 处理器、消息或回调返回不符合约定                                                                     |
+| PROTOCOL / TRANSPORT              | 平台协议或接入问题                                                                                   |
+| QQ_API                            | QQ HTTP / 业务接口错误                                                                               |
+| IDENTITY                          | [群身份核验或入口版本检查](../guide/identity.md#group-lifecycle)失败，读取 GroupIdentityError.reason |
+| QUEUE_FULL / RESOURCE_LIMIT       | 队列或其他受管资源达到上限                                                                           |
+| CONTEXT_TIMEOUT                   | 中间件准备、上下文加载或 onHandlerError 超时                                                         |
+| BROADCAST_EXPIRED                 | 主动出站/广播消息超出 ttlMs 或发送前校验超时                                                         |
+| INVALID_STATE                     | 已关闭上下文、重复等待等状态错误                                                                     |
+| SHUTDOWN_TIMEOUT / CLEANUP_FAILED | 关闭超时或资源销毁失败                                                                               |
 
 - DATABASE / DATABASE_SCHEMA：数据库连接、查询或结构问题。
 - ROUTE_NOT_FOUND / ROUTE_AMBIGUOUS：群发送归属缺失或不唯一。

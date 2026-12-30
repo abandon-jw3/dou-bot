@@ -37,15 +37,18 @@
 
 ## IdentityService {#identityservice}
 
-内置只读服务令牌 `IdentityService` 与辅助函数 `memberDisplayName`，用于查询[统一身份](../guide/identity.md)映射和统一显示名：
+通过内置服务 `IdentityService` 查询[统一身份](../guide/identity.md)。2.9.0 增加[群身份核验与退群](../guide/identity.md#group-lifecycle)和 PostgreSQL 事务接口。
 
-| 方法                            | 返回                                  | 行为                                                                                   |
-| ------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
-| getUser(appId, scene, openid)   | Promise&lt;UserInfo \| undefined&gt;  | 查询已确认的统一用户快照；关闭统一身份或未确认时返回 `undefined`                       |
-| getGroup(appId, openid)         | Promise&lt;GroupInfo \| undefined&gt; | 查询已确认且未停用的统一群快照；关闭统一身份或未确认时返回 `undefined`                 |
-| getUserAddresses(identityId)    | Promise&lt;readonly UserAddress[]&gt; | 返回同域下当前应用已登记的用户地址（`appId`、`scene`、`openid`）；关闭时返回 `[]`      |
-| getGroupAddresses(identityId)   | Promise&lt;readonly GroupTarget[]&gt; | 返回同域下当前应用仍活跃且未挂起的群地址；关闭时返回 `[]`                              |
-| invalidateGroupActivity(target) | void                                  | 在外部确认活跃记录存在空洞后重置该群活动写节流缓存（仅开启统一身份时生效，不写新记录） |
+| 方法                                   | 返回                                  | 行为                                                                                   |
+| -------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------- |
+| getUser(appId, scene, openid)          | Promise&lt;UserInfo \| undefined&gt;  | 查询已确认的统一用户快照；关闭统一身份或未确认时返回 `undefined`                       |
+| getGroup(appId, openid)                | Promise&lt;GroupInfo \| undefined&gt; | 查询已确认且未停用的统一群快照；关闭统一身份或未确认时返回 `undefined`                 |
+| getUserAddresses(identityId)           | Promise&lt;readonly UserAddress[]&gt; | 返回同域下当前应用已登记的用户地址（`appId`、`scene`、`openid`）；关闭时返回 `[]`      |
+| getGroupAddresses(identityId)          | Promise&lt;readonly GroupTarget[]&gt; | 返回同域下当前应用仍活跃且未挂起的群地址；关闭时返回 `[]`                              |
+| confirmGroup(target, options?)         | Promise&lt;ConfirmedGroupIdentity&gt; | 原账号查询群资料，按入群版本登记映射                                                   |
+| recordGroupDeparture(target, leftAt)   | Promise&lt;GroupDeparture&gt;         | 仅解绑和停用原入口，返回可选的原身份编号                                               |
+| recordGroupPresence(target, checkedAt) | Promise&lt;boolean&gt;                | 新的在群证据是否恢复了已停用且未绑定的地址                                             |
+| invalidateGroupActivity(target)        | void                                  | 在外部确认活跃记录存在空洞后重置该群活动写节流缓存（仅开启统一身份时生效，不写新记录） |
 
 - `memberDisplayName(user: Pick<UserInfo, 'displayName' | 'memberNickname' | 'username'>): string | undefined`：返回展示用名称；若已存在 `displayName`（含显式清空得到的 `''`）则直接返回，否则依次取非空 `memberNickname`、`username`，均缺失时返回 `undefined`，兼容开启与关闭统一身份的场景。
 
