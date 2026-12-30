@@ -1196,6 +1196,39 @@ export interface GroupDeparture {
 export declare const GroupId: () => ParameterDecorator;
 ```
 
+### GroupIdentityAddress {#root-GroupIdentityAddress}
+
+```ts
+export interface GroupIdentityAddress extends GroupTarget {
+  readonly identityId: number;
+  readonly unionOpenId: string;
+  readonly active: boolean;
+  readonly changedAt: number | null;
+  readonly routeLearned: boolean;
+}
+```
+
+### GroupIdentityCheck {#root-GroupIdentityCheck}
+
+```ts
+export type GroupIdentityCheck = Pick<
+  GroupIdentityAddress,
+  'appId' | 'groupId' | 'identityId' | 'unionOpenId'
+> &
+  (
+    | {
+        readonly binding?: 'linked' | 'unbound';
+        readonly active: boolean;
+        readonly changedAt: number | null;
+        /** Omit if a route change is irrelevant to the operation. */
+        readonly routeLearned?: boolean;
+      }
+    | {
+        readonly binding: 'missing';
+      }
+  );
+```
+
 ### GroupIdentityError {#root-GroupIdentityError}
 
 ```ts
@@ -1527,6 +1560,33 @@ export declare class HelpModule {}
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 ```
 
+### IdentityAddressFilter {#root-IdentityAddressFilter}
+
+```ts
+export interface IdentityAddressFilter {
+  /** Omit for the configured accounts. An empty list selects none. Unknown filter fields are rejected. */
+  readonly appIds?: readonly string[];
+}
+```
+
+### IdentityChangedError {#root-IdentityChangedError}
+
+```ts
+export declare class IdentityChangedError extends FrameworkError {
+  readonly name: string;
+  constructor();
+}
+```
+
+### IdentityChecks {#root-IdentityChecks}
+
+```ts
+export interface IdentityChecks {
+  readonly users?: readonly UserIdentityAddress[];
+  readonly groups?: readonly GroupIdentityCheck[];
+}
+```
+
 ### IdentityDiagnostics {#root-IdentityDiagnostics}
 
 ```ts
@@ -1577,6 +1637,15 @@ export interface IdentityOptions {
 }
 ```
 
+### IdentityScope {#root-IdentityScope}
+
+```ts
+export interface IdentityScope {
+  readonly appIds: readonly string[];
+  readonly domain?: string;
+}
+```
+
 ### IdentityService {#root-IdentityService}
 
 ```ts
@@ -1598,6 +1667,23 @@ export declare abstract class IdentityService {
     openid: string,
   ): Promise<UserInfo | undefined>;
   abstract getGroup(appId: string, openid: string): Promise<GroupInfo | undefined>;
+  /** One lookup per batch, with the same order and duplicates as the input. Missing entries are undefined. */
+  abstract getUsers(
+    addresses: readonly UserAddress[],
+  ): Promise<readonly (UserIdentityAddress | undefined)[]>;
+  /** Only active, verified and non-suspended addresses are returned. */
+  abstract getGroups(
+    targets: readonly GroupTarget[],
+  ): Promise<readonly (GroupIdentityAddress | undefined)[]>;
+  /** Verified addresses across configured accounts, ordered by identity, account, scene and OpenID. */
+  abstract getUserAddressesByIds(
+    ids: readonly number[],
+    filter?: UserAddressFilter,
+  ): Promise<readonly UserIdentityAddress[]>;
+  abstract getGroupAddressesByIds(
+    ids: readonly number[],
+    filter?: IdentityAddressFilter,
+  ): Promise<readonly GroupIdentityAddress[]>;
   abstract getUserAddresses(identityId: number): Promise<readonly UserAddress[]>;
   abstract getGroupAddresses(identityId: number): Promise<readonly GroupTarget[]>;
 }
@@ -1767,6 +1853,16 @@ export interface KeyboardOptions {
 export interface KeyboardStyle {
   readonly fontSize?: KeyboardFontSize;
 }
+```
+
+### lockPostgresIdentities {#root-lockPostgresIdentities}
+
+```ts
+export declare function lockPostgresIdentities(
+  client: ClientBase,
+  scope: PostgresIdentityScope,
+  checks: IdentityChecks,
+): Promise<void>;
 ```
 
 ### Logger {#root-Logger}
@@ -2218,6 +2314,34 @@ export declare function postgresGroupMemberProfiles(schema: string): string;
 export interface PostgresIdentityOptions {
   readonly schema: string;
   readonly domain?: string;
+}
+```
+
+### PostgresIdentityScope {#root-PostgresIdentityScope}
+
+```ts
+export type PostgresIdentityScope = IdentityScope & PostgresIdentityOptions;
+```
+
+### postgresIdentitySources {#root-postgresIdentitySources}
+
+```ts
+export declare function postgresIdentitySources(
+  scope: PostgresIdentityScope,
+  parameter?: number,
+): PostgresIdentitySources;
+```
+
+### PostgresIdentitySources {#root-PostgresIdentitySources}
+
+```ts
+export interface PostgresIdentitySources {
+  readonly parameter: string;
+  readonly accounts: string;
+  readonly userAddresses: string;
+  readonly groupAddresses: string;
+  /** One row per registered group in the selected domains. No account membership is implied. */
+  readonly groupIdentities: string;
 }
 ```
 
@@ -3168,10 +3292,28 @@ export interface UserAddress {
 }
 ```
 
+### UserAddressFilter {#root-UserAddressFilter}
+
+```ts
+export interface UserAddressFilter extends IdentityAddressFilter {
+  readonly scene?: UserAddress['scene'];
+}
+```
+
 ### UserId {#root-UserId}
 
 ```ts
 export declare const UserId: () => ParameterDecorator;
+```
+
+### UserIdentityAddress {#root-UserIdentityAddress}
+
+```ts
+export interface UserIdentityAddress extends UserAddress {
+  readonly identityId: number;
+  readonly unionOpenId: string;
+  readonly username?: string;
+}
 ```
 
 ### UserInfo {#root-UserInfo}
@@ -3240,6 +3382,16 @@ export declare function verifyGroupIdentity(
   clientFor: (appId: string) => Pick<QQClient, 'getGroupInfo'> | undefined,
   options?: RequestOptions,
 ): Promise<VerifiedGroupIdentity>;
+```
+
+### verifySqliteIdentities {#root-verifySqliteIdentities}
+
+```ts
+export declare function verifySqliteIdentities(
+  db: DatabaseSync,
+  scope: IdentityScope,
+  checks: IdentityChecks,
+): void;
 ```
 
 ### WebhookTransportOptions {#root-WebhookTransportOptions}

@@ -99,3 +99,78 @@ identities.invalidateGroupActivity(target);
 - 版本为毫秒数。仅在已存在的地址没有事件时间时传 `null`，已核实的历史入口缺少地址行时才能传 `'missing'`。提交须使用原始核验对象，不能使用复制、反序列化或手写的对象。
 - 退群和恢复可分别在相同的事务中调用 `recordPostgresGroupDeparture(client, options, target, leftAt)` 和 `recordPostgresGroupPresence(client, options, target, checkedAt)`。事务接口要求同一个已执行 `BEGIN` 的 pg 客户端，提交后由调用方清理相应入口的缓存。使用上面的 `IdentityService` 方法时，框架自动清理。
 - 经审核的离线数据可用 `importPostgresIdentities(client, options, records)` 补空映射。只接受已登记账号，按账号和场景区分用户地址。群地址必须存在且默认要求在群，`lastSeenAt` 不能早于当前入群或恢复在群的时间。仅在停写的历史副本上确需补齐旧的非活跃群映射时设置 `allowInactiveGroups: true`。该选项不会恢复在群状态。遇到重复地址、旧证据或已有归属须回滚。
+
+## 批量查询与事务复核 {#batch-identity}
+
+以下接口从 2.10.0 起可用，沿用 v3 表结构。开启统一身份后，一次批量调用只需一次数据库查询，无须遍历机器人请求 QQ。下文的 `ids` 是注入的 `IdentityService`。
+
+### 按地址查身份，按编号反查入口
+
+```ts
+const [person] = await ids.getUsers([{ appId: firstId, scene: 'group', openid: memberOpenId }]);
+const [group] = await ids.getGroups([{ appId: firstId, scene: 'group', groupId }]);
+if (!person || !group) return;
+
+const appIds = [firstId, secondId];
+const members = await ids.getUserAddressesByIds([person.identityId], { appIds, scene: 'group' });
+const entrances = await ids.getGroupAddressesByIds([group.identityId], { appIds });
+if (!entrances.some((row) => row.appId === firstId && row.groupId === groupId)) return;
+```
+
+- `getUsers` 和 `getGroups` 保留输入的顺序、长度和重复项。未登记、未配置、身份域不符或未启用时，对应位置是 `undefined`。群地址还须处于活跃状态且未被框架挂起。
+- 反查结果是只读数组。重复编号只查询一次，按内部编号、账号、场景和地址排序。默认仅查询应用已配置的账号。`appIds: []` 表示不选择任何账号。用户地址可另按 `group` 或 `private` 筛选。
+- 反查筛选条件使用普通对象。群地址只接受 `appIds`，用户地址还接受 `scene`。限制到一个账号时传 `{ appIds: [firstId] }`。误写为 `appId`、直接传数组、传入未知字段或显式设置 `appIds: undefined` 都会抛出 `HANDLER_CONTRACT`。不限制账号时省略 `appIds`。
+- 每个结果包含原始地址、`identityId` 和 `unionOpenId`。群地址还包含 `active`、`changedAt`、`routeLearned`。时间单位为毫秒，尚无入退群时间时返回 `null`。未学习路由的有效地址仍可用于核实身份。
+- 用户和群使用不同的编号空间。跨账号匹配不能证明成员资格或管理权限。发送消息时依然使用原账号和完整地址。不要将这些对象传给浏览器或直接写入日志。
+
+### 在已有 PostgreSQL 事务中锁定
+
+用服务器保存的预览结果做复核。示例中的 `database` 是框架的 `Database`，`saveChanges` 是应用自己的写入函数。已选择的原入口缺失时先停止操作，不能过滤掉失效项再提交其余结果。
+
+```ts
+import { IdentityChangedError, lockPostgresIdentities } from 'dou-bot';
+
+const scope = { schema: database.schema, domain: 'team', appIds };
+try {
+  await database.transaction(async (client) => {
+    await saveChanges(client);
+    await lockPostgresIdentities(client, scope, { users: [person], groups: entrances });
+  });
+} catch (error) {
+  if (error instanceof IdentityChangedError) return '身份或入口状态已变化，请重新预览。';
+  throw error;
+}
+```
+
+- `appIds` 必须显式指定。使用服务端授权的账号范围，`domain` 与账号配置一致，省略时按 AppID 隔离。不同自定义域分开复核。
+- 使用同一个已开始事务的 pg 客户端。框架不借新连接、不提交、不回滚。查到地址被占用、映射不符、统一标识或入退群版本变化时抛出 `IdentityChangedError`。让异常退出事务回调，整批回滚后再处理。成功后相关行锁保留到调用方提交或回滚。
+- 身份锁定语句发生序列化冲突、死锁或锁不可用时也抛出 `IdentityChangedError`。框架不会重放业务写入，其他数据库错误原样抛出。
+- 默认核对原映射。群地址传了 `routeLearned` 就同时核对路由。只关心身份时可以省略这个字段。用户昵称不参与锁定条件。相同地址、相同条件可以重复传入，矛盾的条件会被拒绝。
+- 仅在业务保存了可信历史归属时，才可以显式指定 `binding: 'unbound'` 或 `'missing'`。前者要求地址行存在且当前未绑定，仍复核活跃状态和版本。后者要求地址行不存在。两者都校验原账号的身份域和历史群的内部编号、统一标识，不会恢复绑定。PostgreSQL 核对缺行时会锁住对应账号行，阻止新地址插入，需尽快提交。
+- 若可能核对缺行，在事务的第一条业务查询前执行 `await client.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')`。此设置仅影响当前事务。缺行复核需要锁后读取新快照，使用 `REPEATABLE READ` 或 `SERIALIZABLE` 时框架会报告 `HANDLER_CONTRACT`。框架不会替调用方更改隔离级别。
+- SQLite 在 `sqlite.transaction((db) => verifySqliteIdentities(db, { appIds, domain: 'team' }, checks))` 中同步复核。业务写入也要放在同一个同步回调内，由 `BEGIN IMMEDIATE` 保证排他写入。请勿使用手动开启的延迟事务替代这个回调。
+
+### 与业务 SQL 组合
+
+```ts
+import { postgresIdentitySources } from 'dou-bot';
+
+const source = postgresIdentitySources(scope, 2);
+const result = await database.query(
+  `SELECT a.app_id, a.group_id, a.identity_id, a.state_changed_at
+   FROM (${source.groupAddresses}) a
+   WHERE a.active AND a.identity_id = ANY($1::bigint[])`,
+  [identityIds, source.parameter],
+);
+```
+
+第二个参数指定范围参数的位置，默认是 `$1`。示例中 `$1` 已留给编号列表，所以把 `source.parameter` 绑定到 `$2`。只有框架生成的 SQL 投影可直接嵌入语句，所有动态值仍使用绑定参数。
+
+| 投影              | 内容                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `accounts`        | 范围内已在对应身份域登记的账号                                                                                                       |
+| `userAddresses`   | 按原账号和场景核实的用户地址及身份                                                                                                   |
+| `groupAddresses`  | 含停用、未绑定的群地址和路由状态。真实空映射的 `unbound` 为真。损坏或跨域映射的编号和统一标识为空，`unbound` 为假                    |
+| `groupIdentities` | 所选账号所在域中的统一群身份，每个编号只出现一次。核对历史群档时按 `identity_domain` 和 `identity_id` 关联，不可据此推断某机器人在群 |
+
+这些投影只反映存储中的事实。业务自行检查停用、授权和订阅规则，需要写入时再在同一事务复核身份。

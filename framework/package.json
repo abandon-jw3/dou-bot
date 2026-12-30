@@ -1,6 +1,6 @@
 {
   "name": "dou-bot",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "description": "A lightweight decorator-based framework for official QQ bots.",
   "license": "MIT",
   "repository": {

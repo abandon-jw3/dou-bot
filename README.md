@@ -2,7 +2,7 @@
 
 面向 QQ 官方群聊和私聊的轻量 TypeScript 机器人框架，支持 WebSocket 与 Webhook。
 
-> **dou-bot 2.9.0** 支持[原账号核验群身份、记录退群和恢复在群状态](https://abandon-jw3.github.io/dou-bot/guide/identity.html#group-lifecycle)，也可以与应用共用 PostgreSQL 事务。运行 `npm install --save-exact dou-bot@2.9.0` 安装。
+> **dou-bot 2.10.0** 支持[批量查询统一身份、跨机器人反查地址和事务内复核](https://abandon-jw3.github.io/dou-bot/guide/identity.html#batch-identity)。运行 `npm install --save-exact dou-bot@2.10.0` 安装。
 
 ## 开始使用
 

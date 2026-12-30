@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.9.0** 支持[群身份核验和退群处理](./guide/identity.md#group-lifecycle)。机器人可以在首条群消息前核实群身份并[登记投递路由](./guide/multi-bot.md#入群后学习路由)。升级说明见[更新日志](./changelog.md)。
+**dou-bot 2.10.0** 支持[批量查询统一身份和事务内复核](./guide/identity.md#batch-identity)。可按原始地址批量查询用户和群，也可按统一编号查找同域机器人的有效地址。升级说明见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.9.0
+npm install --save-exact dou-bot@2.10.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

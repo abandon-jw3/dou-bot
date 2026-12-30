@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.10.0 · 2026-12-30
+
+- 地址反查拒绝未知筛选字段和错误参数类型。PostgreSQL 身份锁定期间的并发冲突统一返回 `IdentityChangedError`，缺行复核的隔离级别不符合要求时报告 `HANDLER_CONTRACT`。
+- 新增[批量身份查询](./guide/identity.md#batch-identity)。自定义 `IdentityService` 实现需补齐 `getUsers`、`getGroups`、`getUserAddressesByIds` 和 `getGroupAddressesByIds`。单个地址和编号的接口保留原返回格式。
+- `postgresIdentitySources` 支持与业务查询组合。`lockPostgresIdentities` 和 `verifySqliteIdentities` 在调用方的事务内复核一批地址，遇到冲突抛出 `IdentityChangedError`。数据库沿用 v3。
+
 ## 2.9.0 · 2026-12-30
 
 - 入群和退群使用同一份 `ctx.groupLifecycle`。可先通过原账号[核验并补齐群身份](./guide/identity.md#group-lifecycle)，再[登记投递路由](./guide/multi-bot.md#入群后学习路由)。迟到的核验和退群前的旧消息不能恢复已解除的映射。
