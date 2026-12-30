@@ -1,6 +1,7 @@
 import 'reflect-metadata/lite';
 
 export * from './contracts.js';
+export * from './background.js';
 export type * from './diagnostics/contracts.js';
 export {
   FrameworkError,

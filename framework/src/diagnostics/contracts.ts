@@ -14,6 +14,7 @@ export type DiagnosticsStage =
   | 'event.run'
   | 'event.total'
   | 'event.drain'
+  | 'background.run'
   | 'handler.total'
   | 'handler.middleware'
   | 'handler.guard'

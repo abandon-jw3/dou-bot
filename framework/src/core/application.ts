@@ -1,3 +1,5 @@
+import { BackgroundTasks } from '../background.js';
+import { ApplicationTasks } from './background-tasks.js';
 import { Manager, Handle } from './bot-manager.js';
 import { Sender } from './message-sender.js';
 import { createServer } from 'node:http';
@@ -55,6 +57,7 @@ export class Application implements ApplicationContract {
   private readonly diagnosticsState = { closed: false };
   private state: ApplicationStatus = 'created';
   readonly bots: BotManager;
+  private readonly tasks: ApplicationTasks;
   private readonly container: Container;
   private readonly dispatcher: Dispatcher;
   private readonly config: ApplicationSettings;
@@ -97,6 +100,7 @@ export class Application implements ApplicationContract {
       shared.logger,
       this.clock,
     );
+    this.tasks = new ApplicationTasks(this.clock, this.reporter.logger, this.observer);
     this.store =
       ports.persistence ??
       createPersistence(
@@ -194,6 +198,7 @@ export class Application implements ApplicationContract {
     const catalog = new CommandCatalog(shared.prefix);
     const builtins = new Map<InjectionToken, unknown>([
       [BotManager, this.bots],
+      [BackgroundTasks, this.tasks],
       [MessageSender, sender],
       [GroupRoutes, this.routes],
       [GroupMembers, this.members],
@@ -354,6 +359,8 @@ export class Application implements ApplicationContract {
         this.container.callApplicationHooks('onApplicationReady', this.startup.signal),
       );
       await bounded(this.hooks, Infinity, this.startup.signal, this.clock);
+      this.startup.signal.throwIfAborted();
+      this.tasks.start();
     } catch (error) {
       if (this.startup.signal.aborted)
         throw new FrameworkError('INVALID_STATE', 'Application stopped during startup');
@@ -452,6 +459,7 @@ export class Application implements ApplicationContract {
         (appId) => this.handles.get(appId)?.runtime.passiveWindow.size ?? 0,
       ),
       database: this.store.snapshot(),
+      ...(this.tasks.size ? { backgroundTasks: this.tasks.snapshot() } : {}),
       ...(this.identities.enabled ? { identity: this.identities.snapshot() } : {}),
     });
   }
@@ -460,14 +468,19 @@ export class Application implements ApplicationContract {
     const failed = this.state === 'failed';
     const deadline = this.deadline();
     if (!failed) this.state = 'stopping';
-    this.closePromise = Promise.resolve().then(() => this.cleanup(deadline, failed));
+    this.closePromise = Promise.resolve().then(() => this.cleanup(deadline, failed, pendingTasks));
     this.activeOutbound.beginDrain();
     this.outgoing.cancelWaitingBroadcasts();
     for (const handle of this.handles.values()) handle.runtime.stopAccepting();
+    const pendingTasks = this.tasks.stop();
     this.startup.abort(new FrameworkError('INVALID_STATE', 'Application is stopping'));
     return this.closePromise;
   }
-  private async cleanup(deadline: number, failed: boolean): Promise<void> {
+  private async cleanup(
+    deadline: number,
+    failed: boolean,
+    pendingTasks: Promise<void>,
+  ): Promise<void> {
     const errors: unknown[] = [];
     const settle = async (operation: () => Promise<void>) => {
       try {
@@ -495,6 +508,8 @@ export class Application implements ApplicationContract {
       timer.cancel();
       if (this.clock.monotonic() >= deadline) expire();
     }
+    // A task may need a stopping hook to close its input. Drain it before destroying dependencies.
+    if (this.tasks.size) await settle(() => pendingTasks);
     const server = this.server;
     const listener = server
       ? settle(

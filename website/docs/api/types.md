@@ -128,6 +128,8 @@ export interface Application {
 
 ```ts
 export interface ApplicationSnapshot {
+  /** Only present if the application has registered background tasks. */
+  readonly backgroundTasks?: BackgroundTasksSnapshot;
   readonly identity?: IdentityDiagnostics;
   readonly status: ApplicationStatus;
   readonly bots: readonly (BotSnapshot & {
@@ -305,6 +307,116 @@ export declare function atUserTag(userId: string): string;
 
 ```ts
 export type Awaitable<T> = T | Promise<T>;
+```
+
+### BackgroundSchedule {#root-BackgroundSchedule}
+
+```ts
+export type BackgroundSchedule =
+  | {
+      readonly delayMs: number;
+    }
+  | {
+      readonly intervalMs: number;
+      readonly initialDelayMs?: number;
+      /** 'delay' waits after completion. 'rate' skips missed slots on the original grid. */
+      readonly cadence?: 'delay' | 'rate';
+    }
+  | {
+      /** Next absolute Unix millisecond strictly after this bound. Return undefined to finish. */
+      readonly nextAt: (after: number) => number | undefined;
+    };
+```
+
+### BackgroundTask {#root-BackgroundTask}
+
+```ts
+export interface BackgroundTask {
+  /** Stop future runs, signal cancellation, then wait for any current operation to settle. */
+  stop(): Promise<void>;
+  snapshot(): BackgroundTaskSnapshot;
+}
+```
+
+### BackgroundTaskContext {#root-BackgroundTaskContext}
+
+```ts
+export interface BackgroundTaskContext {
+  readonly signal: AbortSignal;
+  /** Original slot, preserved across retries. */
+  readonly scheduledAt: number;
+  /** First attempt is 1. */
+  readonly attempt: number;
+}
+```
+
+### BackgroundTaskOptions {#root-BackgroundTaskOptions}
+
+```ts
+export interface BackgroundTaskOptions {
+  readonly schedule: BackgroundSchedule;
+  readonly run: (context: BackgroundTaskContext) => Awaitable<unknown>;
+  /** Explicitly opt in only when the operation can safely be repeated. */
+  readonly retry?: {
+    readonly delaysMs: readonly number[];
+    readonly shouldRetry: (error: unknown, context: BackgroundTaskContext) => boolean;
+  };
+}
+```
+
+### BackgroundTasks {#root-BackgroundTasks}
+
+```ts
+export declare abstract class BackgroundTasks {
+  abstract schedule(name: string, options: BackgroundTaskOptions): BackgroundTask;
+  abstract snapshot(): BackgroundTasksSnapshot;
+}
+```
+
+### BackgroundTaskSnapshot {#root-BackgroundTaskSnapshot}
+
+```ts
+export interface BackgroundTaskSnapshot {
+  readonly name: string;
+  readonly state:
+    | 'pending'
+    | 'scheduled'
+    | 'running'
+    | 'retrying'
+    | 'draining'
+    | 'stopped'
+    | 'completed'
+    | 'failed';
+  readonly runs: number;
+  readonly failures: number;
+  readonly retries: number;
+  readonly lastStartedAt?: number;
+  readonly lastFinishedAt?: number;
+  readonly lastDurationMs?: number;
+  readonly lastOutcome?: 'success' | 'error' | 'cancelled';
+  readonly runningMs?: number;
+  readonly nextRunAt?: number;
+}
+```
+
+### BackgroundTasksSnapshot {#root-BackgroundTasksSnapshot}
+
+```ts
+export interface BackgroundTasksSnapshot {
+  readonly running: number;
+  readonly draining: number;
+  readonly tasks: readonly BackgroundTaskSnapshot[];
+}
+```
+
+### bindOnInit {#root-bindOnInit}
+
+```ts
+export declare function bindOnInit<T>(
+  prototype: object,
+  token: InjectionToken<T>,
+  attach: (service: T, instance: object) => () => Awaitable<void>,
+): void;
 ```
 
 ### BotHandle {#root-BotHandle}
@@ -1019,6 +1131,7 @@ export type DiagnosticsStage =
   | 'event.run'
   | 'event.total'
   | 'event.drain'
+  | 'background.run'
   | 'handler.total'
   | 'handler.middleware'
   | 'handler.guard'
@@ -3568,6 +3681,7 @@ export interface QueueSnapshot {
 ```ts
 export interface ReadonlyQQClient {
   readonly appId: string;
+  readonly getSelf: QQClient['getSelf'];
   readonly getGroupInfo: QQClient['getGroupInfo'];
   readonly getGroupBotState: QQClient['getGroupBotState'];
   /** Cancel outstanding work and release the account. Safe to call repeatedly. */

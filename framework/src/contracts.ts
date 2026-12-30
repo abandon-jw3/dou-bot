@@ -2,6 +2,7 @@
 import type { RequestListener } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Pool, PoolClient, QueryResult, QueryResultRow } from 'pg';
+import type { BackgroundTasksSnapshot } from './background.js';
 import type { DiagnosticsOptions, DiagnosticsReader } from './diagnostics/contracts.js';
 
 export type Awaitable<T> = T | Promise<T>;
@@ -704,6 +705,8 @@ export interface ActiveOutboundSnapshot {
   readonly bots: readonly ActiveBotQueueSnapshot[];
 }
 export interface ApplicationSnapshot {
+  /** Only present if the application has registered background tasks. */
+  readonly backgroundTasks?: BackgroundTasksSnapshot;
   readonly identity?: IdentityDiagnostics;
   readonly status: ApplicationStatus;
   readonly bots: readonly (BotSnapshot & { readonly appId: string })[];
