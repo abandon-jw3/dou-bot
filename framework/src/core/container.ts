@@ -1,4 +1,5 @@
 import type {
+  Awaitable,
   ContextMiddleware,
   InjectionToken,
   ModuleMetadata,
@@ -6,6 +7,7 @@ import type {
   Type,
 } from '../contracts.js';
 import { FrameworkError } from './errors.js';
+import { initBindings } from './init-bindings.js';
 import {
   constructorTokens,
   isController,
@@ -96,7 +98,8 @@ export class Container {
   private readonly appBindings = new Map<InjectionToken, Binding>();
   private readonly builtins = new Map<InjectionToken, Binding>();
   private readonly order: Binding[] = [];
-  private readonly managed: object[] = [];
+  private readonly managed: { instance: object; module: Type }[] = [];
+  private readonly detach: (() => Awaitable<void>)[] = [];
   private readonly external = new Set<object>();
   private readonly registered = new Set<object>();
   private readonly destroyed = new Set<object>();
@@ -320,7 +323,7 @@ export class Container {
         !this.registered.has(value)
       ) {
         this.registered.add(value);
-        this.managed.push(value);
+        this.managed.push({ instance: value, module: binding.owner.type });
         this.labels.set(value, `${binding.owner.type.name}:${tokenName(binding.token)}`);
         // A factory can finish after the startup/close deadline. Dispose its late resource too.
         if (this.closing) await this.destroy(this.closingDeadline);
@@ -400,7 +403,7 @@ export class Container {
   ): Promise<void> {
     const instances = name === 'onApplicationStopping' ? [...this.managed].reverse() : this.managed;
     const failures: unknown[] = [];
-    for (const instance of instances) {
+    for (const { instance } of instances) {
       try {
         signal.throwIfAborted();
         const hook: unknown = Reflect.get(instance, name);
@@ -409,6 +412,26 @@ export class Container {
       } catch (error) {
         if (name !== 'onApplicationStopping') throw error;
         failures.push(error);
+      }
+    }
+    // A listener's source can be provided by a later module and is not necessarily
+    // a constructor dependency. Both must be initialized before we connect them.
+    if (name === 'onModuleInit') {
+      for (const { instance, module } of this.managed) {
+        for (const binding of initBindings(instance)) {
+          signal.throwIfAborted();
+          const service = this.reference(binding.token, module)();
+          const cleanup = binding.attach(service, instance);
+          if (typeof cleanup !== 'function') {
+            // Reject asynchronous setup without leaving a rejected Promise unhandled.
+            void Promise.resolve(cleanup).catch(() => {});
+            throw new FrameworkError(
+              'HANDLER_CONTRACT',
+              'A listener binding must return a detach function synchronously',
+            );
+          }
+          this.detach.push(cleanup);
+        }
       }
     }
     if (failures.length)
@@ -423,7 +446,19 @@ export class Container {
     const controller = new AbortController();
     const failures: unknown[] = [];
     let timedOut = false;
-    for (const instance of [...this.managed].reverse()) {
+    // Disconnect in reverse attachment order while every source is still available.
+    while (this.detach.length) {
+      const remove = this.detach.pop()!;
+      try {
+        const done = remove();
+        if (done !== undefined)
+          await bounded(Promise.resolve(done), deadline, undefined, this.clock);
+      } catch (error) {
+        failures.push(error);
+        if (error instanceof FrameworkError && error.code === 'SHUTDOWN_TIMEOUT') timedOut = true;
+      }
+    }
+    for (const { instance } of [...this.managed].reverse()) {
       if (this.destroyed.has(instance)) continue;
       this.destroyed.add(instance);
       try {

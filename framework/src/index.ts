@@ -70,6 +70,7 @@ export {
 export { getEventInfo } from './qq/event-info.js';
 export { selectAttachments } from './core/attachments.js';
 export { createContextKey } from './core/context-state.js';
+export { bindOnInit } from './core/init-bindings.js';
 export { HelpModule } from './core/help.js';
 export { GroupSyncModule } from './group-sync/module.js';
 export { GroupSyncService, type GroupSyncOptions } from './group-sync/service.js';
