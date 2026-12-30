@@ -484,6 +484,25 @@ export interface IdentityAddressFilter {
 export interface UserAddressFilter extends IdentityAddressFilter {
   readonly scene?: UserAddress['scene'];
 }
+/** Linked by default. Historical owners require an explicit unbound or missing expectation. */
+export type GroupIdentityCheck = Pick<
+  GroupIdentityAddress,
+  'appId' | 'groupId' | 'identityId' | 'unionOpenId'
+> &
+  (
+    | {
+        readonly binding?: 'linked' | 'unbound';
+        readonly active: boolean;
+        readonly changedAt: number | null;
+        /** Omit if a route change is irrelevant to the operation. */
+        readonly routeLearned?: boolean;
+      }
+    | { readonly binding: 'missing' }
+  );
+export interface IdentityChecks {
+  readonly users?: readonly UserIdentityAddress[];
+  readonly groups?: readonly GroupIdentityCheck[];
+}
 /** Each SQL projection references the same text parameter containing the permitted accounts. */
 export interface PostgresIdentitySources {
   readonly parameter: string;

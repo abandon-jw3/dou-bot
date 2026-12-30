@@ -157,7 +157,7 @@ export function assertIdentityTransaction(client: ClientBase): void {
   if (client.getTransactionStatus?.() !== 'T')
     throw new FrameworkError(
       'HANDLER_CONTRACT',
-      'Identity writes require an open transaction on one PostgreSQL client',
+      'Identity operations require an open transaction on one PostgreSQL client',
     );
 }
 async function runPostgres<T>(client: ClientBase, change: Change<T>): Promise<T> {

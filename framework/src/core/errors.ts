@@ -11,6 +11,14 @@ export class FrameworkError extends Error {
   }
 }
 
+/** A transaction cannot lock and confirm its complete set of identity evidence. */
+export class IdentityChangedError extends FrameworkError {
+  override readonly name: string = 'IdentityChangedError';
+  constructor() {
+    super('IDENTITY', 'Identity evidence changed or is locked by another transaction');
+  }
+}
+
 /** Group verification, address ownership, or lifecycle precondition failed. */
 export class GroupIdentityError extends FrameworkError {
   override readonly name: string = 'GroupIdentityError';

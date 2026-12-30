@@ -2,7 +2,12 @@ import 'reflect-metadata/lite';
 
 export * from './contracts.js';
 export type * from './diagnostics/contracts.js';
-export { FrameworkError, QQApiError, GroupIdentityError } from './core/errors.js';
+export {
+  FrameworkError,
+  QQApiError,
+  GroupIdentityError,
+  IdentityChangedError,
+} from './core/errors.js';
 export {
   verifyGroupIdentity,
   isQQUnionOpenId,
@@ -58,3 +63,4 @@ export { inspectFrameworkSchema, postgresGroupMemberProfiles } from './database/
 export { memberDisplayName } from './core/identity.js';
 export { importPostgresIdentities } from './database/identity-import.js';
 export { postgresIdentitySources } from './database/identity-query.js';
+export { lockPostgresIdentities, verifySqliteIdentities } from './database/identity-lock.js';
