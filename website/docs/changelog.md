@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.12.0 · 2026-12-30
+
+- 新增 [`classifyQQError` 和 `classifyQQResponse`](./api/errors.md#qq-error-classification)，按操作区分限频、离群、权限不明确、群资料不全和投递结果未确认。保留既有错误接口，数据库仍为 v3。
+- 群消息的被动回复与主动发送保留各自的分类。平台码优先于文案，重定向、超时、服务端异常或无效回执不能单独触发重发或退群处理。
+- 群核验异常保留原始原因。日志可按 `qqOperation` 和 `qqErrorKind` 检索，避免记录含群地址的完整请求路径。
+
 ## 2.11.0 · 2026-12-30
 
 - `postgresIdentityDomainSources` 提供[指定共享域的历史归属、成员活动与群地址状态](./guide/identity.md#domain-identity)。线上授权和投递仍须限定原账号。需要按账号筛选时使用 `postgresIdentitySources`。

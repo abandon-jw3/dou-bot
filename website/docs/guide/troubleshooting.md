@@ -33,7 +33,7 @@
 
 ## 请求失败时记录什么
 
-- QQApiError：记录可用的 httpStatus、qqCode、traceId、method、path。
+- QQ 接口失败可用[操作与错误分类](../api/errors.md#qq-error-classification)排查。记录分类、状态码和必要的 traceId，避免记录含地址或参数的原始路径。
 - ErrorContext：记录 phase 和处理器位置。
 - 重试前判断是否可能重复操作；`pending-audit` 表示等待审核。
 

@@ -627,6 +627,25 @@ export interface CanActivate {
 }
 ```
 
+### classifyQQError {#root-classifyQQError}
+
+```ts
+export declare function classifyQQError(
+  error: unknown,
+  delivery?: BroadcastDelivery,
+): QQErrorClassification;
+```
+
+### classifyQQResponse {#root-classifyQQResponse}
+
+```ts
+export declare function classifyQQResponse(
+  operation: QQOperation,
+  status: number,
+  body: unknown,
+): QQErrorClassification | undefined;
+```
+
 ### ClassProvider {#root-ClassProvider}
 
 ```ts
@@ -1235,7 +1254,7 @@ export type GroupIdentityCheck = Pick<
 export declare class GroupIdentityError extends FrameworkError {
   readonly reason: GroupIdentityFailure;
   readonly name: string;
-  constructor(reason: GroupIdentityFailure);
+  constructor(reason: GroupIdentityFailure, options?: ErrorOptions);
   get retryable(): boolean;
   get rejected(): boolean;
 }
@@ -2634,6 +2653,42 @@ export interface QQDispatch<T = unknown> {
 }
 ```
 
+### QQErrorClassification {#root-QQErrorClassification}
+
+```ts
+export interface QQErrorClassification {
+  readonly kind: QQErrorKind;
+  readonly operation: QQOperation;
+  /** Only an explicit refusal is a rejection. A timed-out write may already have taken effect. */
+  readonly outcome: 'rejected' | 'unknown';
+  /** Numeric QQ code, or the HTTP status if no QQ code was returned. */
+  readonly code?: string;
+}
+```
+
+### QQErrorKind {#root-QQErrorKind}
+
+```ts
+export type QQErrorKind =
+  | 'removed'
+  | 'mismatch'
+  | 'incomplete'
+  | 'stale'
+  | 'authentication'
+  | 'forbidden'
+  | 'permission-uncertain'
+  | 'proactive-disabled'
+  | 'rate-limited'
+  | 'passive-rejected'
+  | 'timeout'
+  | 'transport'
+  | 'cancelled'
+  | 'unavailable'
+  | 'invalid-response'
+  | 'rejected'
+  | 'unknown';
+```
+
 ### QQEventContext {#root-QQEventContext}
 
 ```ts
@@ -2997,6 +3052,12 @@ export interface QQMuteScheduleRule {
   readonly end_at: string;
   readonly enabled: boolean;
 }
+```
+
+### QQOperation {#root-QQOperation}
+
+```ts
+export type QQOperation = keyof QQApi | 'getToken' | 'unknown';
 ```
 
 ### QQReplyFields {#root-QQReplyFields}

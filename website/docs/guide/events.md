@@ -40,17 +40,17 @@ export class EventLogger {
 
 ## 查询群基本信息
 
-从 2.6.0 起，可在群消息处理器中主动读取群名和人数。传入当前机器人的群 OpenID。后台任务通过 `bots.get(appId).client` 选择账号，再传入同一账号下的 `groupId`。
+从 2.6.0 起，可在群消息处理器中主动读取群名和人数。下例的[错误分类](../api/errors.md#qq-error-classification)从 2.12.0 起可用。传入当前机器人的群 OpenID。后台任务通过 `bots.get(appId).client` 选择账号，再传入同一账号下的 `groupId`。
 
 ```ts
-import { QQApiError, type GroupMessageContext } from 'dou-bot';
+import { classifyQQError, type GroupMessageContext } from 'dou-bot';
 
 async function describeGroup(ctx: GroupMessageContext) {
   try {
     const info = await ctx.client.getGroupInfo(ctx.groupId, { timeoutMs: 3000 });
     return `${info.groupName} · ${info.memberCount} 人`;
   } catch (error) {
-    if (error instanceof QQApiError && String(error.qqCode) === '11253') {
+    if (classifyQQError(error).kind === 'forbidden') {
       return '当前机器人尚未开通群资料查询。';
     }
     throw error;

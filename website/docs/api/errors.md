@@ -38,6 +38,38 @@ new FrameworkError(code: FrameworkErrorCode, message: string, options?: ErrorOpt
 - 平台码从 `error.qqCode` 读取，可为数字或字符串。HTTP 状态、平台码和 traceId 均可能缺失。广播还需检查逐项结果。
 - [QQ 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 使用 `err_code` 和 `trace_id`。从 2.2.1 起，普通 API 和令牌请求优先采用非零 `err_code`，否则检查 `code`。即使 HTTP 状态为 200，非零业务码也会触发 `QQApiError`。追踪 ID 优先取 `X-Tps-Trace-Id` 响应头，缺失时读取正文 `trace_id`。
 
+## 按 QQ 操作判断失败原因 {#qq-error-classification}
+
+`2.12.0` 提供 [`classifyQQError`](./types.md#root-classifyQQError)。在捕获到异常或收到广播失败项时调用。返回只读分类，保留原异常和既有的 `QQApiError`、`GroupIdentityError` 接口。
+
+```ts
+import { classifyQQError } from 'dou-bot';
+
+function describeFailure(error: unknown) {
+  const failure = classifyQQError(error);
+  if (failure.kind === 'removed') return '请核实原机器人是否已离群。';
+  if (failure.kind === 'permission-uncertain') return '请查询原入口的机器人权限。';
+  if (failure.kind === 'rate-limited') return '该账号请求过于频繁。';
+  if (failure.outcome === 'unknown') return '无法确认发送结果，请勿重复发送。';
+  return 'QQ 拒绝了本次请求。';
+}
+```
+
+| 字段        | 含义                                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operation` | QQ 操作名，例如 `getGroupBotState`、`getGroupInfo`、`sendGroupMessage` 或 `getToken`。自定义 API 路径一般为 `request`，缺乏上下文时为 `unknown` |
+| `kind`      | 原因分类，完整列表见 [QQErrorKind](./types.md#root-QQErrorKind)                                                                                 |
+| `outcome`   | `rejected` 表示 QQ 明确拒绝了请求。`unknown` 表示无法据此确定结果。发起发送前的拦截、过期与取消仍使用广播逐项状态判断                           |
+| `code`      | 可选的纯数字字符串。优先取平台码，缺失时可取 HTTP 状态。分类不包含原始路径、错误文案、请求体和凭据                                              |
+
+- 同一平台码随操作而变。`40011026` 在读取 `bot_state` 时归为 `removed`，发送群消息时归为 `permission-uncertain`。后者与 `40034102` 一样，应当通过原账号复核权限。`40034105` 表示主动消息已关闭。权限不足、超时、限频均不能作为离群依据。
+- 缺少群名或人数时为 `incomplete`。群地址不匹配时为 `mismatch`。`verifyGroupIdentity` 仍按原有 `reason`、`retryable` 与 `rejected` 表达身份核验结果，底层异常可通过 `cause` 检查。身份核验的 `rejected` 与接口请求的 `outcome` 含义不同。
+- HTTP 429 和平台限频码统一归为 `rate-limited`。框架保留请求实际使用的回复方式，广播回执可直接分类。手动构造的被动回复错误可传 `classifyQQError(error, 'passive')`，此时 `22009` 属于 `passive-rejected`。由框架执行已有的主动发送退避和被动回退规则，应用无需重复发送。
+- 删除消息和禁言操作中的 `11255` 可能指向消息或成员，不能据此认定机器人离群。只有未提供平台码、且明确拒绝的旧式回复文案表明被动回复失效时，才按文案回退。
+- HTTP 重定向、408、5xx、传输中断、响应过大或回执无法解析时，即便带有其他平台码，也不能据此停用群或认定消息未送达。`pending-audit` 仍通过成功返回的发送结果表示。
+- 自行获取并解析 QQ JSON 的服务端代码可用 [`classifyQQResponse(operation, status, body)`](./types.md#root-classifyQQResponse) 检查 HTTP 状态、`err_code` 和 `code`。无错误时返回 `undefined`，调用方仍须验证业务字段。此函数不请求 QQ。
+- 框架可在日志中附加 `qqOperation` 和 `qqErrorKind`。仅记录排障所需的分类和追踪信息，不向浏览器、群消息或日志转发原始异常。
+
 ## ErrorContext 与 onError
 
 - ErrorContext 必有 phase；appId、sourceAppId 及事件/处理器信息按错误场景提供。

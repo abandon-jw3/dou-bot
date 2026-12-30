@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.11.0** 支持 [PostgreSQL 同域身份查询与历史核查](./guide/identity.md#domain-identity)。可在业务事务中锁定原地址，读取成员活动和退群时间，在离线归并前锁定数据来源。数据库仍为 v3。详见[更新日志](./changelog.md)。
+**dou-bot 2.12.0** 提供 [QQ 接口错误分类](./api/errors.md#qq-error-classification)。同一错误码可按接口和发送方式区分，广播回执保留实际请求的分类。详见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.11.0
+npm install --save-exact dou-bot@2.12.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

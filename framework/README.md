@@ -2,6 +2,8 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
+**2.12.0** 提供 `classifyQQError` 和 `classifyQQResponse`，按 QQ 操作区分限频、离群、权限、资料不完整和发送结果未确认。保留 `QQApiError` 和 `GroupIdentityError`，无需数据库迁移。详见 [QQ 接口错误分类](https://abandon-jw3.github.io/dou-bot/api/errors.html#qq-error-classification)。
+
 **2.11.0** 支持 [PostgreSQL 同域历史查询、成员活动与退群记录、映射核查和离线快照锁](https://abandon-jw3.github.io/dou-bot/guide/identity.html#domain-identity)。数据库沿用 v3。在线授权和投递仍需核对原账号及入口。
 
 **2.10.0** 支持按原地址批量查询统一用户和群、按统一编号跨机器人反查地址，以及在调用方的 PostgreSQL 或 SQLite 事务内复核身份。数据库沿用 v3。用法与升级要求见[批量查询与事务复核](https://abandon-jw3.github.io/dou-bot/guide/identity.html#batch-identity)。自定义 `IdentityService` 实现需补齐四个批量查询方法。
@@ -42,7 +44,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.11.0
+npm install --save-exact dou-bot@2.12.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置（使用 SQLite 时可省略 PostgreSQL 项，直接传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }`）：
