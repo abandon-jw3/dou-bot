@@ -2,7 +2,6 @@ import type { AppOptions, BotOptions } from '../contracts.js';
 import { resolveBotOptions, resolveSharedOptions } from './config.js';
 import { boolean, integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
-import { hasControlCharacters } from './utils.js';
 import { identityDomain, validateDomain } from './identity-domain.js';
 import { resolveDatabaseSettings } from '../database/index.js';
 import { outboundSettings } from './outbound.js';
@@ -55,13 +54,6 @@ export function resolveApplication(options: AppOptions) {
   const bots: ReturnType<typeof resolveBotOptions>[] = [];
   for (const bot of rawBots) {
     keys(bot, ['identityDomain', 'appId', 'secret', 'transport', 'api', 'interactions'], 'bot');
-    if (
-      typeof bot.appId !== 'string' ||
-      !bot.appId.trim() ||
-      bot.appId.length > 1024 ||
-      hasControlCharacters(bot.appId, true)
-    )
-      throw new FrameworkError('CONFIG', 'Invalid bot appId');
     if (
       bot.transport?.type === 'webhook' &&
       (bot.transport.listen !== undefined ||

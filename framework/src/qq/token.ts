@@ -1,4 +1,4 @@
-import type { ResolvedOptions } from '../core/config.js';
+import type { ResolvedQQAccount } from '../core/config.js';
 import type { ErrorReporter } from '../core/logging.js';
 import { FrameworkError } from '../core/errors.js';
 import { isRecord } from '../core/utils.js';
@@ -21,7 +21,7 @@ export class TokenManager {
   private suspended = false;
   private retries = 0;
   constructor(
-    private readonly config: ResolvedOptions,
+    private readonly config: ResolvedQQAccount,
     private readonly http: HttpRuntime,
     private readonly reporter: ErrorReporter,
     private readonly clock: Clock = systemClock,

@@ -11,7 +11,7 @@ import type {
 } from '../contracts.js';
 import { FrameworkError } from './errors.js';
 import { boolean, integer, keys } from './config-validation.js';
-import { callable, isRecord, nonempty } from './utils.js';
+import { callable, hasControlCharacters, isRecord, nonempty } from './utils.js';
 import { resolvePrompts } from './prompts.js';
 
 export type ResolvedWsTransport = {
@@ -32,16 +32,20 @@ export type ResolvedWebhookTransport = {
   maxConcurrentRequests: number;
   maxSignatureAgeMs: number;
 };
+export interface ResolvedQQAccount {
+  readonly appId: string;
+  readonly secret: string;
+  readonly api: Readonly<Required<QQApiOptions>>;
+}
+
 export type ResolvedOptions<
   T extends ResolvedWsTransport | ResolvedWebhookTransport =
     ResolvedWsTransport | ResolvedWebhookTransport,
-> = ReturnType<typeof resolveSharedOptions> & {
-  appId: string;
-  secret: string;
-  api: Readonly<Required<QQApiOptions>>;
-  acknowledge: 'auto' | 'manual';
-  transport: T;
-};
+> = ReturnType<typeof resolveSharedOptions> &
+  ResolvedQQAccount & {
+    acknowledge: 'auto' | 'manual';
+    transport: T;
+  };
 
 const executionDefaults: Required<ExecutionOptions> = {
   concurrency: 8,
@@ -150,10 +154,16 @@ export function resolveSharedOptions(raw: SharedOptions) {
   });
 }
 
-export function resolveBotOptions(
-  raw: AccountOptions,
-  shared: ReturnType<typeof resolveSharedOptions>,
-): ResolvedOptions {
+export function resolveQQAccount(
+  raw: Pick<AccountOptions, 'appId' | 'secret' | 'api'>,
+): ResolvedQQAccount {
+  if (
+    typeof raw.appId !== 'string' ||
+    !raw.appId.trim() ||
+    raw.appId.length > 1024 ||
+    hasControlCharacters(raw.appId, true)
+  )
+    throw new FrameworkError('CONFIG', 'Invalid bot appId');
   nonempty(raw.secret, 'secret');
   const api = raw.api ?? {};
   keys(
@@ -174,6 +184,34 @@ export function resolveBotOptions(
   const tokenEndpoint = api.tokenEndpoint ?? 'https://bots.qq.com/app/getAppAccessToken';
   nonempty(baseUrl, 'baseUrl');
   nonempty(tokenEndpoint, 'tokenEndpoint');
+  return Object.freeze({
+    appId: raw.appId,
+    secret: raw.secret,
+    api: Object.freeze({
+      sandbox,
+      baseUrl: parseEndpoint(
+        baseUrl,
+        ['https:', 'http:'],
+        'Invalid endpoint origin or credentials',
+        true,
+      ).origin,
+      tokenEndpoint: parseEndpoint(
+        tokenEndpoint,
+        ['https:', 'http:'],
+        'Invalid endpoint origin or credentials',
+      ).href,
+      requestTimeoutMs: integer(api.requestTimeoutMs, 10000, 'requestTimeoutMs'),
+      maxUploadBytes: integer(api.maxUploadBytes, 10485760, 'maxUploadBytes'),
+      maxResponseBytes: integer(api.maxResponseBytes, 1048576, 'maxResponseBytes'),
+    }),
+  });
+}
+
+export function resolveBotOptions(
+  raw: AccountOptions,
+  shared: ReturnType<typeof resolveSharedOptions>,
+): ResolvedOptions {
+  const account = resolveQQAccount(raw);
   const interactions = raw.interactions ?? {};
   keys(interactions, ['acknowledge'], 'interactions');
   const acknowledge = interactions.acknowledge ?? 'auto';
@@ -252,27 +290,9 @@ export function resolveBotOptions(
     };
   } else throw new FrameworkError('CONFIG', 'Unknown transport');
   return Object.freeze({
-    appId: raw.appId,
-    secret: raw.secret,
+    ...account,
     ...shared,
     acknowledge,
     transport: Object.freeze(resolvedTransport),
-    api: Object.freeze({
-      sandbox,
-      baseUrl: parseEndpoint(
-        baseUrl,
-        ['https:', 'http:'],
-        'Invalid endpoint origin or credentials',
-        true,
-      ).origin,
-      tokenEndpoint: parseEndpoint(
-        tokenEndpoint,
-        ['https:', 'http:'],
-        'Invalid endpoint origin or credentials',
-      ).href,
-      requestTimeoutMs: integer(api.requestTimeoutMs, 10000, 'requestTimeoutMs'),
-      maxUploadBytes: integer(api.maxUploadBytes, 10485760, 'maxUploadBytes'),
-      maxResponseBytes: integer(api.maxResponseBytes, 1048576, 'maxResponseBytes'),
-    }),
   });
 }

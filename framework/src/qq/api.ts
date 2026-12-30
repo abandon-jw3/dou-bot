@@ -15,7 +15,7 @@ import type {
   RequestOptions,
   SendResult,
 } from '../contracts.js';
-import type { ResolvedOptions } from '../core/config.js';
+import type { ResolvedQQAccount } from '../core/config.js';
 import { orderedSecrets } from '../core/logging.js';
 import { FrameworkError } from '../core/errors.js';
 import { everyDense, keys } from '../core/config-validation.js';
@@ -228,7 +228,7 @@ function validateMessagePayload(payload: QQMessagePayload): void {
 
 export class HttpQQApi extends QQApi {
   constructor(
-    private readonly config: ResolvedOptions,
+    private readonly config: ResolvedQQAccount,
     private readonly http: HttpRuntime,
     private readonly tokens: TokenManager,
     private readonly clock: Clock = systemClock,

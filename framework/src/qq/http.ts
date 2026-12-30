@@ -1,5 +1,5 @@
 import type { HttpMethod, RequestOptions } from '../contracts.js';
-import type { ResolvedOptions } from '../core/config.js';
+import type { ResolvedQQAccount } from '../core/config.js';
 import { FrameworkError, QQApiError } from '../core/errors.js';
 import { bounded, isRecord, waitUntilIdle } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
@@ -71,24 +71,29 @@ export function qqApiError(
 }
 
 export type FetchPort = typeof globalThis.fetch;
-export class HttpRuntime {
-  private nextGroupInfo = 0;
-  private readonly groupWaiters = new Set<() => void>();
-  private groupTimer: Timer | undefined;
+class GroupPacing {
+  next = 0;
+  readonly waiters = new Set<() => void>();
+  timer: Timer | undefined;
+}
 
-  private wakeGroupInfo(): void {
-    if (!this.groupWaiters.size) {
-      this.groupTimer?.cancel();
-      this.groupTimer = undefined;
+export class HttpRuntime {
+  private readonly groupInfo = new GroupPacing();
+  private readonly groupState: GroupPacing | undefined;
+
+  private wakeGroup(pacing: GroupPacing): void {
+    if (!pacing.waiters.size) {
+      pacing.timer?.cancel();
+      pacing.timer = undefined;
       return;
     }
-    if (this.groupTimer) return;
-    const remaining = this.nextGroupInfo - this.clock.monotonic();
-    if (remaining <= 0) this.groupWaiters.values().next().value?.();
+    if (pacing.timer) return;
+    const remaining = pacing.next - this.clock.monotonic();
+    if (remaining <= 0) pacing.waiters.values().next().value?.();
     else
-      this.groupTimer = this.clock.timeout(() => {
-        this.groupTimer = undefined;
-        this.wakeGroupInfo();
+      pacing.timer = this.clock.timeout(() => {
+        pacing.timer = undefined;
+        this.wakeGroup(pacing);
       }, Math.ceil(remaining));
   }
   private state: 'open' | 'draining' | 'closed' = 'open';
@@ -96,11 +101,18 @@ export class HttpRuntime {
   private readonly waiters = new Set<() => void>();
   managed: (signal: AbortSignal | undefined) => boolean = () => false;
   constructor(
-    private readonly options: ResolvedOptions,
+    private readonly options: ResolvedQQAccount & { readonly paceGroupState?: boolean },
     private readonly fetcher: FetchPort = fetch,
     private readonly clock: Clock = systemClock,
     readonly observer?: Diagnostics,
-  ) {}
+  ) {
+    if (options.paceGroupState) this.groupState = new GroupPacing();
+  }
+  private groupPacing(url: string) {
+    const endpoint = /^\/v2\/groups\/[^/]+\/(info|bot_state)$/u.exec(new URL(url).pathname)?.[1];
+    if (endpoint === 'info') return this.groupInfo;
+    if (endpoint === 'bot_state') return this.groupState;
+  }
   assertAllowed(signal?: AbortSignal, internal = false): void {
     signal?.throwIfAborted();
     if (
@@ -143,22 +155,23 @@ export class HttpRuntime {
     try {
       // A backlog or token refresh can bunch up calls admitted at different times.
       // Pace at the last synchronous boundary before fetch, independently for each account.
-      if (init.method === 'GET' && /^\/v2\/groups\/[^/]+\/info$/u.test(new URL(url).pathname)) {
+      const pacing = init.method === 'GET' ? this.groupPacing(url) : undefined;
+      if (pacing) {
         const now = this.clock.monotonic();
         if (now >= deadline) throw httpTimeoutError();
-        if (!this.groupWaiters.size && now >= this.nextGroupInfo) this.nextGroupInfo = now + 40;
+        if (!pacing.waiters.size && now >= pacing.next) pacing.next = now + 40;
         else {
           // FIFO with one pacing timer. Each caller still owns its cancellation and deadline.
           const { promise, resolve } = Promise.withResolvers<void>();
-          this.groupWaiters.add(resolve);
-          this.wakeGroupInfo();
+          pacing.waiters.add(resolve);
+          this.wakeGroup(pacing);
           try {
             await bounded(promise, deadline, signal, this.clock, httpTimeoutError);
             signal.throwIfAborted();
-            this.nextGroupInfo = this.clock.monotonic() + 40;
+            pacing.next = this.clock.monotonic() + 40;
           } finally {
-            this.groupWaiters.delete(resolve);
-            this.wakeGroupInfo();
+            pacing.waiters.delete(resolve);
+            this.wakeGroup(pacing);
           }
         }
       }

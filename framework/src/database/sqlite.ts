@@ -7,7 +7,7 @@ import {
 } from './identity-schema.js';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { SqliteDatabase } from '../contracts.js';
 import type { GroupMember, GroupRouteVerification, SqliteDatabaseOptions } from '../contracts.js';
 import { boolean, integer, keys } from '../core/config-validation.js';
@@ -48,6 +48,8 @@ function openConnection(settings: SqliteSettings): DatabaseSync {
   let db: DatabaseSync | undefined;
   try {
     if (settings.path !== ':memory:') mkdirSync(dirname(settings.path), { recursive: true });
+    // Read-only tools and PostgreSQL users do not need to initialize node:sqlite.
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
     db = new DatabaseSync(settings.path);
     db.exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = ${settings.busyTimeoutMs};`);
     if (settings.path !== ':memory:' && settings.wal)
