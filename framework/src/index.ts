@@ -54,6 +54,18 @@ export {
   GroupManagersOnly,
   Cooldown,
 } from './core/metadata.js';
+export {
+  resolveMentions,
+  atUserTag,
+  commandInputTag,
+  type MentionCandidate,
+  type MentionResolution,
+} from './qq/mentions.js';
+export {
+  commandText,
+  encodeCommandArgument,
+  type CommandOptionInput,
+} from './core/command-text.js';
 export { selectAttachments } from './core/attachments.js';
 export { createContextKey } from './core/context-state.js';
 export { HelpModule } from './core/help.js';

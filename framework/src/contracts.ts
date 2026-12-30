@@ -911,6 +911,8 @@ export interface MessageMention {
   readonly scope: MessageMentionScope;
   readonly isYou: boolean;
   readonly id?: string;
+  /** The second address when QQ sends an id and a different member_openid. */
+  readonly memberOpenId?: string;
   readonly username?: string;
   readonly bot?: boolean;
   readonly memberRole?: GroupRole;

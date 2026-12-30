@@ -1,5 +1,5 @@
 import type { ParameterBinding } from './metadata.js';
-import type { ArgumentToken } from './parser.js';
+import { optionLike, type ArgumentToken } from './parser.js';
 import type { Attachment } from '../contracts.js';
 import { attachmentCounts, attachmentLabels, selectAttachmentValues } from './attachments.js';
 import { boolean, keys as assertKeys } from './config-validation.js';
@@ -294,9 +294,6 @@ function convert(raw: string | undefined, rule: ValueRule): Scalar | undefined {
   return value;
 }
 
-function optionLike(token: ArgumentToken): boolean {
-  return !token.literal && (token.value.startsWith('--') || /^-[a-zA-Z]/u.test(token.value));
-}
 function usage(parameter: CompiledParameter): string | undefined {
   switch (parameter.kind) {
     case 'arg':

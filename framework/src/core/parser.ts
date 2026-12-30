@@ -6,6 +6,10 @@ export interface ArgumentToken {
   literal: boolean;
 }
 
+export function optionLike(token: ArgumentToken): boolean {
+  return !token.literal && (token.value.startsWith('--') || /^-[a-zA-Z]/u.test(token.value));
+}
+
 export function extractCommandHead(
   content: string,
   prefix: string,

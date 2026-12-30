@@ -9,6 +9,7 @@ import type {
   MessageTarget,
   QQDispatch,
 } from '../contracts.js';
+import { groupMentionContent } from './mentions.js';
 import { isGroupRole } from '../core/access.js';
 import { hasControlCharacters, isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
@@ -189,6 +190,9 @@ function normalizeMentions(input: unknown): readonly MessageMention[] {
         scope,
         isYou,
         ...(mentionId === undefined ? {} : { id: mentionId }),
+        ...(scope !== 'all' && id(entry.member_openid) && entry.member_openid !== mentionId
+          ? { memberOpenId: id(entry.member_openid)! }
+          : {}),
         ...(username === undefined ? {} : { username }),
         ...(typeof entry.bot === 'boolean' ? { bot: entry.bot } : {}),
         ...(memberRole === undefined ? {} : { memberRole }),
@@ -285,27 +289,6 @@ function normalizeReference(
   });
 }
 
-function groupContent(content: string, mentions: unknown): string {
-  if (!Array.isArray(mentions)) return content;
-  const selfIds = new Set<string>();
-  for (const mention of mentions as unknown[]) {
-    if (!isRecord(mention) || mention.is_you !== true || mention.scope === 'all') continue;
-    for (const value of [mention.id, mention.member_openid]) {
-      const mentionId = id(value);
-      if (mentionId) selfIds.add(mentionId);
-    }
-  }
-  // Match only leading mentions proven to address this bot in this event.
-  // Other users, other bots, @all, and mentions inside command arguments stay intact.
-  let offset = 0;
-  while (selfIds.size > 0) {
-    const match = /^\s*<@!?([A-Za-z0-9_-]+)>\s*/u.exec(content.slice(offset));
-    if (!match?.[1] || !selfIds.has(match[1])) break;
-    offset += match[0].length;
-  }
-  return content.slice(offset);
-}
-
 export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()): NormalizeResult {
   const data = raw.d;
   const invalid = (reason: string): NormalizeResult => ({ status: 'invalid', reason });
@@ -370,9 +353,8 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
     const rawContent = typeof data.content === 'string' ? data.content : '';
     const { content: strippedContent, faces } = parseRichContent(rawContent);
     const mentions = scene === 'group' ? normalizeMentions(data.mentions) : EMPTY_MENTIONS;
-    const mentionedBot =
-      scene === 'group' &&
-      (raw.t === 'GROUP_AT_MESSAGE_CREATE' || mentions.some((m) => m.isYou && m.scope !== 'all'));
+    const { content, directed } = groupMentionContent(strippedContent, mentions);
+    const mentionedBot = scene === 'group' && (raw.t === 'GROUP_AT_MESSAGE_CREATE' || directed);
     const reference = normalizeReference(data, refMsgIdx);
     return {
       status: 'ok',
@@ -400,7 +382,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
         ...(msgIdx && { msgIdx }),
         ...(ark && { ark }),
         rawContent,
-        content: scene === 'group' ? groupContent(strippedContent, data.mentions) : strippedContent,
+        content,
         ...(messageType === undefined ? {} : { messageType }),
         attachments,
         mentions,
