@@ -8,12 +8,12 @@ import type {
   GroupMemberListOptions,
   GroupMembersOptions,
   GroupTarget,
-  QQDispatch,
+  QQEventInfo,
 } from '../contracts.js';
 import type { Clock } from './clock.js';
 import { boolean, integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
-import { addressId, isAddressId } from './group-routes.js';
+import { addressId } from './group-routes.js';
 import { isRecord } from './utils.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -61,19 +61,15 @@ export function groupMembersSettings(input: GroupMembersOptions = {}): GroupMemb
   });
 }
 
-function validId(value: unknown): string | undefined {
-  return isAddressId(value) ? value : undefined;
-}
-
-/** Extract identifiers from QQ GROUP_MEMBER_REMOVE payloads without rejecting custom observers. */
 export function groupMemberRemoval(
-  raw: QQDispatch,
+  info: QQEventInfo,
+  identityEnabled: boolean,
 ): { groupId: string; userId: string } | undefined {
-  if (raw.t !== 'GROUP_MEMBER_REMOVE' || !isRecord(raw.d)) return undefined;
-  const groupId = validId(raw.d.group_id) ?? validId(raw.d.group_openid);
-  const userId = validId(raw.d.member_openid) ?? validId(raw.d.group_member_openid);
-  if (!groupId || !userId) return undefined;
-  return { groupId, userId };
+  if (info.eventName !== 'GROUP_MEMBER_REMOVE') return;
+  if (info.memberChange) return info.memberChange;
+  // Legacy non-identity caches use the same preferred group_id as incoming messages.
+  if (!identityEnabled && info.groupId && info.userId)
+    return { groupId: info.groupId, userId: info.userId };
 }
 
 export function assertGroupTarget(target: unknown): asserts target is GroupTarget {

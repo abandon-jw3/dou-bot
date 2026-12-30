@@ -226,8 +226,8 @@ export class EventTask {
     this.reporter.report(error, {
       phase,
       appId: this.options.appId,
-      eventName: this.event.raw.t,
-      ...(this.event.raw.id ? { eventId: this.event.raw.id } : {}),
+      eventName: this.event.info.eventName,
+      ...(this.event.info.eventId ? { eventId: this.event.info.eventId } : {}),
       ...(this.event.kind === 'message' ? { messageId: this.event.messageId } : {}),
       ...location,
     });
@@ -248,8 +248,9 @@ export class EventTask {
   contextBase(event: NormalizedEvent = this.event): Omit<QQEventContext, 'client'> {
     return {
       appId: this.options.appId,
-      eventName: event.raw.t,
-      ...(event.raw.id === undefined ? {} : { eventId: event.raw.id }),
+      eventName: event.info.eventName,
+      event: event.info,
+      ...(event.info.eventId === undefined ? {} : { eventId: event.info.eventId }),
       receivedAt: event.receivedAt,
       ...(event.kind === 'event' && event.groupLifecycle
         ? { groupLifecycle: event.groupLifecycle }
@@ -406,14 +407,14 @@ export class EventTask {
             priority: 'high',
           });
         if (event.kind === 'button') {
-          if (!event.raw.id)
+          if (!event.info.eventId)
             throw new FrameworkError(
               'INVALID_STATE',
               'Interaction has no event_id for passive reply',
             );
           return this.client.sendPreparedMessage(target, message, {
             signal,
-            reply: { eventId: event.raw.id },
+            reply: { eventId: event.info.eventId },
           });
         }
         if (!scope)

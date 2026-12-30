@@ -8,15 +8,17 @@ import type {
   MessageReference,
   MessageTarget,
   QQDispatch,
+  QQEventInfo,
 } from '../contracts.js';
+import { eventInfo, isMessageEvent, lifecycle } from './event-info.js';
 import { groupMentionContent } from './mentions.js';
 import { isGroupRole } from '../core/access.js';
-import { hasControlCharacters, isRecord } from '../core/utils.js';
+import { isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import { identitySnapshot } from '../core/identity.js';
 import type { IdentitySnapshot } from '../core/identity.js';
 
-export type NormalizedEvent =
+export type NormalizedEvent = { readonly info: QQEventInfo } & (
   | {
       kind: 'message';
       raw: QQDispatch;
@@ -50,7 +52,8 @@ export type NormalizedEvent =
       data: string;
       timestamp?: number;
     }
-  | { kind: 'event'; raw: QQDispatch; receivedAt: number; groupLifecycle?: GroupLifecycleEvent };
+  | { kind: 'event'; raw: QQDispatch; receivedAt: number; groupLifecycle?: GroupLifecycleEvent }
+);
 type NormalizeResult =
   | { status: 'ok'; event: NormalizedEvent; conflictingFields?: readonly string[] }
   | { status: 'invalid'; reason: string };
@@ -74,44 +77,6 @@ export function isDispatch(value: unknown): value is QQDispatch {
     !!value.t &&
     Object.hasOwn(value, 'd')
   );
-}
-
-export function timestamp(value: unknown): number | undefined {
-  if (typeof value !== 'string') return undefined;
-  const normalized = value.includes('m=')
-    ? value
-        .slice(0, value.indexOf('m='))
-        .trim()
-        .replace(/\+(\d{4}) CST/, 'GMT+$1')
-    : value;
-  const result = Date.parse(normalized);
-  return Number.isFinite(result) ? result : undefined;
-}
-
-/** Normalize once against receipt time, never against the later handler/HTTP completion time. */
-export function effectiveEventTime(value: unknown, receivedAt: number): number {
-  if (typeof value !== 'string' && typeof value !== 'number') return receivedAt;
-  const n = Number(value);
-  const time = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : (timestamp(value) ?? receivedAt);
-  return Number.isSafeInteger(time) && time > 0 && time <= receivedAt ? time : receivedAt;
-}
-
-function lifecycle(raw: QQDispatch, receivedAt: number): GroupLifecycleEvent | undefined {
-  if ((raw.t !== 'GROUP_ADD_ROBOT' && raw.t !== 'GROUP_DEL_ROBOT') || !isRecord(raw.d)) return;
-  for (const value of [raw.d.group_openid, raw.d.group_id]) {
-    if (value == null) continue;
-    if (typeof value !== 'string' || value.length > 1024 || hasControlCharacters(value)) return;
-  }
-  const primary = id(raw.d.group_openid)?.trim();
-  const legacy = id(raw.d.group_id)?.trim();
-  if (primary && legacy && primary !== legacy) return;
-  const groupId = primary || legacy;
-  if (!groupId) return;
-  return Object.freeze({
-    kind: raw.t === 'GROUP_ADD_ROBOT' ? 'join' : 'leave',
-    groupId,
-    at: effectiveEventTime(raw.d.timestamp, receivedAt),
-  });
 }
 
 function normalizeAttachment(entry: unknown): Attachment | 'skip' | 'invalid' {
@@ -291,15 +256,12 @@ function normalizeReference(
 
 export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()): NormalizeResult {
   const data = raw.d;
+  const info = eventInfo(raw, receivedAt);
   const invalid = (reason: string): NormalizeResult => ({ status: 'invalid', reason });
-  if (['GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'C2C_MESSAGE_CREATE'].includes(raw.t)) {
+  if (isMessageEvent(raw.t)) {
     if (!isRecord(data) || !isRecord(data.author)) return invalid('Message author is missing');
     const scene = raw.t === 'C2C_MESSAGE_CREATE' ? 'private' : 'group';
-    const userId =
-      id(data.author.id) ??
-      id(scene === 'group' ? data.author.member_openid : data.author.user_openid);
-    const messageId = id(data.id);
-    const groupId = id(data.group_id) ?? id(data.group_openid);
+    const { userId, messageId, groupId } = info;
     const conflictingFields: string[] = [];
     const aliasUser = scene === 'group' ? data.author.member_openid : data.author.user_openid;
     if (id(data.author.id) && id(aliasUser) && data.author.id !== aliasUser)
@@ -333,15 +295,12 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
     const msgIdx = sceneIndex(ext, 'msg_idx=');
     const refMsgIdx = sceneIndex(ext, 'ref_msg_idx=');
     const ark = normalizeArk(data.ark_data);
-    const time = timestamp(data.timestamp);
+    const time = info.timestamp;
     const messageType =
       typeof data.message_type === 'number' && Number.isSafeInteger(data.message_type)
         ? data.message_type
         : undefined;
-    const memberRole =
-      scene === 'group' && isGroupRole(data.author.member_role)
-        ? data.author.member_role
-        : undefined;
+    const memberRole = info.memberRole;
     const memberNickname = scene === 'group' ? id(data.author.member_nickname) : undefined;
     const username =
       id(data.author.username) ??
@@ -362,6 +321,7 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       event: {
         kind: 'message',
         raw,
+        info,
         receivedAt,
         target,
         userId,
@@ -407,15 +367,11 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
               ? 'private'
               : undefined;
     if (!scene || (data.type !== undefined && data.type !== 11))
-      return { status: 'ok', event: { kind: 'event', raw, receivedAt } };
+      return { status: 'ok', event: { kind: 'event', raw, info, receivedAt } };
     if (!isRecord(data.data) || !isRecord(data.data.resolved))
       return invalid('Invalid interaction');
     const resolved = data.data.resolved;
-    const userId =
-      id(scene === 'group' ? data.group_member_openid : data.user_openid) ?? id(resolved.user_id);
-    const interactionId = id(data.id);
-    const buttonId = id(resolved.button_id);
-    const groupId = id(data.group_id) ?? id(data.group_openid);
+    const { userId, interactionId, buttonId, groupId } = info;
     if (
       !userId ||
       !interactionId ||
@@ -427,12 +383,13 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
     const target: MessageTarget =
       scene === 'group' ? { scene, groupId: groupId ?? '' } : { scene, userId };
     const groupUnionOpenId = scene === 'group' ? id(data.union_group_openid) : undefined;
-    const time = timestamp(data.timestamp);
+    const time = info.timestamp;
     return {
       status: 'ok',
       event: {
         kind: 'button',
         raw,
+        info,
         receivedAt,
         userId,
         identity: identitySnapshot({ id: userId }, target, groupUnionOpenId),
@@ -444,9 +401,9 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       },
     };
   }
-  const groupLifecycle = lifecycle(raw, receivedAt);
+  const groupLifecycle = lifecycle(raw, info);
   return {
     status: 'ok',
-    event: { kind: 'event', raw, receivedAt, ...(groupLifecycle ? { groupLifecycle } : {}) },
+    event: { kind: 'event', raw, info, receivedAt, ...(groupLifecycle ? { groupLifecycle } : {}) },
   };
 }

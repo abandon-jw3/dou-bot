@@ -66,6 +66,7 @@ export {
   encodeCommandArgument,
   type CommandOptionInput,
 } from './core/command-text.js';
+export { getEventInfo } from './qq/event-info.js';
 export { selectAttachments } from './core/attachments.js';
 export { createContextKey } from './core/context-state.js';
 export { HelpModule } from './core/help.js';

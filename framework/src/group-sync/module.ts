@@ -9,7 +9,7 @@ import {
   type QQGroupDelRobotEvent,
   type QQGroupBotProactiveMsgChangeEvent,
 } from '../contracts.js';
-import { isAddressId } from '../core/group-routes.js';
+import { getEventInfo } from '../qq/event-info.js';
 import { LOGGER } from '../core/logging.js';
 import { Controller, Ctx, Module, On } from '../core/metadata.js';
 import {
@@ -21,16 +21,10 @@ import {
 } from './permissions.js';
 import { GroupSyncService } from './service.js';
 
-function event(
-  ctx: Pick<QQEventContext, 'appId' | 'receivedAt'>,
-  data: { group_openid?: unknown; group_id?: unknown; timestamp?: unknown },
-) {
-  const { group_openid: primary, group_id: legacy, timestamp } = data;
-  if ((primary != null && !isAddressId(primary)) || (legacy != null && !isAddressId(legacy)))
-    return;
-  const groupId =
-    typeof primary === 'string' ? primary.trim() : typeof legacy === 'string' ? legacy.trim() : '';
-  if (!groupId || (typeof legacy === 'string' && groupId !== legacy.trim())) return;
+function event(ctx: QQEventContext, data: { timestamp?: unknown }) {
+  const { groupId, ambiguous } = getEventInfo(ctx);
+  if (!groupId || ambiguous) return;
+  const { timestamp } = data;
   const received = ctx.receivedAt;
   const second = Math.floor(received / 1000);
   if (
@@ -122,8 +116,8 @@ class GroupSyncController {
   }
 
   private async change(
-    ctx: Pick<QQEventContext, 'appId' | 'receivedAt'>,
-    data: { group_openid?: unknown; group_id?: unknown; timestamp?: unknown },
+    ctx: QQEventContext,
+    data: { timestamp?: unknown },
     patch: GroupPermissionPatch,
   ) {
     const update = event(ctx, data);

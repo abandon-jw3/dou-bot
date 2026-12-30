@@ -13,7 +13,7 @@ import type {
   GroupDeparture,
   QQClient,
 } from '../contracts.js';
-import { effectiveEventTime, type NormalizedEvent } from '../qq/normalize.js';
+import type { NormalizedEvent } from '../qq/normalize.js';
 import type { ApplicationSettings } from './runtime-config.js';
 import type { Clock } from './clock.js';
 import type { Persistence } from '../database/persistence.js';
@@ -73,13 +73,6 @@ function identityIds(ids: readonly number[]) {
   }
   return [...result];
 }
-export function conflictingRemoval(data: unknown) {
-  return (
-    isRecord(data) &&
-    (disagree(data.group_id, data.group_openid) ||
-      disagree(data.member_openid, data.group_member_openid))
-  );
-}
 function observation(
   appId: string,
   domain: string,
@@ -94,25 +87,15 @@ function observation(
   const author = e.kind === 'message' && isRecord(d.author) ? d.author : undefined;
   const member = t === 'GROUP_MEMBER_ADD' || t === 'GROUP_MEMBER_REMOVE';
   const scene = e.kind === 'message' ? e.target.scene : 'group';
-  if (!lifecycle && scene === 'group' && disagree(d.group_id, d.group_openid)) return;
-  if (member && disagree(d.member_openid, d.group_member_openid)) return;
-  if (
-    author &&
-    (disagree(author.id, scene === 'group' ? author.member_openid : author.user_openid) ||
-      disagree(author.union_openid, d.union_openid))
-  )
-    return;
-  const groupId =
-    e.kind === 'message'
-      ? e.target.scene === 'group'
-        ? text(e.target.groupId)
-        : undefined
-      : (lifecycle?.groupId ?? text(d.group_id) ?? text(d.group_openid));
+  if (e.info.ambiguous || (author && disagree(author.union_openid, d.union_openid))) return;
+  const groupId = text(e.info.groupId);
   if (scene === 'group' && !groupId) return;
+  // An add event may carry a display-only legacy user_openid. Identity storage still
+  // requires an actual member address from QQ.
   const userId = member
     ? (text(d.member_openid) ?? text(d.group_member_openid))
     : e.kind === 'message' && !author?.bot
-      ? text(e.userId)
+      ? text(e.info.userId)
       : undefined;
   return {
     appId,
@@ -120,7 +103,7 @@ function observation(
     scene,
     groupId,
     userId,
-    at: lifecycle?.at ?? effectiveEventTime(d.timestamp, e.receivedAt),
+    at: e.info.effectiveAt,
     groupUnion: unionId(groupId, d.union_group_openid),
     active: lifecycle ? lifecycle.kind === 'join' : undefined,
     union: unionId(userId, text(author?.union_openid) ?? d.union_openid),

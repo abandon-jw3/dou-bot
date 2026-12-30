@@ -949,7 +949,35 @@ export interface MessageReference {
   readonly raw?: Readonly<Record<string, unknown>>;
 }
 
+/** Immutable, normalized metadata captured before raw observers run. Times are milliseconds. */
+export interface QQEventInfo {
+  readonly eventName: string;
+  readonly eventId?: string;
+  readonly timestamp?: number;
+  readonly effectiveAt: number;
+  readonly scene?: 'group' | 'private';
+  readonly groupId?: string;
+  readonly userId?: string;
+  readonly operatorId?: string;
+  readonly memberRole?: GroupRole;
+  readonly messageId?: string;
+  readonly interactionId?: string;
+  readonly buttonId?: string;
+  readonly buttonData?: string;
+  readonly content?: string;
+  readonly ambiguous: boolean;
+  /** Populated only for an unambiguous member add/remove. Never derived from the operator. */
+  readonly memberChange?: Readonly<{
+    kind: 'join' | 'leave';
+    groupId: string;
+    userId: string;
+    at: number;
+  }>;
+}
+
 export interface QQEventContext<T = unknown> {
+  /** Always populated by the dispatcher. Optional for previously constructed test contexts. */
+  readonly event?: QQEventInfo;
   /** Present only for unambiguous GROUP_ADD_ROBOT and GROUP_DEL_ROBOT events. */
   readonly groupLifecycle?: GroupLifecycleEvent;
   /** Present on normalized messages and buttons. The raw protocol object is unchanged. */

@@ -1,4 +1,4 @@
-import { conflictingRemoval, type PersistentIdentity } from './identity-service.js';
+import type { PersistentIdentity } from './identity-service.js';
 import type { BotSnapshot, BotStatus } from '../contracts.js';
 import type { ResolvedOptions, ResolvedWebhookTransport, ResolvedWsTransport } from './config.js';
 import type { Dispatcher } from './dispatcher.js';
@@ -145,7 +145,7 @@ export class BotRuntime {
         const memberMessage = memberObservation(event);
         const removal =
           !identities.enabled && event.kind === 'event' && members.enabled
-            ? groupMemberRemoval(event.raw)
+            ? groupMemberRemoval(event.info, identities.enabled)
             : undefined;
         // Private/raw events with nothing to persist need no storage work or extra async boundary.
         if (!identities.enabled && !needRoute && !memberMessage && !removal)
@@ -211,10 +211,7 @@ export class BotRuntime {
       },
       (event) => {
         if (event.kind === 'event' && members.enabled && event.raw.t === 'GROUP_MEMBER_REMOVE') {
-          if (
-            groupMemberRemoval(event.raw) &&
-            !(identities.enabled && conflictingRemoval(event.raw.d))
-          )
+          if (groupMemberRemoval(event.info, identities.enabled))
             return dispatcher.handles(event) ? true : 'observe';
           // Count even without a raw listener. Never infer a group from a member ID.
           this.skippedMemberRemovals++;
@@ -227,7 +224,8 @@ export class BotRuntime {
               },
             );
         }
-        if (dispatcher.handles(event)) return true;
+        const handling = dispatcher.handles(event);
+        if (handling) return handling;
         if (
           pendingRemovals.size &&
           event.kind === 'message' &&
@@ -252,8 +250,8 @@ export class BotRuntime {
       (event, done) => {
         if (!members.enabled || event.kind !== 'event' || event.raw.t !== 'GROUP_MEMBER_REMOVE')
           return;
-        const target = groupMemberRemoval(event.raw);
-        if (!target || (identities.enabled && conflictingRemoval(event.raw.d))) return;
+        const target = groupMemberRemoval(event.info, identities.enabled);
+        if (!target) return;
         const key = memberKey(config.appId, target.groupId, target.userId);
         pendingRemovals.set(key, done);
         done
