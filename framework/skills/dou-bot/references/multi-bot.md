@@ -47,6 +47,14 @@
 - `beforeSend(recipient, delivery, signal, target)` 在出队后、实际发送前执行（支持异步）：返回 `false` 取消该项且不消耗主动配额，返回 `true` 保持原消息，返回新的 `MessageInput` 可在不超出初始预留字节数的前提下替换内容（超限报 `RESOURCE_LIMIT`）；回调超时（取剩余 `ttlMs` 与 `api.requestTimeoutMs` 的较小值）报 `BROADCAST_EXPIRED`。
 - 单账号 stop/start 不重建共享服务；应用 degraded 时检查各账号状态。
 
+## 群资料与机器人权限同步
+
+从 2.13.0 起，可在模块中导入 `GroupSyncModule`，注入 `GroupSyncService`。同一应用共享按机器人、群地址和接口隔离的查询、限频和退避。未导入时继续使用原有客户端和事件。
+
+- `loadGroupDetails` 按有序入口及 `changedAt` 版本缓存群名与人数。若 `waited` 为真，页面重新核对成员资格与当前入口。群身份核验、合并和路由学习仍用 `verifyGroupIdentity` 获取新证据。
+- `readGroupState` 单独调用只读，`permissions` 返回带 `stale` 标记的视图，`syncGroup` 和 `scheduleSync` 分别用于交互和后台核验。应用决定巡检范围以及是否停投、恢复和撤销授权。
+- 模块自动监听入退群和以下四种权限事件。默认保存在内存。用 `useStore` 绑定应用存储时，在原入口写锁内用 `mergeGroupPermissions` 合并事件、快照或失败时间，使用 `groupPermissionView` 生成展示视图。避免重复监听同一事件并写入两次。
+
 ## 监听群设置变更
 
 在控制器用 `@On('事件名')`，参数为 `@Ctx() ctx: QQEventContext<T>`，返回 `void`。`dou-bot` 从 `2.3.0` 起导出下列四个事件体类型。旧版可按名监听，使用 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。泛型不会触发运行时校验。

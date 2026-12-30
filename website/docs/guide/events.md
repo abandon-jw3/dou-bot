@@ -73,6 +73,75 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 [QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号，并在真正发起 HTTP 请求前按账号自动执行 **40 ms 间隔的 FIFO 串行节流**（上限约 25 QPS）；排队等待计入调用方的 `timeoutMs` 预算（超时报 `TRANSPORT`）。批量查询时仍应由应用控制并发与缓存周期。
 
+## 群资料与机器人权限同步 {#group-sync}
+
+`2.13.0` 提供可选的 `GroupSyncModule`。在需要查询的模块里导入它，注入 `GroupSyncService`。同一应用的多个模块共享一个实例。没有导入时不会注册事件处理器，也不会启用缓存和补查。
+
+```ts
+import {
+  Command,
+  Controller,
+  Ctx,
+  GroupOnly,
+  GroupSyncModule,
+  GroupSyncService,
+  Module,
+} from 'dou-bot';
+import type { GroupMessageContext } from 'dou-bot';
+
+@Controller()
+@GroupOnly()
+class GroupController {
+  constructor(private readonly groups: GroupSyncService) {}
+
+  @Command('群概况')
+  async show(@Ctx() ctx: GroupMessageContext) {
+    const target = ctx.target;
+    const page = await this.groups.loadGroupDetails(
+      [{ key: 'current', sources: [target] }],
+      ctx.signal,
+    );
+    const info = page.values.get('current');
+    const state = await this.groups.permissions(target, { maxAgeMs: 3000, signal: ctx.signal });
+    const role = state.stale ? '待核验' : (state.role ?? '未知');
+    return [info?.groupName ?? '群名暂不可用', '机器人角色 ' + role].join(' · ');
+  }
+}
+
+@Module({ imports: [GroupSyncModule], controllers: [GroupController] })
+class AppModule {}
+```
+
+### 群名和人数
+
+`loadGroupDetails` 接受一页群及其有序的原账号地址 `sources`。每项传入页内唯一的 `key`，可以带 `unionGroupOpenId` 和每个地址的成员关系版本 `changedAt`。同一机器人、群地址和版本的并发查询只发一次请求。某个页面取消等待不会打断其他页面。
+
+- 返回的 `values` 只含群名和人数。成功缓存默认 5 分钟，普通失败保留 3 秒的空结果。入口集合、顺序、版本或统一群身份变化后重新匹配缓存。接口返回的群地址或已知统一群身份不匹配时不展示。
+- 一页最多等待 5 秒，同时处理 4 项，每个 QQ 请求限时 1.8 秒。同账号群资料请求至少相隔 40 毫秒，无权限时退避 60 秒，限频时退避 10 秒。每项一轮最多尝试两个可用入口，下一轮可继续尝试其他入口。
+- `waited` 为真表示本次查找经过异步等待。依赖成员资格的页面应重新核实授权、当前入口和版本。不要把展示缓存用于合档、授权或路由学习。需要新证据时用 [`verifyGroupIdentity`](./identity.md#group-lifecycle)，它独立发起实时查询。
+
+### 按原账号同步权限
+
+| 方法                                        | 用途                                                                                                                       |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `readGroupState(target, signal?)`           | 只读实时查询。单独调用不写入存储。返回原始状态及请求发起时间 `checkedAt`。                                                 |
+| `permissions(target, { maxAgeMs, signal })` | 返回合并事件后的展示快照。默认允许 60 秒内的核验结果，设为 0 时要求实时核验。失败或有未解决的冲突时检查 `stale`。          |
+| `syncGroup(target, signal?)`                | 发起交互核验并保存，返回 `synced`、`removed`、`rate-limited`、`skipped` 或 `failed`。                                      |
+| `scheduleSync(target, options?)`            | 将后台核验加入队列。`beforeQuery` 可在出队时复查业务条件。`force` 只跳过成功冷却，`after` 要求查询在给定毫秒时间之后发起。 |
+
+同一账号和群的 `bot_state` 请求合并。只读查询遇到需要保存的查询时共享回包并保存一次。每个账号单独排队，交互查询优先，同时为到期的后台任务保留机会。若巡检复核未通过，单独等候的只读查询不会触发写入。交互等待最多 2.5 秒。后台默认每账号每 3 秒一次，同群成功后冷却 10 分钟，限频时当前账号退避 60 秒。群资料与权限接口独立退避。
+
+模块监听下文四种设置变更以及 `GROUP_ADD_ROBOT`、`GROUP_DEL_ROBOT`。每个字段分别比较事件时间和本机接收时间。撤权和授权在同一秒冲突时先保留撤权，再用冲突后发起的核验复查。缺少的管理员权限为 `null`。入退群时清除原入口的展示缓存和在途任务。应用停止时取消排队和在途查询。
+
+### 使用自己的存储
+
+默认使用进程内存，最多保留 10,000 个入口的权限。需要持久化时，在应用提供者的构造函数中调用一次 `groups.useStore(store)`。实现 [`GroupSyncStore`](../api/types.md#root-GroupSyncStore) 的两个方法。
+
+1. `read(target)` 返回当前 `state` 和由 `groupPermissionView(state, proactive, proactiveAt, stale)` 生成的 `view`。`proactiveAt` 用毫秒表示，未知时传 0。
+2. `write(target, observation)` 在原入口的写锁下读取最新状态。对 `snapshot`、`patch`、`failedAt` 调用 `mergeGroupPermissions(state, observation)` 再保存。初始值为 `{ stamps: {} }`。处理 `patch` 后返回提交后的状态可以省去一次回读。主动消息事件含 `proactive`，完整核验含 `snapshot.allowProactiveMsg`，用事件时间或请求发起时间避免覆盖更新的开关。`removedAt` 表示 QQ 明确报告已离群，由应用决定停用和清理规则。
+
+业务决定查询哪些群、何时巡检和如何处理失败。展示快照不授予真人管理权限。框架不创建业务群档，不更改订阅，也不新增数据库表。直接构造 `new GroupSyncService(bots, options)` 可为独立程序设置时间间隔和存储，需要自行接入事件并在退出时等待 `onApplicationStopping()`。
+
 ## 监听群设置变更
 
 以下四个事件都属于 `GROUP_AND_C2C_EVENT`，WebSocket 默认已订阅。自定义 `intents` 时保留 `1 << 25`。使用 Webhook 时，先在 QQ 开放平台确认对应订阅。

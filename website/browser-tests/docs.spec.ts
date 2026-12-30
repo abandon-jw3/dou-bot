@@ -114,7 +114,7 @@ test('深层页面直接刷新、页内目录与代码复制', async ({ page, co
   await code.locator('button.copy').click({ force: true });
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toContain('dou-bot@2.12.0');
+    .toContain('dou-bot@2.13.0');
   await page.goto('guide/guards.html#模块统一配置');
   await waitForClient(page);
   await expect(page.locator('#模块统一配置')).toBeInViewport();
@@ -146,7 +146,7 @@ test('上下文与容量指南使用当前公开 API', async ({ page }) => {
 test('新版本导航、多机器人、数据库和诊断索引', async ({ page, isMobile }) => {
   await page.goto('./');
   await waitForClient(page);
-  await expect(page.locator('.vp-doc')).toContainText('2.12.0');
+  await expect(page.locator('.vp-doc')).toContainText('2.13.0');
   await page.goto('guide/multi-bot.html');
   await waitForClient(page);
   await expect(page.locator('h1')).toHaveText('多机器人与主动发送');
@@ -156,6 +156,9 @@ test('新版本导航、多机器人、数据库和诊断索引', async ({ page,
   await page.goto('guide/events.html');
   await waitForClient(page);
   await expect(page.locator('.vp-doc')).toContainText('getGroupInfo');
+  await expect(page.locator('#group-sync')).toBeVisible();
+  await expect(page.locator('.vp-doc')).toContainText('GroupSyncModule');
+  await expect(page.locator('.vp-doc')).toContainText('mergeGroupPermissions');
   await expect(page.locator('.vp-doc')).toContainText('unionGroupOpenId');
   await expect(page.locator('.vp-doc')).toContainText('adminPermissions');
   await page.goto('guide/identity.html');
@@ -185,6 +188,6 @@ test('新版本导航、多机器人、数据库和诊断索引', async ({ page,
   await expect(page.locator('.vp-doc')).toContainText('p95UpperMs');
   await page.getByRole('link', { name: '类型索引', exact: true }).click();
   await expect(page.locator('#root-DiagnosticsOptions')).toBeInViewport();
-  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.12.0');
+  if (!isMobile) await expect(page.locator('.VPNavBar')).toContainText('2.13.0');
   await expectNoHorizontalOverflow(page);
 });

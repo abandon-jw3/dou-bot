@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.13.0 · 2026-12-30
+
+- 新增可选的 [`GroupSyncModule`](./guide/events.md#group-sync)。群名和人数按入口版本缓存，群资料与机器人权限分开限频，多个调用者可以共用同一请求。
+- `GroupSyncService` 合并主动消息、接收范围、角色和管理员授权的变更与核验结果。同秒授权与撤权冲突时优先保留撤权，随后重新核验。
+- 默认使用有容量上限的内存存储。可通过 `GroupSyncStore` 在应用事务中保存权限快照。原有 QQ 客户端与身份核验接口继续可用，数据库沿用 v3，无需新增迁移。
+
 ## 2.12.0 · 2026-12-30
 
 - 新增 [`classifyQQError` 和 `classifyQQResponse`](./api/errors.md#qq-error-classification)，按操作区分限频、离群、权限不明确、群资料不全和投递结果未确认。保留既有错误接口，数据库仍为 v3。

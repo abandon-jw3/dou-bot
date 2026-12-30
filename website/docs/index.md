@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.12.0** 提供 [QQ 接口错误分类](./api/errors.md#qq-error-classification)。同一错误码可按接口和发送方式区分，广播回执保留实际请求的分类。详见[更新日志](./changelog.md)。
+**dou-bot 2.13.0** 提供可选的[群资料与机器人权限同步模块](./guide/events.md#group-sync)。同一应用可以合并重复查询，按账号限频，接收权限变更并复核冲突。详见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.12.0
+npm install --save-exact dou-bot@2.13.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。
