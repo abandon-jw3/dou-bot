@@ -25,6 +25,7 @@ import type {
   HandlerErrorHandler,
   InjectionToken,
   MessageInput,
+  MessageObservation,
 } from '../contracts.js';
 import type { NormalizedEvent } from '../qq/normalize.js';
 import type { Observation } from '../diagnostics/observer.js';
@@ -61,6 +62,7 @@ export class Dispatcher {
   private readonly attachments: Route[] = [];
   private readonly events = new Map<string, Route[]>();
   private readonly wildcardObservers: Route[] = [];
+  private readonly messageObservers: Route[] = [];
   private readonly moduleGuardChecks: (() => CanActivate)[] = [];
   private readonly middlewareChecks: (() => ContextMiddleware)[] = [];
   private readonly clock: Clock;
@@ -151,7 +153,9 @@ export class Dispatcher {
           route.arguments = new CommandArguments(metadata.parameters);
           this.catalog.add(metadata, route.arguments);
         }
-        if (metadata.kind === 'event') {
+        if (metadata.message) {
+          this.messageObservers.push(route);
+        } else if (metadata.kind === 'event') {
           if (typeof metadata.name !== 'string' || !metadata.name)
             throw new FrameworkError('ROUTE_CONFLICT', 'Invalid route name');
           if (metadata.name === '*') this.wildcardObservers.push(route);
@@ -454,15 +458,23 @@ export class Dispatcher {
     return route && head ? { route, name: head.name } : undefined;
   }
 
-  handles(event: NormalizedEvent): boolean {
-    if (this.wildcardObservers.length || this.events.has(event.raw.t)) return true;
-    if (event.kind === 'button') return this.matchButton(event.buttonId) !== undefined;
-    if (event.kind !== 'message') return false;
-    if (this.ignoreBots && event.identity.user.bot === true) return false;
-    return (
-      this.matchCommand(event.content) !== undefined ||
+  handles(event: NormalizedEvent): boolean | 'listener' {
+    const raw = this.wildcardObservers.length > 0 || this.events.has(event.raw.t);
+    if (event.kind === 'button') return raw || this.matchButton(event.buttonId) !== undefined;
+    if (event.kind !== 'message') return raw;
+    if (this.ignoreBots && event.identity.user.bot === true) return raw ? 'listener' : false;
+    if (
+      this.matchCommand(event.content) ||
       this.attachments.some((route) => route.attachment!.matches(event.attachments))
-    );
+    )
+      return true;
+    const scene = event.target.scene;
+    const observed =
+      raw ||
+      this.messageObservers.some(
+        ({ metadata }) => !metadata.message!.scene || metadata.message!.scene === scene,
+      );
+    return observed ? 'listener' : false;
   }
 
   private async invoke(route: Route, parameters: unknown[]): Promise<unknown> {
@@ -472,24 +484,32 @@ export class Dispatcher {
     return await method.apply(instance, parameters);
   }
 
+  private async observe(
+    task: EventTask,
+    route: Route,
+    message?: MessageObservation,
+  ): Promise<void> {
+    const { observation, restore } = this.enterDiagnosticScope(task, route, 'handler.observer');
+    try {
+      let params: unknown[] = [];
+      if (route.needsContext) {
+        const context = message ?? task.context();
+        params = route.metadata.parameters.map(() => context);
+      }
+      if ((await this.invoke(route, params)) !== undefined)
+        throw new FrameworkError('HANDLER_CONTRACT', 'Event observers must return void');
+    } catch (error) {
+      observation?.fail(error, task.controller.signal);
+      task.report(error, 'observer', location(route));
+    } finally {
+      observation?.end();
+      restore();
+    }
+  }
+
   async dispatch(task: EventTask): Promise<void> {
     for (const route of this.events.get(task.event.raw.t) ?? this.wildcardObservers) {
-      const { observation, restore } = this.enterDiagnosticScope(task, route, 'handler.observer');
-      try {
-        let params: unknown[] = [];
-        if (route.needsContext) {
-          const context = task.context();
-          params = route.metadata.parameters.map(() => context);
-        }
-        if ((await this.invoke(route, params)) !== undefined)
-          throw new FrameworkError('HANDLER_CONTRACT', 'Event observers must return void');
-      } catch (error) {
-        observation?.fail(error, task.controller.signal);
-        task.report(error, 'observer', location(route));
-      } finally {
-        observation?.end();
-        restore();
-      }
+      await this.observe(task, route);
     }
     if (task.controller.signal.aborted) return;
     if (task.event.kind === 'button') {
@@ -500,14 +520,30 @@ export class Dispatcher {
     if (task.event.kind !== 'message') return;
     if (this.ignoreBots && task.event.identity.user.bot === true) return;
     const command = this.matchCommand(task.event.content);
+    const attachments = task.event.attachments;
+    const matches = command
+      ? []
+      : this.attachments
+          .map((route) => ({ route, matched: route.attachment!.select(attachments) }))
+          .filter(({ matched }) => matched.length > 0);
+    const kind = command ? 'command' : matches.length ? 'attachment' : 'plain';
+    let message: MessageObservation | undefined;
+    for (const route of this.messageObservers) {
+      const options = route.metadata.message!;
+      if (
+        (options.scene && options.scene !== task.event.target.scene) ||
+        (command && !options.includeCommands) ||
+        (matches.length && !options.includeAttachments)
+      )
+        continue;
+      message ??= task.messageObservation(task.event, kind);
+      await this.observe(task, route, message);
+      if (task.controller.signal.aborted) return;
+    }
     if (command) {
       await this.controlled(task, command.route, command.name);
       return;
     }
-    const attachments = task.event.attachments;
-    const matches = this.attachments
-      .map((route) => ({ route, matched: route.attachment!.select(attachments) }))
-      .filter(({ matched }) => matched.length > 0);
     for (const { route, matched } of matches) {
       if (task.controller.signal.aborted) break;
       const invocation = task.invocation();

@@ -295,6 +295,12 @@ export type AttachmentSelectionResult =
     };
 ```
 
+### atUserTag {#root-atUserTag}
+
+```ts
+export declare function atUserTag(userId: string): string;
+```
+
 ### Awaitable {#root-Awaitable}
 
 ```ts
@@ -693,6 +699,22 @@ export interface CommandButtonOptions extends ButtonOptions {
 }
 ```
 
+### commandInputTag {#root-commandInputTag}
+
+```ts
+export declare function commandInputTag(text: string, show: string): string;
+```
+
+### CommandOptionInput {#root-CommandOptionInput}
+
+```ts
+export interface CommandOptionInput {
+  /** Long option name, without the leading "--". Omit the value for a flag. */
+  readonly option: string;
+  readonly value?: string | number | boolean;
+}
+```
+
 ### CommandOptions {#root-CommandOptions}
 
 ```ts
@@ -706,6 +728,15 @@ export interface CommandOptions {
 
 ```ts
 export type CommandReturn = MessageInput | void;
+```
+
+### commandText {#root-commandText}
+
+```ts
+export declare function commandText(
+  name: string,
+  ...args: readonly (string | number | null | undefined | CommandOptionInput)[]
+): string;
 ```
 
 ### ConfirmedGroupIdentity {#root-ConfirmedGroupIdentity}
@@ -1015,6 +1046,12 @@ export type DiagnosticsStage =
   | 'cache.prune';
 ```
 
+### encodeCommandArgument {#root-encodeCommandArgument}
+
+```ts
+export declare function encodeCommandArgument(value: string | number): string;
+```
+
 ### ErrorContext {#root-ErrorContext}
 
 ```ts
@@ -1136,6 +1173,14 @@ export interface FrameworkSchemaSnapshot {
   readonly tables: readonly string[];
   readonly columns: readonly string[];
 }
+```
+
+### getEventInfo {#root-getEventInfo}
+
+```ts
+export declare function getEventInfo(
+  ctx: Pick<QQEventContext, 'event' | 'raw' | 'receivedAt'>,
+): QQEventInfo;
 ```
 
 ### GlobalMuteRule {#root-GlobalMuteRule}
@@ -1435,6 +1480,12 @@ export interface GroupMessageContext extends MessageContextBase {
     }
   >;
 }
+```
+
+### GroupMessageObservation {#root-GroupMessageObservation}
+
+```ts
+export type GroupMessageObservation = ObservedFields<GroupMessageContext>;
 ```
 
 ### GroupMuteState {#root-GroupMuteState}
@@ -2213,6 +2264,33 @@ export declare function memberDisplayName(
 ): string | undefined;
 ```
 
+### MentionCandidate {#root-MentionCandidate}
+
+```ts
+export interface MentionCandidate {
+  /** Member OpenID when QQ provided both aliases. */
+  readonly id: string;
+  readonly isYou: boolean;
+  readonly bot?: boolean;
+  readonly memberRole?: GroupRole;
+  readonly username?: string;
+  /** Absent for a structured mention without a token in the arguments. */
+  readonly argumentIndex?: number;
+  readonly offset?: number;
+}
+```
+
+### MentionResolution {#root-MentionResolution}
+
+```ts
+export interface MentionResolution {
+  readonly candidates: readonly MentionCandidate[];
+  readonly remainingArgs: readonly string[];
+  /** Inconsistent aliases or conflicting structured and inline identities. */
+  readonly ambiguous: boolean;
+}
+```
+
 ### mergeGroupPermissions {#root-mergeGroupPermissions}
 
 ```ts
@@ -2294,6 +2372,8 @@ export interface MessageMention {
   readonly scope: MessageMentionScope;
   readonly isYou: boolean;
   readonly id?: string;
+  /** The second address when QQ sends an id and a different member_openid. */
+  readonly memberOpenId?: string;
   readonly username?: string;
   readonly bot?: boolean;
   readonly memberRole?: GroupRole;
@@ -2304,6 +2384,12 @@ export interface MessageMention {
 
 ```ts
 export type MessageMentionScope = 'single' | 'all';
+```
+
+### MessageObservation {#root-MessageObservation}
+
+```ts
+export type MessageObservation = GroupMessageObservation | PrivateMessageObservation;
 ```
 
 ### MessageReference {#root-MessageReference}
@@ -2496,6 +2582,24 @@ export interface OnAttachmentOptions {
 
 ```ts
 export declare function OnButton(matcher: string | RegExp | readonly string[]): MethodDecorator;
+```
+
+### OnMessage {#root-OnMessage}
+
+```ts
+export declare function OnMessage(options?: OnMessageOptions): MethodDecorator;
+```
+
+### OnMessageOptions {#root-OnMessageOptions}
+
+```ts
+export interface OnMessageOptions {
+  readonly scene?: 'group' | 'private';
+  /** Observe recognized commands before their middleware and guards. Default false. */
+  readonly includeCommands?: boolean;
+  /** Observe messages matched by attachment handlers once per message. Default false. */
+  readonly includeAttachments?: boolean;
+}
 ```
 
 ### OnModuleDestroy {#root-OnModuleDestroy}
@@ -2720,6 +2824,12 @@ export interface PrivateMessageContext extends MessageContextBase {
     }
   >;
 }
+```
+
+### PrivateMessageObservation {#root-PrivateMessageObservation}
+
+```ts
+export type PrivateMessageObservation = ObservedFields<PrivateMessageContext>;
 ```
 
 ### PrivateOnly {#root-PrivateOnly}
@@ -2971,6 +3081,8 @@ export type QQErrorKind =
 
 ```ts
 export interface QQEventContext<T = unknown> {
+  /** Always populated by the dispatcher. Optional for previously constructed test contexts. */
+  readonly event?: QQEventInfo;
   /** Present only for unambiguous GROUP_ADD_ROBOT and GROUP_DEL_ROBOT events. */
   readonly groupLifecycle?: GroupLifecycleEvent;
   /** Present on normalized messages and buttons. The raw protocol object is unchanged. */
@@ -2983,6 +3095,35 @@ export interface QQEventContext<T = unknown> {
   readonly raw: QQDispatch<T>;
   readonly signal: AbortSignal;
   readonly client: QQClient;
+}
+```
+
+### QQEventInfo {#root-QQEventInfo}
+
+```ts
+export interface QQEventInfo {
+  readonly eventName: string;
+  readonly eventId?: string;
+  readonly timestamp?: number;
+  readonly effectiveAt: number;
+  readonly scene?: 'group' | 'private';
+  readonly groupId?: string;
+  readonly userId?: string;
+  readonly operatorId?: string;
+  readonly memberRole?: GroupRole;
+  readonly messageId?: string;
+  readonly interactionId?: string;
+  readonly buttonId?: string;
+  readonly buttonData?: string;
+  readonly content?: string;
+  readonly ambiguous: boolean;
+  /** Populated only for an unambiguous member add/remove. Never derived from the operator. */
+  readonly memberChange?: Readonly<{
+    kind: 'join' | 'leave';
+    groupId: string;
+    userId: string;
+    at: number;
+  }>;
 }
 ```
 
@@ -3495,6 +3636,15 @@ export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
 }
+```
+
+### resolveMentions {#root-resolveMentions}
+
+```ts
+export declare function resolveMentions(
+  mentions: readonly MessageMention[],
+  args: readonly string[],
+): MentionResolution;
 ```
 
 ### Rest {#root-Rest}

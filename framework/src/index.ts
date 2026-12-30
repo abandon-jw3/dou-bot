@@ -28,6 +28,7 @@ export {
   Controller,
   Command,
   On,
+  OnMessage,
   OnButton,
   OnAttachment,
   Ctx,

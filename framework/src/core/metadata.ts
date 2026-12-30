@@ -13,6 +13,7 @@ import type {
   ModuleMetadata,
   OptionOptions,
   OnAttachmentOptions,
+  OnMessageOptions,
   Provider,
   RestOptions,
   SlotOptions,
@@ -58,6 +59,7 @@ export interface HandlerMetadata {
   pattern?: RegExp;
   options: CommandOptions;
   attachment?: Readonly<OnAttachmentOptions>;
+  message?: Readonly<OnMessageOptions>;
   parameters: readonly ParameterBinding[];
   guards: readonly GuardDeclaration[];
   middlewares: readonly InjectionToken<ContextMiddleware>[];
@@ -151,7 +153,7 @@ function handler(
   name: string,
   options: CommandOptions = {},
   attachment?: Readonly<OnAttachmentOptions>,
-  extra?: { names?: readonly string[]; pattern?: RegExp },
+  extra?: { names?: readonly string[]; pattern?: RegExp; message?: Readonly<OnMessageOptions> },
 ): MethodDecorator {
   keys(options, ['aliases', 'description'], 'handler');
   if (
@@ -180,6 +182,7 @@ function handler(
       name,
       ...(extra?.names === undefined ? {} : { names: extra.names }),
       ...(extra?.pattern === undefined ? {} : { pattern: extra.pattern }),
+      ...(extra?.message === undefined ? {} : { message: extra.message }),
       options: declarationOptions,
       ...(attachment === undefined ? {} : { attachment }),
     });
@@ -198,6 +201,22 @@ export function Command(
 }
 /** Observe an exact QQ event name, or '*' for all dispatched events after exact observers. */
 export const On = (eventName: string): MethodDecorator => handler('event', eventName);
+/**
+ * Observe normalized messages after exact and wildcard raw handlers. Like @On, observers
+ * have no middleware, guards, cooldown or automatic reply. Prompt claims take precedence.
+ */
+export function OnMessage(options: OnMessageOptions = {}): MethodDecorator {
+  keys(options, ['scene', 'includeCommands', 'includeAttachments'], 'message observer');
+  const scene = options.scene;
+  if (scene !== undefined && scene !== 'group' && scene !== 'private')
+    throw new FrameworkError('CONFIG', 'Invalid message observer scene');
+  const message: OnMessageOptions = Object.freeze({
+    ...(scene === undefined ? {} : { scene }),
+    includeCommands: boolean(options.includeCommands, false, 'includeCommands'),
+    includeAttachments: boolean(options.includeAttachments, false, 'includeAttachments'),
+  });
+  return handler('event', 'message', {}, undefined, { message });
+}
 export function OnAttachment(options: OnAttachmentOptions = {}): MethodDecorator {
   if (!isRecord(options)) throw new FrameworkError('CONFIG', 'Invalid attachment route options');
   const filename = options.filename;

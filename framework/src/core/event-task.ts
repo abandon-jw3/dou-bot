@@ -9,6 +9,8 @@ import type {
   ErrorPhase,
   InteractionAckCode,
   MessageContext,
+  MessageObservation,
+  Attachment,
   MessageInput,
   PromptOptions,
   PromptResult,
@@ -27,6 +29,11 @@ import type { ReplyScope } from './passive-window.js';
 import type { Clock } from './clock.js';
 import { ContextState } from './context-state.js';
 import type { Diagnostics, ObservationContext } from '../diagnostics/observer.js';
+
+function withoutRaw<T extends { readonly raw?: unknown }>({ raw, ...fields }: T) {
+  void raw;
+  return fields;
+}
 
 export type HandlerLocation = Pick<ErrorContext, 'controller' | 'method'>;
 
@@ -302,6 +309,34 @@ export class EventTask {
       ...(event.reference === undefined ? {} : { reference: event.reference }),
     };
   }
+  messageObservation(
+    event: Extract<NormalizedEvent, { kind: 'message' }>,
+    routeKind: MessageObservation['routeKind'],
+  ): MessageObservation {
+    const base = withoutRaw(this.contextBase(event));
+    const { attachments, reference, ...fields } = this.messageFields(event);
+    const project = (items: readonly Attachment[]) =>
+      Object.freeze(items.map((item) => Object.freeze(withoutRaw(item))));
+    const shared = {
+      ...base,
+      ...this.sceneFields(event),
+      ...fields,
+      event: event.info,
+      userId: event.userId,
+      user: event.identity.user,
+      routeKind,
+      attachments: project(attachments),
+      ...(event.messageType === undefined ? {} : { messageType: event.messageType }),
+      ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }),
+    };
+    if (!reference) return Object.freeze(shared);
+    const details = withoutRaw(reference);
+    return Object.freeze({
+      ...shared,
+      reference: Object.freeze({ ...details, attachments: project(reference.attachments) }),
+    });
+  }
+
   context(): QQEventContext {
     return this.withClient({
       ...this.contextBase(),

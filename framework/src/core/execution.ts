@@ -88,7 +88,7 @@ export class Execution {
     private readonly client: ManagedQQClient,
     private readonly reporter: ErrorReporter,
     private readonly execute: (task: EventTask) => Promise<void>,
-    private readonly handles: (event: NormalizedEvent) => boolean | 'observe',
+    private readonly handles: (event: NormalizedEvent) => boolean | 'observe' | 'listener',
     private readonly clock: Clock,
     private readonly pool: ExecutionPool,
     private readonly passiveWindow: PassiveWindowStore,
@@ -336,18 +336,22 @@ export class Execution {
         this.passiveWindow.remember(event, now);
         return { status: 'ignored' };
       }
-      // Storage-only observations cannot reply. Reserve a passive reply slot only for handlers.
+      // Raw and message observers do not use ctx.reply. Keep the passive window busy
+      // during their work without retaining one reply slot per ordinary conversation.
       const scopeKey =
         event.kind === 'message' && !observationOnly
           ? `${targetKey(event.target)}\0${event.messageId}`
           : undefined;
       let scope = scopeKey === undefined ? undefined : this.scopes.get(scopeKey);
+      // A later part of this message may turn the shared passive window into a
+      // retained command scope before this observer finishes. Keep its key for release.
+      const retainScope = scopeKey !== undefined && (Boolean(prompt) || handling !== 'listener');
       const autoAck = event.kind === 'button' && this.options.acknowledge === 'auto';
       const rejection =
         this.pool.rejection(bytes, Boolean(prompt)) ??
         (autoAck && this.controls >= config.concurrency
           ? 'acknowledgmentsFull'
-          : scopeKey !== undefined && !scope && this.scopes.size >= config.replyScopeMaxEntries
+          : retainScope && !scope && this.scopes.size >= config.replyScopeMaxEntries
             ? 'replyScopesFull'
             : undefined);
       if (rejection) {
@@ -367,12 +371,12 @@ export class Execution {
         this.idleDedup.delete(expiredCandidate);
         if (!this.idleDedup.size) this.idleDedupCursor = undefined;
       }
-      if (scopeKey !== undefined && !scope) {
-        scope =
-          (event.kind === 'message' && event.target.scene === 'group'
-            ? this.passiveWindow.getScope(event.target.groupId, event.messageId)
-            : undefined) ?? createReplyScope();
-        this.scopes.set(scopeKey, scope);
+      if (event.kind === 'message' && !observationOnly && !scope) {
+        if (event.target.scene === 'group')
+          scope =
+            this.passiveWindow.getScope(event.target.groupId, event.messageId) ??
+            createReplyScope();
+        if (retainScope) this.scopes.set(scopeKey, (scope ??= createReplyScope()));
       }
       if (scope) {
         if (scopeKey !== undefined) this.idleScopes.delete(scopeKey);
@@ -413,7 +417,8 @@ export class Execution {
         task,
         bytes,
         ...(key === undefined ? {} : { entry, key }),
-        ...(scope && scopeKey !== undefined ? { scope, scopeKey } : {}),
+        ...(scope ? { scope } : {}),
+        ...(scopeKey === undefined ? {} : { scopeKey }),
         resolve: complete,
         started: false,
         running: false,
@@ -572,8 +577,12 @@ export class Execution {
     }
     if (queued.scope) {
       queued.scope.references--;
-      if (!queued.scope.references && queued.scopeKey !== undefined) {
-        this.passiveWindow.released(queued.task.event, queued.scope);
+      if (!queued.scope.references) this.passiveWindow.released(queued.task.event, queued.scope);
+      if (
+        !queued.scope.references &&
+        queued.scopeKey !== undefined &&
+        this.scopes.get(queued.scopeKey) === queued.scope
+      ) {
         queued.scope.expiresAt = this.clock.monotonic() + this.options.execution.replyScopeTtlMs;
         this.idleScopes.set(queued.scopeKey, queued.scope);
         this.nextExpiry = Math.min(this.nextExpiry, queued.scope.expiresAt);

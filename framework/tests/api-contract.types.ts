@@ -337,3 +337,23 @@ function readonlyClientSurface(qq: runtime.ReadonlyQQClient, clients: runtime.Re
   return { info, state, proof };
 }
 void readonlyClientSurface;
+
+function observeMessage(ctx: runtime.MessageObservation) {
+  if (ctx.scene === 'group') {
+    const group: runtime.GroupMessageObservation = ctx;
+    void group.groupId;
+  }
+  // @ts-expect-error Message observers cannot send automatic or manual replies.
+  void ctx.reply;
+  // @ts-expect-error Message observers cannot start prompts.
+  void ctx.prompt;
+  // @ts-expect-error The message observer is not a raw event observer.
+  void ctx.raw;
+  // @ts-expect-error No direct client on a read-only observer.
+  void ctx.client;
+  // @ts-expect-error Attachments exclude the wire body.
+  void ctx.attachments[0]!.raw;
+  // @ts-expect-error Metadata shared by observers must stay immutable.
+  ctx.event.userId = 'new';
+}
+void observeMessage;

@@ -1063,6 +1063,30 @@ export interface PrivateMessageContext extends MessageContextBase {
 
 export type MessageContext = GroupMessageContext | PrivateMessageContext;
 
+export interface OnMessageOptions {
+  readonly scene?: 'group' | 'private';
+  /** Observe recognized commands before their middleware and guards. Default false. */
+  readonly includeCommands?: boolean;
+  /** Observe messages matched by attachment handlers once per message. Default false. */
+  readonly includeAttachments?: boolean;
+}
+
+type ObservedFields<T extends MessageContext> = Omit<
+  T,
+  'raw' | 'client' | 'state' | 'reply' | 'send' | 'prompt' | 'attachments' | 'reference'
+> & {
+  readonly event: QQEventInfo;
+  readonly routeKind: 'plain' | 'command' | 'attachment';
+  readonly attachments: readonly Omit<Attachment, 'raw'>[];
+  readonly reference?: Omit<MessageReference, 'raw' | 'attachments'> & {
+    readonly attachments: readonly Omit<Attachment, 'raw'>[];
+  };
+};
+export type GroupMessageObservation = ObservedFields<GroupMessageContext>;
+export type PrivateMessageObservation = ObservedFields<PrivateMessageContext>;
+/** A frozen observation of an unclaimed message. No reply, prompt, raw payload or client. */
+export type MessageObservation = GroupMessageObservation | PrivateMessageObservation;
+
 /** 0=ok, 1=failed, 2=rate-limited, 3=duplicate, 4=forbidden, 5=managers-only. */
 export type InteractionAckCode = 0 | 1 | 2 | 3 | 4 | 5;
 

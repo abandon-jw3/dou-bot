@@ -1,14 +1,14 @@
 import type { SingleBotOptions as BotOptions } from '../src/core/single-options.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Command, Controller, Ctx, Module, OnButton } from '../src/index.js';
+import { Command, Controller, Ctx, Module, OnButton, OnMessage } from '../src/index.js';
 import type { MessageContext, QQDispatch, Type } from '../src/index.js';
 import { SingleTestApplication as Application } from '../src/testing/single-bot.js';
 import type { RuntimePorts } from '../src/testing/single-bot.js';
 import { FakeClock } from './fake-clock.js';
 import { noopTransport, silentLogger } from './helpers.js';
 
-function event(id: string, index = ''): QQDispatch {
+function event(id: string, index = '', content = '/run'): QQDispatch {
   return {
     op: 0,
     t: 'GROUP_MESSAGE_CREATE',
@@ -16,7 +16,7 @@ function event(id: string, index = ''): QQDispatch {
       id,
       group_openid: 'capacity-group',
       author: { member_openid: 'capacity-user' },
-      content: '/run',
+      content,
       message_scene: { ext: [`msg_idx=${index}`] },
     },
   };
@@ -441,6 +441,40 @@ await test('waitForCapacity blocks while dedup is full of in-flight events and w
     await clock.advance(1000);
     await app.execution.idle();
   } finally {
+    await app.close();
+  }
+});
+
+await test('a command sharing a pending observation releases its reply slot when the observer finishes last', async () => {
+  const clock = new FakeClock();
+  const gate = Promise.withResolvers<void>();
+  @Controller()
+  class Chat {
+    @OnMessage({ scene: 'group' })
+    async listen() {
+      await gate.promise;
+    }
+    @Command('run') run(): void {}
+  }
+  @Module({ controllers: [Chat] })
+  class Root {}
+  const app = await create(Root, clock, {
+    execution: { concurrency: 2, replyScopeTtlMs: 100 },
+  });
+  try {
+    const first = app.execution.accept(event('shared', 'one', 'hello'), 128);
+    assert.equal(first.status, 'accepted');
+    assert.equal(app.snapshot().capacity.replyScopes.size, 0);
+    const command = enqueue(app, 'shared', 128, 'two');
+    assert.equal(command.status, 'accepted');
+    await command.done;
+    assert.equal(app.snapshot().capacity.replyScopes.size, 1);
+    gate.resolve();
+    await app.execution.idle();
+    await clock.advance(101);
+    assert.equal(app.snapshot().capacity.replyScopes.size, 0);
+  } finally {
+    gate.resolve();
     await app.close();
   }
 });
