@@ -191,7 +191,7 @@ await test('logger records framework and QQ error codes with the platform trace 
   reporter.report(
     new QQApiError('platform rejected', {
       method: 'POST',
-      path: '/fixture',
+      path: '/v2/groups/hidden-group/messages',
       qqCode: 11253,
       httpStatus: 403,
       traceId: 'trace-fixture',
@@ -200,6 +200,9 @@ await test('logger records framework and QQ error codes with the platform trace 
   );
   assert.equal(fields[0]?.errorCode, 'QQ_API');
   assert.equal(fields[0]?.qqCode, 11253);
+  assert.equal(fields[0]?.qqOperation, 'sendGroupMessage');
+  assert.equal(fields[0]?.qqErrorKind, 'forbidden');
+  assert.doesNotMatch(JSON.stringify(fields), /hidden-group/u);
   assert.equal(fields[0]?.traceId, 'trace-fixture');
   assert.equal(fields[0]?.controller, 'Commands');
   assert.equal(fields[0]?.method, 'hello');

@@ -1,5 +1,6 @@
 import type { ErrorContext, ErrorHandler, Logger } from '../contracts.js';
-import { errorOf, FrameworkError, QQApiError } from './errors.js';
+import { errorOf, FrameworkError, GroupIdentityError, QQApiError } from './errors.js';
+import { classifyQQError, copyQQFailure } from '../qq/error-classification.js';
 import { bounded } from './utils.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
@@ -172,13 +173,16 @@ export class ErrorReporter {
                 : { traceId: this.redact(original.traceId, secrets) }),
               ...(cause === undefined ? {} : { cause }),
             })
-          : original instanceof FrameworkError
-            ? new FrameworkError(
-                original.code,
-                message,
-                cause === undefined ? undefined : { cause },
-              )
-            : new Error(message, cause === undefined ? undefined : { cause });
+          : original instanceof GroupIdentityError
+            ? new GroupIdentityError(original.reason, cause ? { cause } : undefined)
+            : original instanceof FrameworkError
+              ? new FrameworkError(
+                  original.code,
+                  message,
+                  cause === undefined ? undefined : { cause },
+                )
+              : new Error(message, cause === undefined ? undefined : { cause });
+    copyQQFailure(original, error);
     if (!(error instanceof FrameworkError)) error.name = this.redact(original.name, secrets);
     try {
       if (typeof original.stack === 'string') {
@@ -196,7 +200,9 @@ export class ErrorReporter {
     } catch {
       error = new Error('Thrown error details could not be inspected');
     }
+    const qq = classifyQQError(error);
     this.logger.error(error.message, {
+      ...(qq.operation === 'unknown' ? {} : { qqOperation: qq.operation, qqErrorKind: qq.kind }),
       ...context,
       error: error.name,
       ...(error instanceof AggregateError ? { errors: error.errors as unknown[] } : {}),
@@ -204,7 +210,9 @@ export class ErrorReporter {
       ...(error instanceof QQApiError
         ? { qqCode: error.qqCode, httpStatus: error.httpStatus, traceId: error.traceId }
         : {}),
-      ...(error.cause instanceof Error ? { cause: error.cause } : {}),
+      ...(error.cause instanceof Error && !(error instanceof GroupIdentityError)
+        ? { cause: error.cause }
+        : {}),
     });
     if (!this.handler || this.disabled || this.closed) return;
     if (this.queue.length >= 32) {
