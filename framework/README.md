@@ -2,6 +2,8 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
+**2.16.1** 缺少有效群地址时，群身份核验允许使用原账号重试。群资料和权限同步固定调用时的地址，避免排队期间修改目标导致重复请求或写错群。无需迁移数据库。
+
 **2.16.0** 提供只读客户端 `getSelf()`、应用内的监听器绑定和后台任务调度。注入 `BackgroundTasks` 注册任务，从 `app.snapshot().backgroundTasks` 查看执行、失败、重试和停机排空状态。未注册任务时不创建计时器。数据库沿用 v3。
 
 **2.15.0** 提供消息提及解析、QQ 原生标签构造、指令回填编码、`@OnMessage` 消息观察和事件快照。原有 `@On` 与原始载荷继续可用，数据库沿用 v3。
@@ -52,7 +54,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.16.0
+npm install --save-exact dou-bot@2.16.1
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置（使用 SQLite 时可省略 PostgreSQL 项，直接传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }`）：

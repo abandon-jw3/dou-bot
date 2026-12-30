@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.16.0** 可在应用内登记[后台任务](./guide/lifecycle.md#background-tasks)，按计划运行并查看[任务状态与耗时](./guide/diagnostics.md#task-metrics)。外部事件可按模块[绑定监听器](./guide/lifecycle.md#init-bindings)，独立脚本可用[只读 QQ 客户端](./guide/events.md#readonly-qq-client)查询机器人资料。详见[更新日志](./changelog.md)。
+**dou-bot 2.16.1** 允许在群资料不完整时重试[身份核验](./guide/identity.md#group-lifecycle)，并在[群同步](./guide/events.md#group-sync)时保留原账号和群地址。详见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.16.0
+npm install --save-exact dou-bot@2.16.1
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

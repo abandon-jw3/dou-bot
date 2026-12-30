@@ -2,7 +2,7 @@
 
 面向 QQ 官方群聊和私聊的轻量 TypeScript 机器人框架，支持 WebSocket 与 Webhook。
 
-> **dou-bot 2.16.0** 新增[后台任务与监听器绑定](https://abandon-jw3.github.io/dou-bot/guide/lifecycle.html#background-tasks)、任务运行诊断和只读客户端 `getSelf()`。运行 `npm install --save-exact dou-bot@2.16.0` 安装。
+> **dou-bot 2.16.1** 区分群资料缺失和地址冲突，固定[群同步](https://abandon-jw3.github.io/dou-bot/guide/events.html#group-sync)请求的原账号和群地址。运行 `npm install --save-exact dou-bot@2.16.1` 安装。
 
 ## 开始使用
 
