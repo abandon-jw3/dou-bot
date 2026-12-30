@@ -30,6 +30,12 @@ export interface GroupSyncOptions extends Partial<GroupStateTiming> {
   readonly logger?: Pick<Logger, 'warn'>;
 }
 
+// The caller may reuse a mutable target while the store or QQ request is pending.
+function snapshotTarget(target: GroupTarget): GroupTarget {
+  assertGroupTarget(target);
+  return Object.freeze({ scene: 'group', appId: target.appId, groupId: target.groupId });
+}
+
 /** Opt-in, per-application group metadata and bot permission synchronization. */
 export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy {
   private readonly details: GroupInfoLoader;
@@ -75,7 +81,7 @@ export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy 
 
   /** Coalesces with a sync if present. A read alone never calls the store. */
   async readGroupState(target: GroupTarget, signal?: AbortSignal): Promise<GroupStateRead> {
-    const { read } = await this.queue.query(target, false, signal);
+    const { read } = await this.queue.query(snapshotTarget(target), false, signal);
     if (!read) {
       signal?.throwIfAborted();
       throw new FrameworkError('INVALID_STATE', 'Group bot state is unavailable');
@@ -84,11 +90,11 @@ export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy 
   }
 
   async syncGroup(target: GroupTarget, signal?: AbortSignal): Promise<GroupSyncOutcome> {
-    return (await this.queue.query(target, true, signal)).outcome;
+    return (await this.queue.query(snapshotTarget(target), true, signal)).outcome;
   }
 
   scheduleSync(target: GroupTarget, options?: GroupSyncSchedule): boolean {
-    return this.queue.schedule(target, options);
+    return this.queue.schedule(snapshotTarget(target), options);
   }
 
   async recordChange(
@@ -96,14 +102,14 @@ export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy 
     change: GroupPermissionChange,
     refresh = true,
   ): Promise<void> {
-    assertGroupTarget(target);
+    target = snapshotTarget(target);
     if (this.stopping) return;
     if (change.lifecycle) this.invalidate(target);
     const saved = await this.store.write(target, change);
     if (!refresh || change.lifecycle === 'leave' || this.stopping) return;
     const state = saved ?? (await this.store.read(target)).state;
     if (needsGroupPermissionSnapshot(state)) {
-      this.scheduleSync(target, {
+      this.queue.schedule(target, {
         force: true,
         after: Math.max(change.received, state.recheckAt ?? 0),
       });
@@ -116,7 +122,7 @@ export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy 
     received: number,
     eventAt: number,
   ): Promise<void> {
-    assertGroupTarget(target);
+    target = snapshotTarget(target);
     if (!this.stopping) await this.store.write(target, { proactive, received, eventAt });
   }
 
@@ -124,7 +130,7 @@ export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy 
     target: GroupTarget,
     options: { maxAgeMs?: number; signal?: AbortSignal } = {},
   ): Promise<GroupPermissionView> {
-    assertGroupTarget(target);
+    target = snapshotTarget(target);
     const maxAge = integer(options.maxAgeMs, 60_000, 'maxAgeMs', 0);
     const { state, view } = await this.store.read(target);
     const { signal } = options;
@@ -148,7 +154,7 @@ export class GroupSyncService implements OnApplicationStopping, OnModuleDestroy 
       current = await this.store.read(target);
     }
     if (current.state.recheckAt !== undefined)
-      this.scheduleSync(target, { force: true, after: current.state.recheckAt });
+      this.queue.schedule(target, { force: true, after: current.state.recheckAt });
     const unverified = outcome !== 'synced' && (current.state.checkedAt ?? 0) <= requestedAt;
     return this.stopping || signal?.aborted || unverified
       ? { ...current.view, stale: true }

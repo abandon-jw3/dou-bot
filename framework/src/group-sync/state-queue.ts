@@ -8,7 +8,6 @@ import type {
 } from '../contracts.js';
 import { systemClock as clock, type Timer } from '../core/clock.js';
 import { FrameworkError } from '../core/errors.js';
-import { assertGroupTarget } from '../core/group-members.js';
 import { bounded } from '../core/utils.js';
 import { classifyQQError } from '../qq/error-classification.js';
 import type { GroupSyncStore } from './store.js';
@@ -126,7 +125,6 @@ export class StateQueue {
   ) {}
 
   private lane(target: GroupTarget) {
-    assertGroupTarget(target);
     if (this.stopped) return;
     let lane = this.lanes.get(target.appId);
     if (!lane && availableClient(this.bots, target.appId)) {

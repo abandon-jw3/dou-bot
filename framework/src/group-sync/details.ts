@@ -80,13 +80,21 @@ export class GroupInfoLoader {
     const values = new Map<string, GroupDetails>();
     const misses = [];
     const now = clock.monotonic();
-    for (const group of groups) {
-      const id = JSON.stringify([group.unionGroupOpenId, group.sources.map(revision)]);
+    for (const { key, unionGroupOpenId = null, sources } of groups) {
+      // Read each field once, including addresses supplied by class getters.
+      const addresses = sources.map(({ appId, groupId, changedAt = null }) => ({
+        appId,
+        groupId,
+        changedAt,
+      }));
+      const id = JSON.stringify([unionGroupOpenId, addresses]);
       const entry = this.cache.get(id);
       if (entry && entry.until > now) {
-        if (entry.details) values.set(group.key, entry.details);
-      } else if (group.sources.length)
+        if (entry.details) values.set(key, entry.details);
+      } else if (addresses.length) {
+        const group = { key, unionGroupOpenId, sources: addresses };
         misses.push({ group, id, attempted: entry?.attemptedAt ?? 0 });
+      }
     }
     if (!misses.length || signal?.aborted || this.shutdown.signal.aborted)
       return { values, waited: false };
@@ -132,7 +140,7 @@ export class GroupInfoLoader {
   private async lookup(group: GroupDetailsRequest, id: string, limit: AbortSignal) {
     const { sources } = group;
     const entry: Entry = this.cache.get(id) ?? {
-      sources: sources.map(({ appId, groupId }) => ({ appId, groupId })),
+      sources,
       attemptedAt: 0,
       until: 0,
       next: 0,

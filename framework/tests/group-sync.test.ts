@@ -180,6 +180,79 @@ await test('read-only callers do not write, a concurrent sync persists once, can
   assert.ok('snapshot' in writes[0]!);
 });
 
+await test('queued and in-flight checks retain their original account and group', async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const saved = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const writes: string[] = [];
+  const sync = new GroupSyncService(
+    bots({
+      async getGroupBotState(id) {
+        calls.push(id);
+        if (id === target.groupId) {
+          await gate.promise;
+          throw new QQApiError('gone', {
+            httpStatus: 400,
+            method: 'GET',
+            path: '/v2/groups/g/bot_state',
+            qqCode: 40011026,
+          });
+        }
+        return admin;
+      },
+    }),
+    {
+      minIntervalMs: 1,
+      store: {
+        read: () => assert.fail('unexpected read'),
+        write(address, change) {
+          writes.push(
+            [address.appId, address.groupId, 'removedAt' in change ? 'left' : 'saved'].join('/'),
+          );
+          if ('snapshot' in change) saved.resolve();
+        },
+      },
+    },
+  );
+  t.after(() => sync.onModuleDestroy());
+  const cursor = { ...target };
+  const active = sync.syncGroup(cursor);
+  cursor.groupId = 'next';
+  assert.equal(sync.scheduleSync(cursor), true);
+  cursor.appId = 'b';
+  cursor.groupId = 'other';
+  gate.resolve();
+  assert.equal(await active, 'removed');
+  await saved.promise;
+  assert.deepEqual(calls, ['g', 'next']);
+  assert.deepEqual(writes, ['a/g/left', 'a/next/saved']);
+  await sync.drain();
+  assert.equal(calls.length, 2);
+});
+
+await test('permissions retain the requested target across the initial store read', async (t) => {
+  const seen: GroupTarget[] = [];
+  const sync = new GroupSyncService(bots({ getGroupBotState: () => Promise.resolve(admin) }), {
+    store: {
+      read(address) {
+        seen.push(address);
+        const state = { stamps: {} };
+        return { state, view: display(state) };
+      },
+      write(address) {
+        seen.push(address);
+      },
+    },
+  });
+  t.after(() => sync.onModuleDestroy());
+  const cursor = { ...target };
+  const checking = sync.permissions(cursor);
+  cursor.appId = 'b';
+  cursor.groupId = 'other';
+  await checking;
+  assert.deepEqual(seen, [target, target, target]);
+});
+
 await test('a conflicting grant cannot restore revoked permissions until a later check', () => {
   const initial = mergeGroupPermissions(
     { stamps: {} },
@@ -482,11 +555,34 @@ await test('missing display access tries a different authorized address and neve
   t.after(() => sync.onModuleDestroy());
   const sources = ['a', 'b'].map((appId) => ({ appId, groupId: appId, changedAt: 1 }));
   const item = { key: 'entry', sources, unionGroupOpenId: 'u' };
-  assert.equal((await sync.loadGroupDetails([item])).values.get(item.key)?.groupName, 'b');
+  const pending = sync.loadGroupDetails([item]);
+  sources[1]!.groupId = 'other';
+  assert.equal((await pending).values.get(item.key)?.groupName, 'b');
+  sources[1]!.groupId = 'b';
   const changed = { ...item, unionGroupOpenId: 'other' };
   assert.equal((await sync.loadGroupDetails([changed])).values.size, 0);
   assert.equal((await sync.loadGroupDetails([changed])).waited, false);
   assert.deepEqual(calls, ['a', 'b', 'b']);
+});
+
+await test('group detail snapshots preserve addresses provided by class getters', async (t) => {
+  class Source {
+    get appId() {
+      return 'a';
+    }
+    get groupId() {
+      return 'g';
+    }
+  }
+  const sync = new GroupSyncService(
+    bots({
+      getGroupInfo: (groupOpenId) =>
+        Promise.resolve({ groupOpenId, groupName: 'test', memberCount: 3 }),
+    }),
+  );
+  t.after(() => sync.onModuleDestroy());
+  const result = await sync.loadGroupDetails([{ key: 'first', sources: [new Source()] }]);
+  assert.equal(result.values.get('first')?.memberCount, 3);
 });
 
 await test('read-only errors preserve the snapshot, confirmed removal clears only the original address', async (t) => {
