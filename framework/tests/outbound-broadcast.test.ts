@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyQQError,
   Command,
   Controller,
   Ctx,
@@ -1246,16 +1247,42 @@ await test('getGroupBotState exposes typed QQClient & QQApi methods with offline
   }
 });
 
+await test('a failed broadcast keeps the delivery context for code 22009 on its receipt', async () => {
+  @Module({})
+  class Root {}
+  const { app } = await createVirtualApp(Root, {
+    bots: [{ appId: 'b1', secret: 's' }],
+    outbound: { active: { maxPerMinute: 0 } },
+    respond: (req) =>
+      req.url.pathname.endsWith('/messages')
+        ? Response.json({ err_code: '22009' }, { status: 400 })
+        : undefined,
+  });
+  try {
+    const sender = app.get(MessageSender);
+    const target = { scene: 'group' as const, appId: 'b1', groupId: 'g' };
+    await dispatch(app, 'b1', groupPlainMessage('g', 'm1', 'hi'));
+    const passive = await sender.broadcast([target], 'passive', { passive: 'only' });
+    assert.equal(passive.failed, 1);
+    assert.equal(classifyQQError(passive.failures[0]!.error).kind, 'passive-rejected');
+    const active = await sender.broadcast([target], 'active', { passive: 'never' });
+    assert.equal(active.failed, 1);
+    assert.equal(classifyQQError(active.failures[0]!.error).kind, 'rate-limited');
+  } finally {
+    await app.close();
+  }
+});
+
 await test('passive reply errors fall back once while content and permission errors keep the window', async () => {
   @Module({})
   class Root {}
 
-  const fallback = [40034128, 40034024, 40054005, 304103];
-  const terminal = [40034006, 40034011, 50056, 40054002];
+  const fallback = [40034128, 40034024, 40054005, 304103, 22009];
+  const terminal = [40034006, 40034011, 50056, 40054002, 40011026, 11255, 40054007, 999999];
   const groups = [...fallback, ...terminal].map(String);
   const attempts: string[] = [];
   const { app, clock } = await createVirtualApp(Root, {
-    bots: [{ appId: 'b1', secret: 's' }],
+    bots: [{ appId: 'b1', secret: 'fixture-secret' }],
     outbound: { active: { maxPerMinute: 0 } },
     respond: (req) => {
       if (!req.url.pathname.endsWith('/messages')) return undefined;
@@ -1264,7 +1291,8 @@ await test('passive reply errors fall back once while content and permission err
       const { msg_id } = req.body as { msg_id?: string };
       attempts.push(groupId);
       if (!msg_id && fallback.includes(code)) return undefined;
-      return Response.json({ code, message: 'fixture failure' }, { status: 400 });
+      // Unrelated platform failures can still mention a reply reference.
+      return Response.json({ code, message: 'msg_id expired' }, { status: 400 });
     },
   });
 

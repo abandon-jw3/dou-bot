@@ -9,10 +9,10 @@ import type {
 } from '../contracts.js';
 import type { Clock, Timer } from './clock.js';
 import { integer, keys } from './config-validation.js';
-import { errorOf, FrameworkError, QQApiError } from './errors.js';
+import { errorOf, FrameworkError } from './errors.js';
 import { emptyLinkedQueue, pushLinked, unlinkLinked } from './linked-queue.js';
 import type { LinkedQueue } from './linked-queue.js';
-import { isPassiveReplyRejection } from './passive-window.js';
+import { classifyQQError } from '../qq/error-classification.js';
 import type { PassiveClaim } from './passive-window.js';
 import { waitUntilIdle } from './utils.js';
 
@@ -49,7 +49,6 @@ const PRIORITY_RANK: Readonly<Record<OutboundPriority, number>> = {
 };
 const MINUTE_MS = 60_000;
 const MAX_BACKOFF_MS = 60_000;
-const RATE_LIMIT_CODES = new Set(['40054', '22009', '40034100']);
 
 export function activeOutboundSettings(input: ActiveOutboundOptions = {}): ActiveOutboundSettings {
   keys(
@@ -91,11 +90,6 @@ export function activeOutboundSettings(input: ActiveOutboundOptions = {}): Activ
       MAX_BACKOFF_MS,
     ),
   });
-}
-
-function isRateLimitError(error: unknown): boolean {
-  if (!(error instanceof QQApiError)) return false;
-  return error.httpStatus === 429 || RATE_LIMIT_CODES.has(String(error.qqCode));
 }
 
 interface ActiveJob {
@@ -533,14 +527,14 @@ export class ActiveOutboundScheduler {
 
   private retry(lane: BotLane, job: ActiveJob, error: unknown, claim?: PassiveClaim): boolean {
     if (claim) {
-      if (!isPassiveReplyRejection(error)) return false;
+      if (classifyQQError(error, 'passive').kind !== 'passive-rejected') return false;
       claim.invalidate();
       this.counters.passiveFallbacks++;
       if (job.passiveFallbackUsed || job.passiveMode !== 'prefer' || !this.fallbackToActive)
         return false;
       job.passiveFallbackUsed = true;
     } else {
-      if (!this.enabled || !isRateLimitError(error)) return false;
+      if (!this.enabled || classifyQQError(error, 'active').kind !== 'rate-limited') return false;
       this.counters.rateLimited++;
       lane.consecutiveRateLimits++;
       const backoff = Math.min(

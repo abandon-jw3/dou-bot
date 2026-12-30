@@ -1,6 +1,5 @@
 import type { PassiveReuseOptions } from '../contracts.js';
 import { boolean, integer, keys } from './config-validation.js';
-import { QQApiError } from './errors.js';
 import type { NormalizedEvent } from '../qq/normalize.js';
 
 export interface PassiveReuseSettings {
@@ -12,43 +11,6 @@ export interface PassiveReuseSettings {
 }
 
 const MAX_CLOCK_SKEW_MS = 60_000;
-const PASSIVE_REJECTION_CODES = new Set([
-  '22009',
-  '304103',
-  '40034005',
-  '40034007',
-  '40034012',
-  '40034024',
-  '40034025',
-  '40034026',
-  '40034027',
-  '40034128',
-  '40054005',
-]);
-const NON_PASSIVE_ERROR_CODES = new Set([
-  '11244',
-  '11253',
-  '11254',
-  '11265',
-  '11293',
-  '40054',
-  '50056',
-  '50057',
-  '1100104',
-  '1100301',
-  '40011028',
-  '40034006',
-  '40034011',
-  '40034100',
-  '40034101',
-  '40034102',
-  '40034105',
-  '40054002',
-  '40054003',
-  '40054013',
-  '40054016',
-]);
-
 export function passiveReuseSettings(input: PassiveReuseOptions = {}): PassiveReuseSettings {
   keys(
     input,
@@ -78,17 +40,6 @@ export function passiveReuseSettings(input: PassiveReuseOptions = {}): PassiveRe
       'outbound.passiveReuse.fallbackToActive',
     ),
   });
-}
-
-/** True when QQ rejected a piggybacked passive reply because its msg_id expired, was recalled, or hit reply limits. */
-export function isPassiveReplyRejection(error: unknown): boolean {
-  if (!(error instanceof QQApiError)) return false;
-  if (error.httpStatus === 401 || error.httpStatus === 403 || error.httpStatus === 429)
-    return false;
-  const code = String(error.qqCode);
-  if (NON_PASSIVE_ERROR_CODES.has(code)) return false;
-  if (PASSIVE_REJECTION_CODES.has(code)) return true;
-  return /msg_id|msg_seq|被动|回复次数|reply.*(?:limit|expired|invalid)/iu.test(error.message);
 }
 
 export interface ReplyScope {
