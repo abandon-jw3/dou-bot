@@ -31,16 +31,15 @@ await test(
         await migrateDatabase(options);
         await control.query(`DROP INDEX ${p}idx_group_members_user`);
         await migrateDatabase(options);
-        assert.equal(
-          (
-            await control.query(
-              `SELECT 1 FROM pg_indexes WHERE schemaname=$1 AND tablename='group_members'
-           AND indexname='idx_group_members_user' AND indexdef LIKE '%(app_id, user_id, group_id)'`,
-              [options.schema],
-            )
-          ).rowCount,
-          1,
+        // Other parallel fixtures may drop their own schemas. Resolve only this fixture's index
+        // before asking PostgreSQL for its definition, without deparsing unrelated indexes.
+        const index = await control.query<{ definition: string }>(
+          `SELECT pg_get_indexdef(indexrelid) AS definition FROM pg_catalog.pg_index
+           WHERE indexrelid=to_regclass($1) AND indrelid=to_regclass($2) AND indisvalid`,
+          [p + 'idx_group_members_user', p + 'group_members'],
         );
+        assert.equal(index.rowCount, 1);
+        assert.match(index.rows[0]!.definition, /\(app_id, user_id, group_id\)$/u);
         await migrateDatabase(options);
         const current = db();
         try {
