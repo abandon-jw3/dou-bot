@@ -459,6 +459,40 @@ export interface PostgresIdentityOptions {
   readonly schema: string;
   readonly domain?: string;
 }
+/** Explicit allowlist for storage-level operations. No domain means isolation by AppID. */
+export interface IdentityScope {
+  readonly appIds: readonly string[];
+  readonly domain?: string;
+}
+export type PostgresIdentityScope = IdentityScope & PostgresIdentityOptions;
+export interface UserIdentityAddress extends UserAddress {
+  readonly identityId: number;
+  readonly unionOpenId: string;
+  readonly username?: string;
+}
+export interface GroupIdentityAddress extends GroupTarget {
+  readonly identityId: number;
+  readonly unionOpenId: string;
+  readonly active: boolean;
+  readonly changedAt: number | null;
+  readonly routeLearned: boolean;
+}
+export interface IdentityAddressFilter {
+  /** Omit for the configured accounts. An empty list selects none. Unknown filter fields are rejected. */
+  readonly appIds?: readonly string[];
+}
+export interface UserAddressFilter extends IdentityAddressFilter {
+  readonly scene?: UserAddress['scene'];
+}
+/** Each SQL projection references the same text parameter containing the permitted accounts. */
+export interface PostgresIdentitySources {
+  readonly parameter: string;
+  readonly accounts: string;
+  readonly userAddresses: string;
+  readonly groupAddresses: string;
+  /** One row per registered group in the selected domains. No account membership is implied. */
+  readonly groupIdentities: string;
+}
 export interface IdentityImportEntry {
   readonly kind: 'group' | 'user';
   readonly scene: 'group' | 'private';
@@ -493,6 +527,23 @@ export abstract class IdentityService {
     openid: string,
   ): Promise<UserInfo | undefined>;
   abstract getGroup(appId: string, openid: string): Promise<GroupInfo | undefined>;
+  /** One lookup per batch, with the same order and duplicates as the input. Missing entries are undefined. */
+  abstract getUsers(
+    addresses: readonly UserAddress[],
+  ): Promise<readonly (UserIdentityAddress | undefined)[]>;
+  /** Only active, verified and non-suspended addresses are returned. */
+  abstract getGroups(
+    targets: readonly GroupTarget[],
+  ): Promise<readonly (GroupIdentityAddress | undefined)[]>;
+  /** Verified addresses across configured accounts, ordered by identity, account, scene and OpenID. */
+  abstract getUserAddressesByIds(
+    ids: readonly number[],
+    filter?: UserAddressFilter,
+  ): Promise<readonly UserIdentityAddress[]>;
+  abstract getGroupAddressesByIds(
+    ids: readonly number[],
+    filter?: IdentityAddressFilter,
+  ): Promise<readonly GroupIdentityAddress[]>;
   abstract getUserAddresses(identityId: number): Promise<readonly UserAddress[]>;
   abstract getGroupAddresses(identityId: number): Promise<readonly GroupTarget[]>;
 }

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { UserAddress } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
+import { identityRecords, identitySources } from './identity-query.js';
 import type { GroupMemberRow, Persistence } from './persistence.js';
 
 export class IdentityConflict extends Error {}
@@ -102,20 +103,69 @@ export class IdentityStore {
     const rows = await this.rows<GroupRecord>(this.groupSql, appId, groupId, domain);
     return rows[0];
   }
-  users(id: number) {
-    return this.rows<AddressRow & { scene: UserAddress['scene']; openid: string }>(
-      `SELECT a.app_id,a.scene,a.openid,u.identity_domain
-      FROM ${this.p}user_addresses a JOIN ${this.p}users u ON u.id=a.identity_id
-      WHERE a.identity_id=$1 ORDER BY a.app_id,a.scene,a.openid`,
-      id,
+  private byIdentity() {
+    return `identity_id IN (${identityRecords(!!this.store.sqlite, 2, { identity_id: 'bigint' })})`;
+  }
+  users(
+    domains: ReadonlyMap<string, string>,
+    selection: { ids: readonly number[] } | { addresses: readonly UserAddress[] },
+    scene?: UserAddress['scene'],
+  ) {
+    const source = identitySources(this.p, domains);
+    const byId = 'ids' in selection;
+    const filter = byId
+      ? this.byIdentity()
+      : `(app_id,scene,openid) IN (${identityRecords(!!this.store.sqlite, 2, {
+          app_id: 'text',
+          scene: 'text',
+          openid: 'text',
+        })})`;
+    const input = byId
+      ? selection.ids.map((identity_id) => ({ identity_id }))
+      : selection.addresses.map(({ appId, scene, openid }) => ({ app_id: appId, scene, openid }));
+    return this.rows<{
+      app_id: string;
+      scene: UserAddress['scene'];
+      openid: string;
+      identity_id: number | string;
+      union_openid: string;
+      username: string | null;
+    }>(
+      `SELECT * FROM (${source.userAddresses}) a WHERE ${filter} ${scene ? 'AND scene=$3' : ''}
+       ORDER BY identity_id,app_id,scene,openid`,
+      source.parameter,
+      JSON.stringify(input),
+      ...(scene ? [scene] : []),
     );
   }
-  groups(id: number) {
-    return this.rows<AddressRow & { group_id: string }>(
-      `SELECT a.app_id,a.group_id,g.identity_domain
-      FROM ${this.p}group_addresses a JOIN ${this.p}groups g ON g.id=a.identity_id
-      WHERE a.identity_id=$1 AND a.active ORDER BY a.app_id,a.group_id`,
-      id,
+  groups(
+    domains: ReadonlyMap<string, string>,
+    selection:
+      { ids: readonly number[] } | { addresses: readonly { appId: string; groupId: string }[] },
+  ) {
+    const source = identitySources(this.p, domains);
+    const byId = 'ids' in selection;
+    const filter = byId
+      ? this.byIdentity()
+      : `(app_id,group_id) IN (${identityRecords(!!this.store.sqlite, 2, {
+          app_id: 'text',
+          group_id: 'text',
+        })})`;
+    const input = byId
+      ? selection.ids.map((identity_id) => ({ identity_id }))
+      : selection.addresses.map(({ appId, groupId }) => ({ app_id: appId, group_id: groupId }));
+    return this.rows<{
+      app_id: string;
+      group_id: string;
+      identity_id: number | string;
+      union_group_openid: string;
+      route_learned: boolean | number;
+      state_changed_at: number | string | null;
+    }>(
+      `SELECT * FROM (${source.groupAddresses}) a WHERE active AND identity_id IS NOT NULL AND ${filter}
+       ORDER BY identity_id,app_id,group_id`,
+      source.parameter,
+      JSON.stringify(input),
     );
   }
   memberPeers(o: Observation) {

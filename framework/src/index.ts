@@ -57,3 +57,4 @@ export {
 export { inspectFrameworkSchema, postgresGroupMemberProfiles } from './database/identity-schema.js';
 export { memberDisplayName } from './core/identity.js';
 export { importPostgresIdentities } from './database/identity-import.js';
+export { postgresIdentitySources } from './database/identity-query.js';

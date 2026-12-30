@@ -86,6 +86,41 @@ export async function identityDatabase(database: DatabaseOptions) {
     assert.ok(group?.identityId);
     assert.equal((await ids.getUserAddresses(user.identityId)).length, 9);
     assert.equal((await ids.getGroupAddresses(group.identityId)).length, 9);
+    const member = { appId: 'a0', scene: 'group' as const, openid: 'u0' };
+    const [first, wrongScene, copy] = await ids.getUsers([
+      member,
+      { ...member, scene: 'private' },
+      member,
+    ]);
+    assert.equal(first?.identityId, user.identityId);
+    assert.equal(first?.username, 'QQ');
+    assert.equal(first, copy);
+    assert.equal(wrongScene, undefined);
+    const targets = await ids.getGroups([target, { ...target, appId: 'unknown' }, target]);
+    assert.equal(targets[0]?.identityId, group.identityId);
+    assert.equal(targets[0]?.routeLearned, true);
+    assert.equal(targets[0]?.changedAt, null);
+    assert.ok(Object.isFrozen(targets) && Object.isFrozen(targets[0]));
+    assert.equal(targets[0], targets[2]);
+    assert.equal(targets[1], undefined);
+    const accounts = { appIds: ['a8', 'a0', 'a0', 'not-configured'] };
+    const peerGroups = await ids.getGroupAddressesByIds(
+      [group.identityId, group.identityId],
+      accounts,
+    );
+    assert.deepEqual(
+      peerGroups.map((r) => r.groupId),
+      ['g0', 'g8'],
+    );
+    assert.ok(peerGroups.every((r) => r.unionOpenId === 'G' && r.active));
+    assert.deepEqual(
+      (await ids.getUserAddressesByIds([user.identityId], accounts)).map((r) => r.openid),
+      ['u0', 'u8'],
+    );
+    assert.deepEqual(await ids.getUserAddressesByIds([user.identityId], { scene: 'private' }), []);
+    assert.deepEqual(await ids.getGroupAddressesByIds([group.identityId], { appIds: [] }), []);
+    assert.deepEqual(await ids.getGroups([]), []);
+    await assert.rejects(ids.getUserAddressesByIds([Number.MAX_SAFE_INTEGER + 1]), RangeError);
     await app.get(GroupRoutes).bind(target);
     const local = { ...target, groupId: 'local' };
     for (const [at, card] of [
@@ -169,6 +204,10 @@ export async function identityDatabase(database: DatabaseOptions) {
     assert.equal(seen.at(-1)?.user.username, 'QQ');
     assert.equal(seen.at(-1)?.group.identityId, group.identityId);
     assert.equal((await app.get(IdentityService).getUserAddresses(user.identityId)).length, 1);
+    assert.equal(
+      (await app.get(IdentityService).getGroupAddressesByIds([group.identityId])).length,
+      1,
+    );
     await emit(0, 'GROUP_MEMBER_REMOVE', { member_openid: 'u0', timestamp: start + 2000 });
     await emit(0, 'GROUP_DEL_ROBOT', { timestamp: start + 2000 });
     await app.close();
@@ -195,9 +234,11 @@ export async function identityDatabase(database: DatabaseOptions) {
     await chat(0);
     assert.equal(await app.get(GroupMembers).count(target), 0);
     assert.equal(await app.get(IdentityService).getGroup('a0', 'g0'), undefined);
+    assert.deepEqual(await app.get(IdentityService).getGroups([target]), [undefined]);
     assert.deepEqual(await app.get(GroupRoutes).list('g0'), []);
     await emit(0, 'GROUP_ADD_ROBOT', { timestamp: start + 5000 });
     await emit(0, 'GROUP_DEL_ROBOT', { timestamp: start + 4000 });
+    assert.equal((await app.get(IdentityService).getGroups([target]))[0]?.changedAt, start + 5000);
     assert.deepEqual(await app.get(GroupRoutes).resolve('g0'), target);
     await click();
     assert.equal(seen.at(-1)?.user.displayName, 'QQ');

@@ -1,6 +1,10 @@
 import { IdentityService } from '../contracts.js';
 import type {
   UserAddress,
+  UserIdentityAddress,
+  GroupIdentityAddress,
+  UserAddressFilter,
+  IdentityAddressFilter,
   UserInfo,
   GroupInfo,
   GroupTarget,
@@ -18,6 +22,9 @@ import type { Observation, UserRecord, GroupRecord } from '../database/identity-
 import { assertGroupTarget, memberKey } from './group-members.js';
 import type { PersistentGroupMembers, AddressWrites } from './group-members.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
+import { addressId } from './group-routes.js';
+import { keys } from './config-validation.js';
+import { assertIdentityList, assertUserAddress } from './identity-domain.js';
 import { FrameworkError, GroupIdentityError } from './errors.js';
 import { GroupLifecycleStore } from '../database/group-lifecycle.js';
 import { assertChangeTime, isQQUnionOpenId, verifyGroupIdentity } from '../qq/group-identity.js';
@@ -56,6 +63,15 @@ function internal(value: number | string) {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id < 1) throw new RangeError('Invalid internal identity ID');
   return id;
+}
+function identityIds(ids: readonly number[]) {
+  assertIdentityList(ids);
+  const result = new Set<number>();
+  for (const id of ids) {
+    if (!Number.isSafeInteger(id) || id < 1) throw new RangeError('Invalid internal identity ID');
+    result.add(id);
+  }
+  return [...result];
 }
 export function conflictingRemoval(data: unknown) {
   return (
@@ -650,30 +666,124 @@ export class PersistentIdentity extends IdentityService {
     const group = this.group(appId, openid);
     return group.identityId ? group : undefined;
   }
-  override async getUserAddresses(id: number) {
-    this.assertOpen();
-    if (!this.enabled) return [];
-    const rows = await this.db.users(internal(id));
+  private accounts(filter: IdentityAddressFilter, kind: 'user' | 'group') {
+    keys(
+      filter,
+      kind === 'user' ? ['appIds', 'scene'] : ['appIds'],
+      'identity address filter',
+      'HANDLER_CONTRACT',
+    );
+    // Collections and class instances can have no enumerable keys and look like an empty filter.
+    const prototype: unknown = Object.getPrototypeOf(filter);
+    if (prototype !== Object.prototype && prototype !== null)
+      throw new FrameworkError('HANDLER_CONTRACT', 'Expected a plain identity address filter');
+    if (!Object.hasOwn(filter, 'appIds')) return this.settings.domains;
+    const { appIds } = filter;
+    assertIdentityList(appIds);
+    const result = new Map<string, string>();
+    for (const appId of appIds) {
+      addressId(appId);
+      const domain = this.settings.domains.get(appId);
+      if (domain) result.set(appId, domain);
+    }
+    return result;
+  }
+  private async userBatch(
+    selection: { ids: readonly number[] } | { addresses: readonly UserAddress[] },
+    filter: UserAddressFilter = {},
+  ): Promise<readonly UserIdentityAddress[]> {
+    const domains = this.accounts(filter, 'user');
+    if (Object.hasOwn(filter, 'scene') && filter.scene !== 'group' && filter.scene !== 'private')
+      throw new FrameworkError('HANDLER_CONTRACT', 'Invalid user address scene');
+    if (
+      !this.enabled ||
+      !domains.size ||
+      !('ids' in selection ? selection.ids : selection.addresses).length
+    )
+      return Object.freeze([]);
+    const rows = await this.db.users(domains, selection, filter.scene);
+    return Object.freeze(
+      rows.map((r) =>
+        Object.freeze({
+          appId: r.app_id,
+          scene: r.scene,
+          openid: r.openid,
+          identityId: internal(r.identity_id),
+          unionOpenId: r.union_openid,
+          ...(r.username ? { username: r.username } : {}),
+        }),
+      ),
+    );
+  }
+  private async groupBatch(
+    selection: { ids: readonly number[] } | { addresses: readonly GroupTarget[] },
+    filter: IdentityAddressFilter = {},
+  ): Promise<readonly GroupIdentityAddress[]> {
+    const domains = this.accounts(filter, 'group');
+    if (
+      !this.enabled ||
+      !domains.size ||
+      !('ids' in selection ? selection.ids : selection.addresses).length
+    )
+      return Object.freeze([]);
+    const rows = await this.db.groups(domains, selection);
     return Object.freeze(
       rows
-        .filter((r) => this.settings.domains.get(r.app_id) === r.identity_domain)
-        .map((r) => Object.freeze({ appId: r.app_id, scene: r.scene, openid: r.openid })),
+        .filter((r) => !this.routes.suspended(r.app_id, r.group_id))
+        .map((r) =>
+          Object.freeze({
+            appId: r.app_id,
+            scene: 'group' as const,
+            groupId: r.group_id,
+            identityId: internal(r.identity_id),
+            unionOpenId: r.union_group_openid,
+            active: true,
+            changedAt: r.state_changed_at === null ? null : Number(r.state_changed_at),
+            routeLearned: !!r.route_learned,
+          }),
+        ),
+    );
+  }
+  override async getUsers(addresses: readonly UserAddress[]) {
+    this.assertOpen();
+    assertIdentityList(addresses);
+    const keys = Array.from(addresses, (a) => {
+      assertUserAddress(a);
+      return userKey(a);
+    });
+    const rows = await this.userBatch({ addresses });
+    const found = new Map(rows.map((row) => [userKey(row), row]));
+    return Object.freeze(keys.map((key) => found.get(key)));
+  }
+  override async getGroups(targets: readonly GroupTarget[]) {
+    this.assertOpen();
+    assertIdentityList(targets);
+    const keys = Array.from(targets, (t) => {
+      assertGroupTarget(t);
+      return groupKey(t.appId, t.groupId);
+    });
+    const rows = await this.groupBatch({ addresses: targets });
+    const found = new Map(rows.map((row) => [groupKey(row.appId, row.groupId), row]));
+    return Object.freeze(keys.map((key) => found.get(key)));
+  }
+  override async getUserAddressesByIds(ids: readonly number[], filter?: UserAddressFilter) {
+    this.assertOpen();
+    return this.userBatch({ ids: identityIds(ids) }, filter);
+  }
+  override async getGroupAddressesByIds(ids: readonly number[], filter?: IdentityAddressFilter) {
+    this.assertOpen();
+    return this.groupBatch({ ids: identityIds(ids) }, filter);
+  }
+  override async getUserAddresses(id: number) {
+    const rows = await this.getUserAddressesByIds([id]);
+    return Object.freeze(
+      rows.map(({ appId, scene, openid }) => Object.freeze({ appId, scene, openid })),
     );
   }
   override async getGroupAddresses(id: number) {
-    this.assertOpen();
-    if (!this.enabled) return [];
-    const rows = await this.db.groups(internal(id));
+    const rows = await this.getGroupAddressesByIds([id]);
     return Object.freeze(
-      rows
-        .filter(
-          (r) =>
-            this.settings.domains.get(r.app_id) === r.identity_domain &&
-            !this.routes.suspended(r.app_id, r.group_id),
-        )
-        .map((r) =>
-          Object.freeze({ appId: r.app_id, scene: 'group' as const, groupId: r.group_id }),
-        ),
+      rows.map(({ appId, scene, groupId }) => Object.freeze({ appId, scene, groupId })),
     );
   }
 }

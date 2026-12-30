@@ -324,6 +324,7 @@ await test('membership alone never learns routes. Removal wins ties and older ro
   await send(chat('g', 'late'));
   assert.deepEqual(await routes.list('g'), []);
   assert.deepEqual(await ids.getGroupAddresses(id), []);
+  assert.deepEqual(await ids.getGroupAddressesByIds([id]), []);
   await state('GROUP_ADD_ROBOT', start + 2000);
   await state('GROUP_DEL_ROBOT', start + 1000);
   assert.deepEqual(await routes.resolve('g'), target);
@@ -624,6 +625,7 @@ await test('another member never blocks a warm button, while pending departures 
       } else {
         assert.equal(seen.at(-1)?.group?.identityId, undefined);
         assert.deepEqual(await routes.list('g'), []);
+        assert.deepEqual(await h.app.get(IdentityService).getGroups([target]), [undefined]);
       }
     } finally {
       gate.resolve();
@@ -849,6 +851,8 @@ await test('invalidating one group does not affect another, closed identity read
   for (const id of ['u', 'unknown'])
     await assert.rejects(ids.getUser('a', 'group', id), { code: 'INVALID_STATE' });
   await assert.rejects(ids.getGroup('a', 'g'), { code: 'INVALID_STATE' });
+  await assert.rejects(ids.getGroups([target]), { code: 'INVALID_STATE' });
+  await assert.rejects(ids.getUserAddressesByIds([1]), { code: 'INVALID_STATE' });
 });
 
 await test('a claimed prompt answer has the same identity enrichment as a command', async (t) => {
