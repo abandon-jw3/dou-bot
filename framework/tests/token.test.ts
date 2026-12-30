@@ -137,7 +137,11 @@ await test('invalid lifetimes cannot become credentials through numeric coercion
     try {
       await assert.rejects(
         f.tokens.getToken(),
-        (error: unknown) => error instanceof FrameworkError && error.code === 'PROTOCOL',
+        (error: unknown) =>
+          error instanceof FrameworkError &&
+          error.code === 'PROTOCOL' &&
+          classifyQQError(error).operation === 'getToken' &&
+          classifyQQError(error).kind === 'invalid-response',
       );
       assert.equal(f.tokens.sensitive().includes('invalid-token'), false);
     } finally {

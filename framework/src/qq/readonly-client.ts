@@ -17,6 +17,7 @@ export type ReadonlyQQClientOptions = Pick<BotOptions, 'appId' | 'secret' | 'api
 /** Account-bound reads only. No raw API, event transport, database, or message operations. */
 export interface ReadonlyQQClient {
   readonly appId: string;
+  readonly getSelf: QQClient['getSelf'];
   readonly getGroupInfo: QQClient['getGroupInfo'];
   readonly getGroupBotState: QQClient['getGroupBotState'];
   /** Cancel outstanding work and release the account. Safe to call repeatedly. */
@@ -50,42 +51,42 @@ function open(config: ResolvedQQAccount): ReadonlyQQClient {
   let closing = Promise.resolve();
 
   async function read<T>(
-    groupId: string,
     options: RequestOptions = {},
-    request: (api: HttpQQApi, id: string, options: RequestOptions) => Promise<T>,
+    request: (api: HttpQQApi, options: RequestOptions) => Promise<T>,
   ): Promise<T> {
     if (!session) throw new FrameworkError('INVALID_STATE', 'Read-only QQ client is closed');
     const { api, http, timeout } = session;
-    const id = checkGroupId(groupId);
-    keys(options, ['signal', 'timeoutMs'], 'group read options', 'HANDLER_CONTRACT');
+    keys(options, ['signal', 'timeoutMs'], 'read options', 'HANDLER_CONTRACT');
     const signal = options.signal;
     const timeoutMs = integer(options.timeoutMs, timeout, 'timeoutMs');
     if (signal !== undefined && !(signal instanceof AbortSignal))
-      throw new FrameworkError('HANDLER_CONTRACT', 'Invalid group read signal');
+      throw new FrameworkError('HANDLER_CONTRACT', 'Invalid read signal');
     signal?.throwIfAborted();
     const deadline = http.deadline(timeoutMs);
     const run = async () => {
       const input: RequestOptions = signal ? { signal, timeoutMs } : { timeoutMs };
       try {
-        return await request(api, id, input);
+        return await request(api, input);
       } catch (error) {
         const failure = classifyQQError(error);
         // HttpQQApi invalidated exactly the token used by the failed GET. Never replay
         // a token rejection, a rate limit, or a group identity failure.
         if (
           failure.kind !== 'authentication' ||
-          (failure.operation !== 'getGroupInfo' && failure.operation !== 'getGroupBotState')
+          (failure.operation !== 'getSelf' &&
+            failure.operation !== 'getGroupInfo' &&
+            failure.operation !== 'getGroupBotState')
         )
           throw error;
         http.assertAllowed(signal);
         const remaining = Math.ceil(deadline - systemClock.monotonic());
         if (remaining <= 0)
           throw markQQFailure(
-            new FrameworkError('TRANSPORT', 'Group read timed out'),
+            new FrameworkError('TRANSPORT', 'QQ read timed out'),
             failure.operation,
             'timeout',
           );
-        return request(api, id, { ...input, timeoutMs: remaining });
+        return request(api, { ...input, timeoutMs: remaining });
       }
     };
     const pending = run();
@@ -97,7 +98,7 @@ function open(config: ResolvedQQAccount): ReadonlyQQClient {
       if (error instanceof FrameworkError) throw error;
       const failure = classifyQQError(error);
       throw markQQFailure(
-        new FrameworkError('TRANSPORT', 'QQ group read failed'),
+        new FrameworkError('TRANSPORT', 'QQ read failed'),
         failure.operation,
         failure.kind,
         failure,
@@ -109,13 +110,14 @@ function open(config: ResolvedQQAccount): ReadonlyQQClient {
 
   const client: ReadonlyQQClient = {
     appId: config.appId,
+    getSelf: (options) => read(options, (api, current) => api.getSelf(current)),
     getGroupInfo: (groupId, options) =>
-      read(groupId, options, async (api, id, current) =>
-        toGroupBasicInfo(await api.getGroupInfo(id, current)),
+      read(options, async (api, current) =>
+        toGroupBasicInfo(await api.getGroupInfo(checkGroupId(groupId), current)),
       ),
     getGroupBotState: (groupId, options) =>
-      read(groupId, options, async (api, id, current) =>
-        toGroupBotState(await api.getGroupBotState(id, current)),
+      read(options, async (api, current) =>
+        toGroupBotState(await api.getGroupBotState(checkGroupId(groupId), current)),
       ),
     close() {
       if (session) {

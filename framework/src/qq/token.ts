@@ -5,7 +5,7 @@ import { isRecord } from '../core/utils.js';
 import { decodeQQResponse, qqApiError, type HttpRuntime } from './http.js';
 import { systemClock } from '../core/clock.js';
 import type { Clock, Timer } from '../core/clock.js';
-import { qqProtocolError, recordQQError } from './error-classification.js';
+import { markQQFailure, qqProtocolError, recordQQError } from './error-classification.js';
 import { lifetimeSeconds } from './lifetime.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 
@@ -111,6 +111,8 @@ export class TokenManager {
       this.schedule(Math.max(1, remaining > 40000 ? remaining - 40000 : remaining / 2));
       return this.token;
     } catch (error) {
+      if (error instanceof FrameworkError && error.code === 'PROTOCOL')
+        markQQFailure(error, 'getToken', 'invalid-response');
       observation?.fail(error, signal);
       if (!this.closed && generation === this.generation && !signal.aborted)
         this.schedule(Math.min(30000, 1000 * 2 ** Math.min(this.retries++, 5)));

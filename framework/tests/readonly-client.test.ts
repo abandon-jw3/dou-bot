@@ -45,7 +45,7 @@ function mockQQ(t: TestContext, respond: (request: Request) => Response | Promis
       assert.equal(req.method, 'GET');
       assert.match(
         req.url,
-        /^https:\/\/api\.sgroup\.qq\.com\/v2\/groups\/[^/]+\/(?:info|bot_state)$/u,
+        /^https:\/\/api\.sgroup\.qq\.com\/(?:v2\/groups\/[^/]+\/(?:info|bot_state)|users\/@me)$/u,
       );
     }
     return respond(req);
@@ -78,6 +78,7 @@ await test('read-only clients are lazy, account-bound and expose no API or send 
     'close',
     'getGroupBotState',
     'getGroupInfo',
+    'getSelf',
   ]);
   assert.doesNotMatch(JSON.stringify(first), /secret|token/iu);
   assert.equal(requests.length, 0);
@@ -386,4 +387,41 @@ await test('retaining a closed client does not keep the account HTTP session ali
     ['--no-experimental-sqlite', '--expose-gc', '--input-type=module', '-e', source],
     { timeout: 10000 },
   );
+});
+
+await test('getSelf reads only the selected bot, refreshes one expired token and respects cancellation and close', async (t) => {
+  let refreshes = 0;
+  let reads = 0;
+  const requests = mockQQ(t, (req) => {
+    if (req.method === 'POST') return token('token-' + ++refreshes);
+    assert.equal(req.headers.get('X-Union-Appid'), a.appId);
+    assert.equal(req.url, 'https://api.sgroup.qq.com/users/@me');
+    if (++reads === 1) return Response.json({ code: 11244 }, { status: 401 });
+    assert.equal(req.headers.get('Authorization'), 'QQBot token-2');
+    if (reads === 3) return Response.json({ err_code: 40054, message: 'secret-a' });
+    return Response.json({
+      id: 'self',
+      username: 'bot',
+      share_url: 'https://example.test/?uin=123',
+    });
+  });
+  const client = createReadonlyQQClient(a);
+  t.after(() => client.close());
+  await assert.rejects(client.getSelf({ signal: AbortSignal.abort() }), { name: 'AbortError' });
+  await assert.rejects(client.getSelf({ body: {} } as RequestOptions), {
+    code: 'HANDLER_CONTRACT',
+  });
+  assert.equal(requests.length, 0);
+  const self = await client.getSelf();
+  assert.equal(self.username, 'bot');
+  assert.equal(self.raw.share_url, 'https://example.test/?uin=123');
+  await assert.rejects(client.getSelf(), (e: unknown) => {
+    assert.equal(classifyQQError(e).operation, 'getSelf');
+    assert.equal(classifyQQError(e).kind, 'rate-limited');
+    return true;
+  });
+  await client.close();
+  await assert.rejects(client.getSelf(), { code: 'INVALID_STATE' });
+  assert.equal(refreshes, 2);
+  assert.equal(reads, 3);
 });

@@ -320,6 +320,7 @@ const misplacedListener: runtime.BotOptions = {
 void misplacedListener;
 
 function readonlyClientSurface(qq: runtime.ReadonlyQQClient, clients: runtime.ReadonlyQQClients) {
+  const self: Promise<runtime.BotUser> = qq.getSelf();
   const info: Promise<runtime.GroupBasicInfo> = qq.getGroupInfo('group');
   const state: Promise<runtime.GroupBotState> = qq.getGroupBotState('group');
   const proof = runtime.verifyGroupIdentity(
@@ -334,7 +335,7 @@ function readonlyClientSurface(qq: runtime.ReadonlyQQClient, clients: runtime.Re
   // @ts-expect-error The group read surface does not accept arbitrary payloads.
   const invalid: Parameters<typeof qq.getGroupInfo>[1] = { body: {} };
   void invalid;
-  return { info, state, proof };
+  return { info, state, proof, self };
 }
 void readonlyClientSurface;
 
