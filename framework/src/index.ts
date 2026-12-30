@@ -67,4 +67,8 @@ export {
   postgresIdentityDomainSources,
   postgresIdentityAuditSources,
 } from './database/identity-query.js';
-export { lockPostgresIdentities, verifySqliteIdentities } from './database/identity-lock.js';
+export {
+  lockPostgresIdentities,
+  lockPostgresIdentitySnapshot,
+  verifySqliteIdentities,
+} from './database/identity-lock.js';

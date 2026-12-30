@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  lockPostgresIdentitySnapshot,
   postgresIdentityAuditSources,
   postgresIdentityDomainSources,
 } from '../src/index.js';
@@ -107,6 +108,17 @@ await test(
         );
         await control.query(`SELECT 1 FROM ${p}bots FOR UPDATE NOWAIT`);
       });
+      await store.transaction(async (tx) => {
+        await lockPostgresIdentitySnapshot(tx, schema);
+        await assert.rejects(
+          control.query(`BEGIN; LOCK TABLE ${p}group_members IN ROW EXCLUSIVE MODE NOWAIT`),
+          { code: '55P03' },
+        );
+        await control.query('ROLLBACK');
+      });
+      await control.query(
+        `BEGIN; LOCK TABLE ${p}group_members IN ROW EXCLUSIVE MODE NOWAIT; ROLLBACK`,
+      );
     });
   },
 );

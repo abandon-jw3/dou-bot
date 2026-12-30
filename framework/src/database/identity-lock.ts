@@ -184,6 +184,23 @@ export async function lockPostgresIdentities(
   }
 }
 
+/** Stop concurrent identity and member changes while an offline transaction validates its inputs. */
+export async function lockPostgresIdentitySnapshot(
+  client: ClientBase,
+  schema: string,
+  mode: 'read' | 'write' = 'read',
+): Promise<void> {
+  assertIdentityTransaction(client);
+  assertPostgresSchema(schema);
+  if (mode !== 'read' && mode !== 'write')
+    throw new FrameworkError('HANDLER_CONTRACT', 'Invalid identity snapshot lock mode');
+  const prefix = '"' + schema + '".';
+  const tables = ['bots', 'groups', 'group_addresses', 'users', 'user_addresses', 'group_members'];
+  const names = tables.map((table) => prefix + table);
+  const lock = mode === 'write' ? 'SHARE ROW EXCLUSIVE' : 'SHARE';
+  await client.query(`LOCK TABLE ${names.join(',')} IN ${lock} MODE`);
+}
+
 /** Verify fresh evidence synchronously inside SqliteDatabase.transaction (BEGIN IMMEDIATE). */
 export function verifySqliteIdentities(
   db: DatabaseSync,
