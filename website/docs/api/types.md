@@ -1209,6 +1209,47 @@ export interface GroupDeparture {
 }
 ```
 
+### GroupDetails {#root-GroupDetails}
+
+```ts
+export interface GroupDetails {
+  readonly groupName: string;
+  readonly memberCount: number;
+}
+```
+
+### GroupDetailsRequest {#root-GroupDetailsRequest}
+
+```ts
+export interface GroupDetailsRequest {
+  /** Key in the returned map. Never used on its own as a cache key. */
+  readonly key: string;
+  readonly unionGroupOpenId?: string | null;
+  readonly sources: readonly GroupDetailsSource[];
+}
+```
+
+### GroupDetailsResult {#root-GroupDetailsResult}
+
+```ts
+export interface GroupDetailsResult {
+  readonly values: ReadonlyMap<string, GroupDetails>;
+  /** A caller checking membership before this call can use this to decide when to recheck it. */
+  readonly waited: boolean;
+}
+```
+
+### GroupDetailsSource {#root-GroupDetailsSource}
+
+```ts
+export interface GroupDetailsSource {
+  readonly appId: string;
+  readonly groupId: string;
+  /** Opaque membership revision. A changed revision skips both cached and pending results. */
+  readonly changedAt?: string | number | null;
+}
+```
+
 ### GroupId {#root-GroupId}
 
 ```ts
@@ -1397,6 +1438,81 @@ export interface GroupMuteState {
 export declare function GroupOnly(options?: AccessOptions): ClassDecorator & MethodDecorator;
 ```
 
+### GroupPermissionChange {#root-GroupPermissionChange}
+
+```ts
+export interface GroupPermissionChange {
+  readonly patch: GroupPermissionPatch;
+  /** Local receipt time and effective event time, in milliseconds. */
+  readonly received: number;
+  readonly eventAt: number;
+  readonly lifecycle?: 'join' | 'leave';
+}
+```
+
+### GroupPermissionObservation {#root-GroupPermissionObservation}
+
+```ts
+export type GroupPermissionObservation =
+  | GroupPermissionChange
+  | {
+      readonly snapshot: GroupBotState;
+      readonly checkedAt: Date;
+    }
+  | {
+      readonly failedAt: number;
+    };
+```
+
+### GroupPermissionPatch {#root-GroupPermissionPatch}
+
+```ts
+export interface GroupPermissionPatch {
+  role?: GroupMemberRole | null;
+  receive?: Receive;
+  remove_member?: boolean | null;
+  recall_others_message?: boolean | null;
+  at_all_members?: boolean | null;
+}
+```
+
+### GroupPermissionState {#root-GroupPermissionState}
+
+```ts
+export interface GroupPermissionState extends GroupPermissionPatch {
+  stamps: Partial<Record<keyof GroupPermissionPatch, Stamp>>;
+  checkedAt?: number;
+  failedAt?: number;
+  recheckAt?: number;
+}
+```
+
+### groupPermissionView {#root-groupPermissionView}
+
+```ts
+export declare function groupPermissionView(
+  state: GroupPermissionState,
+  proactive: boolean | null,
+  proactiveAt: number,
+  stale: boolean,
+): GroupPermissionView;
+```
+
+### GroupPermissionView {#root-GroupPermissionView}
+
+```ts
+export interface GroupPermissionView {
+  role: GroupMemberRole | null;
+  receive: 'all' | 'only_mention' | 'mention_and_context' | null;
+  proactive: boolean | null;
+  removeMember: boolean | null;
+  recallOthersMessage: boolean | null;
+  atAllMembers: boolean | null;
+  updatedAt: string | null;
+  stale: boolean;
+}
+```
+
 ### GroupRole {#root-GroupRole}
 
 ```ts
@@ -1432,6 +1548,139 @@ export interface GroupRouteVerification {
   readonly identityId: number;
   /** Timestamp of GROUP_ADD_ROBOT in milliseconds. */
   readonly joinedAt: number;
+}
+```
+
+### GroupStateRead {#root-GroupStateRead}
+
+```ts
+export interface GroupStateRead {
+  readonly state: GroupBotState;
+  /** Time of request start, not receipt. */
+  readonly checkedAt: Date;
+}
+```
+
+### GroupStateTiming {#root-GroupStateTiming}
+
+```ts
+export interface GroupStateTiming {
+  readonly minIntervalMs: number;
+  readonly cooldownMs: number;
+  readonly rateLimitBackoffMs: number;
+}
+```
+
+### GroupSyncModule {#root-GroupSyncModule}
+
+```ts
+export declare class GroupSyncModule {}
+```
+
+### GroupSyncObservation {#root-GroupSyncObservation}
+
+```ts
+export type GroupSyncObservation =
+  | GroupPermissionObservation
+  | {
+      readonly proactive: boolean;
+      readonly received: number;
+      readonly eventAt: number;
+    }
+  | {
+      readonly removedAt: number;
+    };
+```
+
+### GroupSyncOptions {#root-GroupSyncOptions}
+
+```ts
+export interface GroupSyncOptions extends Partial<GroupStateTiming> {
+  readonly detailsTtlMs?: number;
+  readonly store?: GroupSyncStore;
+  readonly logger?: Pick<Logger, 'warn'>;
+}
+```
+
+### GroupSyncOutcome {#root-GroupSyncOutcome}
+
+```ts
+export type GroupSyncOutcome = 'synced' | 'removed' | 'rate-limited' | 'skipped' | 'failed';
+```
+
+### GroupSyncSchedule {#root-GroupSyncSchedule}
+
+```ts
+export interface GroupSyncSchedule {
+  /** Bypass a successful recent check, never bypass account backoff. */
+  readonly force?: boolean;
+  /** Only a request started strictly after this wall-clock millisecond can satisfy the check. */
+  readonly after?: number;
+  /** Recheck a periodic candidate immediately before sending. Interactive callers take precedence. */
+  readonly beforeQuery?: () => Awaitable<boolean>;
+}
+```
+
+### GroupSyncService {#root-GroupSyncService}
+
+```ts
+export declare class GroupSyncService implements OnApplicationStopping, OnModuleDestroy {
+  private readonly details;
+  private readonly queue;
+  private store;
+  private stopping?;
+  constructor(bots: Pick<BotManager, 'get'>, options?: GroupSyncOptions);
+  /** Bind during provider construction, before processing events. Use one source of truth. */
+  useStore(store: GroupSyncStore): void;
+  /** Only group name and count are cached. Identity verification always uses a fresh QQClient call. */
+  loadGroupDetails(
+    groups: readonly GroupDetailsRequest[],
+    signal?: AbortSignal,
+  ): Promise<GroupDetailsResult>;
+  /** Coalesces with a sync if present. A read alone never calls the store. */
+  readGroupState(target: GroupTarget, signal?: AbortSignal): Promise<GroupStateRead>;
+  syncGroup(target: GroupTarget, signal?: AbortSignal): Promise<GroupSyncOutcome>;
+  scheduleSync(target: GroupTarget, options?: GroupSyncSchedule): boolean;
+  recordChange(
+    target: GroupTarget,
+    change: GroupPermissionChange,
+    refresh?: boolean,
+  ): Promise<void>;
+  recordProactive(
+    target: GroupTarget,
+    proactive: boolean,
+    received: number,
+    eventAt: number,
+  ): Promise<void>;
+  permissions(
+    target: GroupTarget,
+    options?: {
+      maxAgeMs?: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<GroupPermissionView>;
+  /** Discard in-flight work and display caches when an address changes membership. */
+  invalidate(target: GroupTarget): void;
+  /** Wait for currently scheduled state checks, including follow-ups. */
+  drain(): Promise<void>;
+  onApplicationStopping(): Promise<void>;
+  onModuleDestroy(): Promise<void>;
+}
+```
+
+### GroupSyncStore {#root-GroupSyncStore}
+
+```ts
+export interface GroupSyncStore {
+  read(target: GroupTarget): Awaitable<{
+    state: GroupPermissionState;
+    view: GroupPermissionView;
+  }>;
+  /** Merge under a write lock. For a patch return the committed state to avoid a second read. */
+  write(
+    target: GroupTarget,
+    observation: GroupSyncObservation,
+  ): Awaitable<GroupPermissionState | void>;
 }
 ```
 
@@ -1950,6 +2199,15 @@ export declare function memberDisplayName(
 ): string | undefined;
 ```
 
+### mergeGroupPermissions {#root-mergeGroupPermissions}
+
+```ts
+export declare function mergeGroupPermissions(
+  state: GroupPermissionState,
+  observation: GroupPermissionObservation,
+): GroupPermissionState;
+```
+
 ### MessageArk {#root-MessageArk}
 
 ```ts
@@ -2173,6 +2431,12 @@ export interface MuteScheduleRule {
   readonly endTimestamp: number;
   readonly enabled: boolean;
 }
+```
+
+### needsGroupPermissionSnapshot {#root-needsGroupPermissionSnapshot}
+
+```ts
+export declare function needsGroupPermissionSnapshot(state: GroupPermissionState): boolean;
 ```
 
 ### On {#root-On}

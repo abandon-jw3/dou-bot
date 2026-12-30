@@ -50,6 +50,31 @@ export {
 export { selectAttachments } from './core/attachments.js';
 export { createContextKey } from './core/context-state.js';
 export { HelpModule } from './core/help.js';
+export { GroupSyncModule } from './group-sync/module.js';
+export { GroupSyncService, type GroupSyncOptions } from './group-sync/service.js';
+export type {
+  GroupDetails,
+  GroupDetailsSource,
+  GroupDetailsRequest,
+  GroupDetailsResult,
+} from './group-sync/details.js';
+export type { GroupSyncObservation, GroupSyncStore } from './group-sync/store.js';
+export type {
+  GroupStateRead,
+  GroupSyncOutcome,
+  GroupSyncSchedule,
+  GroupStateTiming,
+} from './group-sync/state-queue.js';
+export {
+  mergeGroupPermissions,
+  groupPermissionView,
+  needsGroupPermissionSnapshot,
+  type GroupPermissionPatch,
+  type GroupPermissionState,
+  type GroupPermissionView,
+  type GroupPermissionChange,
+  type GroupPermissionObservation,
+} from './group-sync/permissions.js';
 export { AppFactory } from './core/factory.js';
 export { LOGGER } from './core/logging.js';
 export { text, image, markdown, keyboard, button } from './message/index.js';
