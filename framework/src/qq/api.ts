@@ -25,6 +25,12 @@ import type { Clock } from '../core/clock.js';
 import type { TokenManager } from './token.js';
 import { decodeQQResponse, qqApiError, type HttpRuntime } from './http.js';
 import { lifetimeSeconds } from './lifetime.js';
+import {
+  recordQQError,
+  markQQFailure,
+  qqOperation,
+  qqProtocolError,
+} from './error-classification.js';
 import { parseQQGroupInfo } from './group-info.js';
 import { parseQQGroupBotState } from './bot-state.js';
 import { parseQQGroupMuteState, validateSetGroupMemberMutesPayload } from './mute.js';
@@ -261,6 +267,10 @@ export class HttpQQApi extends QQApi {
       throw new FrameworkError('CONFIG', 'QQ API origin changed');
     for (const [key, value] of Object.entries(options.query ?? {}))
       if (value !== undefined) url.searchParams.set(key, String(value));
+    const passive =
+      method === 'POST' &&
+      isRecord(options.body) &&
+      (typeof options.body.msg_id === 'string' || typeof options.body.event_id === 'string');
     const serialized = options.body === undefined ? undefined : JSON.stringify(options.body);
     const deadline = this.http.deadline(options.timeoutMs);
     let token: string;
@@ -274,13 +284,12 @@ export class HttpQQApi extends QQApi {
       options.signal,
     );
     try {
-      token = await bounded(
-        this.tokens.getToken(),
-        deadline,
-        options.signal,
-        this.clock,
-        () =>
+      token = await bounded(this.tokens.getToken(), deadline, options.signal, this.clock, () =>
+        markQQFailure(
           new FrameworkError('TRANSPORT', 'QQ HTTP request timed out while waiting for a token'),
+          'getToken',
+          'timeout',
+        ),
       );
     } catch (error) {
       waiting?.fail(error, options.signal);
@@ -306,15 +315,13 @@ export class HttpQQApi extends QQApi {
     );
     const { data, code, traceId, failed } = decodeQQResponse(response, text);
     if (failed) {
-      if (response.status === 401 || code === 11244 || code === '11244')
-        this.tokens.invalidate(token);
       const sensitiveValues = orderedSecrets([...this.tokens.sensitive(), token]);
       const redact = (value: string) => {
         for (const sensitive of sensitiveValues)
           if (sensitive) value = value.split(sensitive).join('[redacted]');
         return value;
       };
-      throw qqApiError(
+      const error = qqApiError(
         { data, code, traceId },
         {
           method,
@@ -324,15 +331,18 @@ export class HttpQQApi extends QQApi {
           redact,
         },
       );
+      const failure = recordQQError(error, qqOperation(method, path), passive);
+      if (failure.kind === 'authentication') this.tokens.invalidate(token);
+      throw error;
     }
     if (!textResponse && (data === undefined || typeof data === 'string'))
-      throw new FrameworkError('PROTOCOL', 'QQ endpoint returned non-JSON data');
+      throw qqProtocolError(qqOperation(method, path), 'QQ endpoint returned non-JSON data');
     return { data, status: response.status, ...(traceId === undefined ? {} : { traceId }) };
   }
   override async getSelf(options?: RequestOptions): Promise<BotUser> {
     const { data } = await this.request('GET', '/users/@me', options);
     if (!isRecord(data) || typeof data.id !== 'string' || !data.id)
-      throw new FrameworkError('PROTOCOL', 'Missing QQ bot identity');
+      throw qqProtocolError('getSelf', 'Missing QQ bot identity');
     return {
       id: data.id,
       ...(typeof data.username === 'string' ? { username: data.username } : {}),
@@ -342,15 +352,15 @@ export class HttpQQApi extends QQApi {
   override async getGateway(options?: RequestOptions): Promise<{ url: string }> {
     const { data } = await this.request('GET', '/gateway', options);
     if (!isRecord(data) || typeof data.url !== 'string')
-      throw new FrameworkError('PROTOCOL', 'Missing QQ gateway URL');
+      throw qqProtocolError('getGateway', 'Missing QQ gateway URL');
     let url: URL;
     try {
       url = new URL(data.url);
     } catch {
-      throw new FrameworkError('PROTOCOL', 'Invalid QQ gateway URL');
+      throw qqProtocolError('getGateway', 'Invalid QQ gateway URL');
     }
     if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.hash)
-      throw new FrameworkError('PROTOCOL', 'Invalid QQ gateway URL');
+      throw qqProtocolError('getGateway', 'Invalid QQ gateway URL');
     return { url: url.href };
   }
   private async send(
@@ -363,7 +373,8 @@ export class HttpQQApi extends QQApi {
     if (!trusted) validateMessagePayload(payload);
     assertKeyboardScene(payload.keyboard, scene);
     const { data, traceId } = await this.request('POST', path, { ...options, body: payload });
-    if (!isRecord(data)) throw new FrameworkError('PROTOCOL', 'Invalid QQ send response');
+    if (!isRecord(data))
+      throw qqProtocolError(qqOperation('POST', path), 'Invalid QQ send response');
     const tracing = traceId === undefined ? {} : { traceId };
     if (typeof data.audit_id === 'string' && data.audit_id)
       return {
@@ -374,7 +385,7 @@ export class HttpQQApi extends QQApi {
         raw: data,
       };
     if (typeof data.id !== 'string' || !data.id)
-      throw new FrameworkError('PROTOCOL', 'Missing message or audit id');
+      throw qqProtocolError(qqOperation('POST', path), 'Missing message or audit id');
     const timestamp = typeof data.timestamp === 'string' ? Date.parse(data.timestamp) : NaN;
     return {
       status: 'sent',
@@ -439,7 +450,7 @@ export class HttpQQApi extends QQApi {
     }
     const { data } = await this.request('POST', path, { ...options, body: payload });
     if (!isRecord(data) || typeof data.file_info !== 'string' || !data.file_info)
-      throw new FrameworkError('PROTOCOL', 'Missing uploaded image info');
+      throw qqProtocolError(qqOperation('POST', path), 'Missing uploaded image info');
     const ttl = data.ttl === undefined ? undefined : lifetimeSeconds(data.ttl);
     return {
       file_info: data.file_info,

@@ -6,6 +6,12 @@ import { systemClock } from '../core/clock.js';
 import type { Clock, Timer } from '../core/clock.js';
 import type { Diagnostics } from '../diagnostics/observer.js';
 import type { DiagnosticsOperation } from '../diagnostics/contracts.js';
+import {
+  hasQQFailure,
+  markQQFailure,
+  qqOperation,
+  qqResponseCode,
+} from './error-classification.js';
 
 function operation(url: string): DiagnosticsOperation {
   try {
@@ -31,14 +37,11 @@ export function decodeQQResponse(response: Response, text: string) {
     data = text;
   }
   const body = isRecord(data) ? data : undefined;
-  // A zero in one format must not mask a failure in the other.
-  const current = body?.err_code;
-  const code =
-    current == null || current === '' || current === 0 || current === '0' ? body?.code : current;
+  const code = qqResponseCode(body);
   const traceId =
     response.headers.get('x-tps-trace-id') ||
     (typeof body?.trace_id === 'string' && body.trace_id.trim() ? body.trace_id : undefined);
-  const failed = !response.ok || (code !== undefined && code !== 0 && code !== '0');
+  const failed = hasQQFailure(response.status, code);
   return { data, code, traceId, failed };
 }
 
@@ -136,6 +139,7 @@ export class HttpRuntime {
     let body: ReturnType<Diagnostics['start']>;
     this.requests.add(controller);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let decoding = false;
     try {
       // A backlog or token refresh can bunch up calls admitted at different times.
       // Pace at the last synchronous boundary before fetch, independently for each account.
@@ -191,11 +195,26 @@ export class HttpRuntime {
         }
       }
       const content = Buffer.concat(chunks, bytes);
+      decoding = true;
       const text = new TextDecoder('utf-8', { fatal: true }).decode(content);
       body?.end();
       total?.end(response.ok ? 'success' : 'rejected');
       return { response, text };
     } catch (error) {
+      const operation = internal
+        ? 'getToken'
+        : qqOperation(init.method ?? 'GET', URL.parse(url)?.pathname ?? '');
+      if (signal.aborted)
+        markQQFailure(
+          error,
+          operation,
+          error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'cancelled',
+        );
+      else if (decoding) markQQFailure(error, operation, 'invalid-response');
+      else if (error instanceof FrameworkError) {
+        if (error.code === 'TRANSPORT') markQQFailure(error, operation, 'timeout');
+        if (error.code === 'RESOURCE_LIMIT') markQQFailure(error, operation, 'invalid-response');
+      } else markQQFailure(error, operation, 'transport');
       headers?.fail(error, signal);
       body?.fail(error, signal);
       total?.fail(error, signal);

@@ -1,26 +1,9 @@
 import type { GroupTarget, QQClient, RequestOptions, VerifiedGroupIdentity } from '../contracts.js';
-import { FrameworkError, GroupIdentityError, QQApiError } from '../core/errors.js';
+import { FrameworkError, GroupIdentityError } from '../core/errors.js';
 import { assertGroupTarget } from '../core/group-members.js';
-import { InvalidGroupIdentity } from './group-info.js';
+import { classifyQQError, markQQFailure } from './error-classification.js';
 
-const removalCodes = new Set([
-  '11255',
-  '11293',
-  '1100104',
-  '1100301',
-  '40011028',
-  '40034101',
-  '40054003',
-]);
 const verified = new WeakSet<VerifiedGroupIdentity>();
-
-/** Only explicit loss of membership, not rate limits or ambiguous permission failures. */
-export function isRemovedFromGroupError(error: unknown): boolean {
-  if (!(error instanceof QQApiError)) return false;
-  const code = String(error.qqCode);
-  if (code === '40011026') return error.method === 'GET' && error.path.endsWith('/bot_state');
-  return removalCodes.has(code);
-}
 
 /** Check a user or group Union ID against the original account address. */
 export function isQQUnionOpenId(openid: string, value: unknown): value is string {
@@ -64,17 +47,25 @@ export async function verifyGroupIdentity(
     info = await client.getGroupInfo(groupId, options);
   } catch (err) {
     signal?.throwIfAborted();
-    if (err instanceof InvalidGroupIdentity) throw new GroupIdentityError('mismatch');
-    if (isRemovedFromGroupError(err)) throw new GroupIdentityError('removed');
-    if (err instanceof QQApiError && String(err.qqCode) === '11253')
-      throw new GroupIdentityError('forbidden');
-    throw new GroupIdentityError('unavailable');
+    const failure = classifyQQError(err);
+    const { kind } = failure;
+    const reason =
+      kind === 'mismatch' || kind === 'removed' || kind === 'forbidden' ? kind : 'unavailable';
+    throw markQQFailure(
+      new GroupIdentityError(reason, { cause: err }),
+      failure.operation === 'unknown' ? 'getGroupInfo' : failure.operation,
+      kind === 'unknown' ? reason : kind,
+      failure,
+    );
   }
   signal?.throwIfAborted();
-  if (info.groupOpenId !== groupId) throw new GroupIdentityError('mismatch');
+  if (info.groupOpenId !== groupId)
+    throw markQQFailure(new GroupIdentityError('mismatch'), 'getGroupInfo', 'mismatch');
   const unionOpenId = info.unionGroupOpenId;
-  if (!unionOpenId) throw new GroupIdentityError('missing');
-  if (!isQQUnionOpenId(groupId, unionOpenId)) throw new GroupIdentityError('mismatch');
+  if (!unionOpenId)
+    throw markQQFailure(new GroupIdentityError('missing'), 'getGroupInfo', 'incomplete');
+  if (!isQQUnionOpenId(groupId, unionOpenId))
+    throw markQQFailure(new GroupIdentityError('mismatch'), 'getGroupInfo', 'mismatch');
   const proof = Object.freeze({
     target: Object.freeze({ scene: 'group' as const, appId, groupId }),
     unionOpenId,

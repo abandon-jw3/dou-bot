@@ -1,18 +1,18 @@
 import type { GroupBotState, QQGroupBotState } from '../contracts.js';
-import { FrameworkError } from '../core/errors.js';
+import { qqProtocolError } from './error-classification.js';
 import { isRecord } from '../core/utils.js';
 
 function optionalString(value: unknown, label: string): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string')
-    throw new FrameworkError('PROTOCOL', `Invalid QQ group bot state ${label}`);
+    throw qqProtocolError('getGroupBotState', `Invalid QQ group bot state ${label}`);
   return value || undefined;
 }
 
 function parsePermissions(value: unknown): QQGroupBotState['admin_permissions'] {
   if (value == null) return undefined;
   if (!Array.isArray(value))
-    throw new FrameworkError('PROTOCOL', 'Invalid QQ group bot state admin_permissions');
+    throw qqProtocolError('getGroupBotState', 'Invalid QQ group bot state admin_permissions');
   return Object.freeze(
     value.map((entry: unknown) => {
       if (
@@ -21,7 +21,7 @@ function parsePermissions(value: unknown): QQGroupBotState['admin_permissions'] 
         !entry.permission.trim() ||
         typeof entry.group_authorized !== 'boolean'
       )
-        throw new FrameworkError('PROTOCOL', 'Invalid QQ group bot permission');
+        throw qqProtocolError('getGroupBotState', 'Invalid QQ group bot permission');
       return Object.freeze({
         permission: entry.permission,
         group_authorized: entry.group_authorized,
@@ -32,7 +32,7 @@ function parsePermissions(value: unknown): QQGroupBotState['admin_permissions'] 
 
 export function parseQQGroupBotState(data: unknown): QQGroupBotState {
   if (!isRecord(data) || typeof data.allow_proactive_msg !== 'boolean')
-    throw new FrameworkError('PROTOCOL', 'Invalid QQ group bot state');
+    throw qqProtocolError('getGroupBotState', 'Invalid QQ group bot state');
   const member_openid = optionalString(data.member_openid, 'member_openid');
   const joined_at = optionalString(data.joined_at, 'joined_at');
   const recv_msg_setting = optionalString(data.recv_msg_setting, 'recv_msg_setting');

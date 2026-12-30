@@ -3,12 +3,20 @@ import assert from 'node:assert/strict';
 import { ErrorReporter } from '../src/core/logging.js';
 import { FrameworkError, QQApiError } from '../src/core/errors.js';
 import { HttpRuntime } from '../src/qq/http.js';
+import { classifyQQError } from '../src/index.js';
 import { TokenManager } from '../src/qq/token.js';
 import { FakeClock } from './fake-clock.js';
 import { resolveOptions, silentLogger as silent } from './helpers.js';
-function fixture(respond: (request: number) => Response | Promise<Response>) {
+function fixture(
+  respond: (request: number) => Response | Promise<Response>,
+  tokenEndpoint?: string,
+) {
   const clock = new FakeClock();
-  const options = resolveOptions({ appId: 'fixture-app', secret: 'fixture-secret' });
+  const options = resolveOptions({
+    appId: 'fixture-app',
+    secret: 'fixture-secret',
+    ...(tokenEndpoint ? { api: { tokenEndpoint } } : {}),
+  });
   let requests = 0;
   const errors: Error[] = [];
   const reporter = new ErrorReporter(
@@ -243,4 +251,22 @@ await test('invalidated credentials remain redaction inputs through refresh, can
     }
     assert.equal(f.clock.pending, 0);
   }
+});
+
+await test('a custom token endpoint cannot be mistaken for a group operation', async (t) => {
+  const f = fixture(
+    () => Response.json({ code: 40011028 }, { status: 400 }),
+    'https://example.invalid/v2/groups/target/messages',
+  );
+  t.after(() => f.close());
+  await assert.rejects(f.tokens.getToken(), (error: unknown) => {
+    assert.ok(error instanceof QQApiError);
+    assert.deepEqual(classifyQQError(error), {
+      kind: 'authentication',
+      operation: 'getToken',
+      outcome: 'rejected',
+      code: '40011028',
+    });
+    return true;
+  });
 });

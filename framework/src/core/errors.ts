@@ -22,8 +22,11 @@ export class IdentityChangedError extends FrameworkError {
 /** Group verification, address ownership, or lifecycle precondition failed. */
 export class GroupIdentityError extends FrameworkError {
   override readonly name: string = 'GroupIdentityError';
-  constructor(readonly reason: GroupIdentityFailure) {
-    super('IDENTITY', 'Group identity check failed: ' + reason);
+  constructor(
+    readonly reason: GroupIdentityFailure,
+    options?: ErrorOptions,
+  ) {
+    super('IDENTITY', 'Group identity check failed: ' + reason, options);
   }
   get retryable(): boolean {
     return this.reason === 'missing' || this.reason === 'unavailable';

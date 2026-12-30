@@ -1,13 +1,11 @@
 import type { GroupBasicInfo, QQGroupInfo } from '../contracts.js';
-import { FrameworkError } from '../core/errors.js';
 import { hasControlCharacters, isRecord } from '../core/utils.js';
-
-export class InvalidGroupIdentity extends FrameworkError {}
+import { qqProtocolError } from './error-classification.js';
 
 function invalid(field: string): never {
-  if (field === 'group_openid' || field === 'union_group_openid')
-    throw new InvalidGroupIdentity('PROTOCOL', 'Invalid QQ group info ' + field);
-  throw new FrameworkError('PROTOCOL', 'Invalid QQ group info ' + field);
+  const kind =
+    field === 'group_openid' || field === 'union_group_openid' ? 'mismatch' : 'incomplete';
+  throw qqProtocolError('getGroupInfo', 'Invalid QQ group info ' + field, kind);
 }
 
 function optionalText(value: unknown, field: string): string | undefined {

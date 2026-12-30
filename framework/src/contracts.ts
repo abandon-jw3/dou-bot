@@ -1265,6 +1265,38 @@ export interface ApiResponse<T> {
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+/** A method name, never a URL, account identifier or request payload. */
+export type QQOperation = keyof QQApi | 'getToken' | 'unknown';
+
+export type QQErrorKind =
+  | 'removed'
+  | 'mismatch'
+  | 'incomplete'
+  | 'stale'
+  | 'authentication'
+  | 'forbidden'
+  | 'permission-uncertain'
+  | 'proactive-disabled'
+  | 'rate-limited'
+  | 'passive-rejected'
+  | 'timeout'
+  | 'transport'
+  | 'cancelled'
+  | 'unavailable'
+  | 'invalid-response'
+  | 'rejected'
+  | 'unknown';
+
+/** Classification conveys evidence, not permission to replay a write or change group state. */
+export interface QQErrorClassification {
+  readonly kind: QQErrorKind;
+  readonly operation: QQOperation;
+  /** Only an explicit refusal is a rejection. A timed-out write may already have taken effect. */
+  readonly outcome: 'rejected' | 'unknown';
+  /** Numeric QQ code, or the HTTP status if no QQ code was returned. */
+  readonly code?: string;
+}
+
 export abstract class QQApi {
   abstract request<T = unknown>(
     method: HttpMethod,

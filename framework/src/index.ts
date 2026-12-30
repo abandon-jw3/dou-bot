@@ -8,11 +8,12 @@ export {
   GroupIdentityError,
   IdentityChangedError,
 } from './core/errors.js';
+export { verifyGroupIdentity, isQQUnionOpenId } from './qq/group-identity.js';
 export {
-  verifyGroupIdentity,
-  isQQUnionOpenId,
+  classifyQQError,
+  classifyQQResponse,
   isRemovedFromGroupError,
-} from './qq/group-identity.js';
+} from './qq/error-classification.js';
 export {
   Module,
   Injectable,
