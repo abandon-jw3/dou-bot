@@ -108,6 +108,8 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 
 用 `postgresIdentitySources({ schema, domain, appIds }, index)` 取得只读 SQL，在指定位置绑定返回的 `parameter`。提交前调用 `lockPostgresIdentities(client, scope, { users, groups })`，与业务写入共用同一事务的 pg 客户端。让 `IdentityChangedError` 触发整批回滚。SQLite 使用 `SqliteDatabase.transaction` 和同步的 `verifySqliteIdentities`。默认要求绑定匹配，只有持有可信历史归属时才显式选择 `unbound` 或 `missing`。
 
+从 2.11.0 起，`postgresIdentityDomainSources({ schema, domain })` 可读取整个指定共享域的历史归属、含退群的 `memberActivity` 和可按行锁定的 `groupStates`。需要限定账号时用 `postgresIdentitySources`。`postgresIdentityAuditSources` 还包含未认领账号和损坏映射，只能用于核查。仅离线迁移在同一事务读取快照前使用 `lockPostgresIdentitySnapshot(client, schema)`，在线继续按原入口复核。
+
 从 2.9.0 起，`IdentityService.confirmGroup` 通过原账号执行 QQ 群资料核验和登记。`recordGroupDeparture` 仅解除并停用原入口，返回可选的旧编号。`recordGroupPresence` 只在较新证据到达后恢复已停用且未绑定的地址。按 `GroupIdentityError.reason` 判断结果。
 
 如需与业务写入共用 PostgreSQL 事务，先在事务外用 `verifyGroupIdentity` 获取原始核验对象。使用同一事务的 pg 客户端调用 `confirmPostgresGroup`、`recordPostgresGroupDeparture` 或 `recordPostgresGroupPresence`。失败时回滚，提交后调用 `invalidateGroupActivity`。停写的历史数据经审核后可用 `importPostgresIdentities` 补齐。应用无需直接修改框架身份表。

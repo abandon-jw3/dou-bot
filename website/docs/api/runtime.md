@@ -39,6 +39,8 @@
 
 通过内置服务 `IdentityService` 查询[统一身份](../guide/identity.md)。2.9.0 增加[群身份核验与退群](../guide/identity.md#group-lifecycle)和 PostgreSQL 事务接口。
 
+2.11.0 增加 [PostgreSQL 全域查询、历史核查与离线快照锁](../guide/identity.md#domain-identity)。`postgresIdentityDomainSources` 和 `postgresIdentityAuditSources` 只接受 `schema` 和 `domain`，要求显式指定共享域。仅离线事务使用 `lockPostgresIdentitySnapshot`。
+
 2.10.0 增加[批量查询、跨账号反查和事务复核](../guide/identity.md#batch-identity)。批量接口直接查询存储，不向 QQ 发请求。SQLite 使用当前连接的事务快照。
 
 | 方法                                   | 返回                                                          | 行为                                                                                   |

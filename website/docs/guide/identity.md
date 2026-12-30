@@ -174,3 +174,26 @@ const result = await database.query(
 | `groupIdentities` | 所选账号所在域中的统一群身份，每个编号只出现一次。核对历史群档时按 `identity_domain` 和 `identity_id` 关联，不可据此推断某机器人在群 |
 
 这些投影只反映存储中的事实。业务自行检查停用、授权和订阅规则，需要写入时再在同一事务复核身份。
+
+### 指定共享域的历史数据与离线核查 {#domain-identity}
+
+`2.11.0` 新增以下 PostgreSQL 接口，数据库仍为 v3。只有确定要读取整个共享域时才能使用。例如，支付回调需要找到下单时的统一群，即使最后一个入口已解绑。网站授权和发送仍须核实当前应用配置、原始地址、入退群时间及相应权限。只允许部分账号时使用上面的 `postgresIdentitySources`。
+
+```ts
+import { postgresIdentityDomainSources } from 'dou-bot';
+
+const options = { schema: database.schema, domain: 'team' };
+const source = postgresIdentityDomainSources(options);
+const result = await database.query(
+  `SELECT m.last_active_at, m.removed_at
+   FROM (${source.memberActivity}) m
+   WHERE m.app_id=$1 AND m.group_id=$2 AND m.user_id=$3`,
+  [appId, groupId, userId],
+);
+```
+
+- 只接受含 `schema` 和 `domain` 的普通对象，域名必须显式传入。`appId`、`appIds`、`scene` 等额外字段会触发 `HANDLER_CONTRACT`。这些投影只接受服务端配置，不占用 SQL 参数。动态筛选条件继续使用绑定参数。
+- `accounts`、`userAddresses`、`groupAddresses` 包含已登记在指定域的账号及其地址，包括不再运行的账号。`groupIdentities` 还包含已无入口的历史群。`memberActivity` 保留已离群成员的最后活动及移除时间，不能单独用来判断成员资格。
+- `groupStates` 提供 `app_id`、`group_id`、`identity_id`、`active`、`state_changed_at` 和 `route_learned`，保留真实空绑定，排除跨域或损坏的映射。`SELECT ... FROM (${source.groupStates}) a WHERE ... FOR UPDATE OF a` 只锁选中的地址行。需要同时复核账号和归属时使用 `lockPostgresIdentities`。
+- `postgresIdentityAuditSources(options)` 用于核查。`registrations` 的 `included` 分别用 `true`、`false`、`null` 表示本域、其他域、尚未认领。`userAddresses` 和 `groupAddresses` 也包含尚未认领账号的地址。无效的用户归属返回空编号，损坏的群绑定返回空编号且 `unbound=false`。`groupStates` 可锁定待核查的原地址，只提供账号、群地址、活跃状态、变更时间和是否解绑。不用核查结果授权或投递消息。
+- 停写副本上，开始事务后用 `await lockPostgresIdentitySnapshot(client, schema)` 锁住身份和成员表，再锁定应用的输入表并读取快照。默认共享锁阻止并发写入，迁移需要修改框架数据时第三个参数使用 `'write'` 以排除其他快照。调用方负责同一连接的提交与回滚。在线请求请按地址复核，避免整库等待。

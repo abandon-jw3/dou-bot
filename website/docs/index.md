@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.10.0** 支持[批量查询统一身份和事务内复核](./guide/identity.md#batch-identity)。可按原始地址批量查询用户和群，也可按统一编号查找同域机器人的有效地址。升级说明见[更新日志](./changelog.md)。
+**dou-bot 2.11.0** 支持 [PostgreSQL 同域身份查询与历史核查](./guide/identity.md#domain-identity)。可在业务事务中锁定原地址，读取成员活动和退群时间，在离线归并前锁定数据来源。数据库仍为 v3。详见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.10.0
+npm install --save-exact dou-bot@2.11.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

@@ -1865,6 +1865,16 @@ export declare function lockPostgresIdentities(
 ): Promise<void>;
 ```
 
+### lockPostgresIdentitySnapshot {#root-lockPostgresIdentitySnapshot}
+
+```ts
+export declare function lockPostgresIdentitySnapshot(
+  client: ClientBase,
+  schema: string,
+  mode?: 'read' | 'write',
+): Promise<void>;
+```
+
 ### Logger {#root-Logger}
 
 ```ts
@@ -2306,6 +2316,48 @@ export interface PostgresDatabaseOptions {
 
 ```ts
 export declare function postgresGroupMemberProfiles(schema: string): string;
+```
+
+### postgresIdentityAuditSources {#root-postgresIdentityAuditSources}
+
+```ts
+export declare function postgresIdentityAuditSources(
+  options: Required<PostgresIdentityOptions>,
+): PostgresIdentityAuditSources;
+```
+
+### PostgresIdentityAuditSources {#root-PostgresIdentityAuditSources}
+
+```ts
+export interface PostgresIdentityAuditSources {
+  /** All account registrations. included is true, false (another domain), or null (unclaimed). */
+  readonly registrations: string;
+  /** Includes unclaimed accounts and invalid links. Unusable owners are returned as null. */
+  readonly userAddresses: string;
+  /** Lockable state for conflicts and first claims. No owner or permission is implied. */
+  readonly groupStates: string;
+  /** A null identity_id with unbound=false indicates a broken link. */
+  readonly groupAddresses: string;
+}
+```
+
+### postgresIdentityDomainSources {#root-postgresIdentityDomainSources}
+
+```ts
+export declare function postgresIdentityDomainSources(
+  options: Required<PostgresIdentityOptions>,
+): PostgresIdentityDomainSources;
+```
+
+### PostgresIdentityDomainSources {#root-PostgresIdentityDomainSources}
+
+```ts
+export interface PostgresIdentityDomainSources extends Omit<PostgresIdentitySources, 'parameter'> {
+  /** Last activity and removal times, including removed members. */
+  readonly memberActivity: string;
+  /** Address rows valid for FOR SHARE/UPDATE. Includes detached addresses, excludes invalid links. */
+  readonly groupStates: string;
+}
 ```
 
 ### PostgresIdentityOptions {#root-PostgresIdentityOptions}

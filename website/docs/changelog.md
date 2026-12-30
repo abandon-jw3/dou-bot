@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.11.0 · 2026-12-30
+
+- `postgresIdentityDomainSources` 提供[指定共享域的历史归属、成员活动与群地址状态](./guide/identity.md#domain-identity)。线上授权和投递仍须限定原账号。需要按账号筛选时使用 `postgresIdentitySources`。
+- `postgresIdentityAuditSources` 区分同域、异域和未认领账号。核查时保留已解绑的群地址，对错误映射隐藏归属。两个全域查询都拒绝未知选项。
+- 通过 `lockPostgresIdentitySnapshot` 在离线迁移事务内锁定身份与成员数据。沿用数据库结构 v3，无需新增迁移。
+
 ## 2.10.0 · 2026-12-30
 
 - 地址反查拒绝未知筛选字段和错误参数类型。PostgreSQL 身份锁定期间的并发冲突统一返回 `IdentityChangedError`，缺行复核的隔离级别不符合要求时报告 `HANDLER_CONTRACT`。

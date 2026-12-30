@@ -2,6 +2,8 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
+**2.11.0** 支持 [PostgreSQL 同域历史查询、成员活动与退群记录、映射核查和离线快照锁](https://abandon-jw3.github.io/dou-bot/guide/identity.html#domain-identity)。数据库沿用 v3。在线授权和投递仍需核对原账号及入口。
+
 **2.10.0** 支持按原地址批量查询统一用户和群、按统一编号跨机器人反查地址，以及在调用方的 PostgreSQL 或 SQLite 事务内复核身份。数据库沿用 v3。用法与升级要求见[批量查询与事务复核](https://abandon-jw3.github.io/dou-bot/guide/identity.html#batch-identity)。自定义 `IdentityService` 实现需补齐四个批量查询方法。
 
 **2.9.0** 通过 `ctx.groupLifecycle` 提供与存储一致的入群、退群时间。`IdentityService` 支持原账号群资料核验、解除原入口绑定和恢复在群状态。应用可以在自己的 PostgreSQL 事务中使用相同的写入规则。框架数据库沿用 v3。详见[群身份核验与退群](https://abandon-jw3.github.io/dou-bot/guide/identity.html#group-lifecycle)。
@@ -40,7 +42,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.10.0
+npm install --save-exact dou-bot@2.11.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置（使用 SQLite 时可省略 PostgreSQL 项，直接传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }`）：
