@@ -12,8 +12,10 @@ import {
   QQApiError,
   SqliteDatabase,
   confirmPostgresGroup,
+  importPostgresIdentities,
   isRemovedFromGroupError,
   recordPostgresGroupDeparture,
+  recordPostgresGroupPresence,
   verifyGroupIdentity,
 } from '../src/index.js';
 import type { DatabaseOptions, QQEventContext, GroupLifecycleEvent } from '../src/index.js';
@@ -237,7 +239,7 @@ await test(
   },
 );
 await test(
-  'PostgreSQL external transaction owns confirmation, rollback and departure',
+  'PostgreSQL external transaction owns confirmation, rollback, historical import and departure',
   postgresTest,
   async () => {
     await withPostgres(async ({ store, control, options }) => {
@@ -294,6 +296,50 @@ await test(
           { reason: 'stale' },
         );
         await client.query('ROLLBACK');
+        const person = {
+          appId: 'b',
+          scene: 'private',
+          kind: 'user',
+          openid: 'subscriber',
+          unionOpenId: 'B'.repeat(32),
+          firstSeenAt: 1,
+          lastSeenAt: 2,
+        } as const;
+        await client.query('BEGIN');
+        const saved = await importPostgresIdentities(client, scope, [person]);
+        assert.equal(saved.userAddresses, 1);
+        await client.query('COMMIT');
+        await client.query('BEGIN');
+        await assert.rejects(
+          importPostgresIdentities(client, scope, [{ ...person, unionOpenId: 'C'.repeat(32) }]),
+          { reason: 'stale' },
+        );
+        await client.query('ROLLBACK');
+        assert.equal((await client.query('SELECT FROM ' + p + 'users')).rowCount, 1);
+        await client.query('BEGIN');
+        await recordPostgresGroupDeparture(client, scope, target, 10);
+        assert.equal(await recordPostgresGroupPresence(client, scope, target, 20), true);
+        await client.query('COMMIT');
+        const history = {
+          appId: target.appId,
+          scene: 'group',
+          kind: 'group',
+          openid: target.groupId,
+          unionOpenId: uid,
+          firstSeenAt: 1,
+          lastSeenAt: 9,
+        } as const;
+        await client.query('BEGIN');
+        await assert.rejects(importPostgresIdentities(client, scope, [history]), {
+          reason: 'stale',
+        });
+        await client.query('ROLLBACK');
+        await client.query('BEGIN');
+        const restored = await importPostgresIdentities(client, scope, [
+          { ...history, lastSeenAt: 21 },
+        ]);
+        assert.equal(restored.groupAddresses, 1);
+        await client.query('COMMIT');
       } finally {
         client.release();
       }

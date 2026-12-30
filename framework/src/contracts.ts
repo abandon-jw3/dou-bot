@@ -459,6 +459,22 @@ export interface PostgresIdentityOptions {
   readonly schema: string;
   readonly domain?: string;
 }
+export interface IdentityImportEntry {
+  readonly kind: 'group' | 'user';
+  readonly scene: 'group' | 'private';
+  readonly appId: string;
+  readonly openid: string;
+  readonly unionOpenId: string;
+  readonly firstSeenAt: number;
+  readonly lastSeenAt: number;
+}
+export interface IdentityImportResult {
+  readonly claimedBots: number;
+  readonly users: number;
+  readonly groups: number;
+  readonly userAddresses: number;
+  readonly groupAddresses: number;
+}
 export abstract class IdentityService {
   /** Verify through the original bot and conditionally bind an existing active address. Does not learn a route. */
   abstract confirmGroup(
