@@ -63,7 +63,7 @@ function describeFailure(error: unknown) {
 | `code`      | 可选的纯数字字符串。优先取平台码，缺失时可取 HTTP 状态。分类不包含原始路径、错误文案、请求体和凭据                                              |
 
 - 同一平台码随操作而变。`40011026` 在读取 `bot_state` 时归为 `removed`，发送群消息时归为 `permission-uncertain`。后者与 `40034102` 一样，应当通过原账号复核权限。`40034105` 表示主动消息已关闭。权限不足、超时、限频均不能作为离群依据。
-- 缺少群名或人数时为 `incomplete`。群地址不匹配时为 `mismatch`。`verifyGroupIdentity` 仍按原有 `reason`、`retryable` 与 `rejected` 表达身份核验结果，底层异常可通过 `cause` 检查。身份核验的 `rejected` 与接口请求的 `outcome` 含义不同。
+- 群资料缺少群名、人数或有效的 `group_openid` 时归为 `incomplete`。此时 `verifyGroupIdentity` 返回可重试的 `unavailable` 错误，不能据此停用原入口。QQ 明确返回其他有效群地址时归为 `mismatch`。底层异常可通过 `cause` 检查。身份核验的 `rejected` 与接口请求的 `outcome` 含义不同。
 - HTTP 429 和平台限频码统一归为 `rate-limited`。框架保留请求实际使用的回复方式，广播回执可直接分类。手动构造的被动回复错误可传 `classifyQQError(error, 'passive')`，此时 `22009` 属于 `passive-rejected`。由框架执行已有的主动发送退避和被动回退规则，应用无需重复发送。
 - 删除消息和禁言操作中的 `11255` 可能指向消息或成员，不能据此认定机器人离群。只有未提供平台码、且明确拒绝的旧式回复文案表明被动回复失效时，才按文案回退。
 - HTTP 重定向、408、5xx、传输中断、响应过大或回执无法解析时，即便带有其他平台码，也不能据此停用群或认定消息未送达。`pending-audit` 仍通过成功返回的发送结果表示。

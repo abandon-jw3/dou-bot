@@ -1,4 +1,5 @@
 import type { GroupBasicInfo, QQGroupInfo } from '../contracts.js';
+import { isAddressId } from '../core/group-routes.js';
 import { hasControlCharacters, isRecord } from '../core/utils.js';
 import { qqProtocolError } from './error-classification.js';
 
@@ -6,6 +7,13 @@ function invalid(field: string): never {
   const kind =
     field === 'group_openid' || field === 'union_group_openid' ? 'mismatch' : 'incomplete';
   throw qqProtocolError('getGroupInfo', 'Invalid QQ group info ' + field, kind);
+}
+
+/** Only a usable address for a different group is evidence of a mismatch. */
+export function assertGroupInfoAddress(value: unknown, requestedId: string): void {
+  if (!isAddressId(value) || value.trim() !== value || value === '.' || value === '..')
+    throw qqProtocolError('getGroupInfo', 'Missing or invalid QQ group_openid', 'incomplete');
+  if (value !== requestedId) invalid('group_openid');
 }
 
 function optionalText(value: unknown, field: string): string | undefined {
@@ -34,7 +42,7 @@ function groupTags(value: unknown): readonly string[] | undefined {
 
 export function parseQQGroupInfo(data: unknown, requestedId: string): QQGroupInfo {
   if (!isRecord(data)) return invalid('response');
-  if (data.group_openid !== requestedId) return invalid('group_openid');
+  assertGroupInfoAddress(data.group_openid, requestedId);
   const { group_name, group_member_num } = data;
   if (typeof group_name !== 'string' || !group_name.trim()) return invalid('group_name');
   if (

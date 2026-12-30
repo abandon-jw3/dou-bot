@@ -177,6 +177,14 @@ await test('group verification keeps the original error and a classification wit
       if (!url.pathname.endsWith('/info')) return;
       if (mode === 'network') throw network;
       if (mode === 'limited') return Response.json({ err_code: '40054', message: 'rate limited' });
+      if (mode === 'empty') return Response.json({});
+      if (mode === 'missing' || mode === 'blank' || mode === 'malformed')
+        return Response.json({
+          group_openid: mode === 'missing' ? undefined : mode === 'blank' ? ' ' : 42,
+          group_name: 'test',
+          group_member_num: 3,
+          union_group_openid: 'A'.repeat(32),
+        });
       return Response.json({
         group_openid: mode === 'address' ? 'other' : group.groupId,
         group_member_num: 3,
@@ -187,6 +195,10 @@ await test('group verification keeps the original error and a classification wit
   await bot.app.start();
   for (const [source, kind, reason] of [
     ['name', 'incomplete', 'unavailable'],
+    ['empty', 'incomplete', 'unavailable'],
+    ['missing', 'incomplete', 'unavailable'],
+    ['blank', 'incomplete', 'unavailable'],
+    ['malformed', 'incomplete', 'unavailable'],
     ['address', 'mismatch', 'mismatch'],
     ['network', 'transport', 'unavailable'],
     ['limited', 'rate-limited', 'unavailable'],
@@ -198,6 +210,7 @@ await test('group verification keeps the original error and a classification wit
         assert.ok(failure instanceof GroupIdentityError);
         assert.equal(failure.reason, reason);
         assert.equal(failure.rejected, source === 'address');
+        assert.equal(failure.retryable, source !== 'address');
         assert.ok(failure.cause instanceof Error);
         if (source === 'network') assert.equal(failure.cause, network);
         const details = classifyQQError(failure);
@@ -209,6 +222,21 @@ await test('group verification keeps the original error and a classification wit
       },
     );
   }
+});
+
+await test('a custom group client cannot confirm or reject an identity with a blank address', async () => {
+  await assert.rejects(
+    verifyGroupIdentity(group, null, () => ({
+      getGroupInfo: () =>
+        Promise.resolve({
+          groupOpenId: '',
+          groupName: 'test',
+          memberCount: 3,
+          unionGroupOpenId: 'A'.repeat(32),
+        }),
+    })),
+    { reason: 'unavailable', retryable: true, rejected: false },
+  );
 });
 
 await test('HTTP errors retain the actual operation and do not advise replay after a bad acknowledgement', async (t) => {

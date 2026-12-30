@@ -2,6 +2,7 @@ import type { GroupTarget, QQClient, RequestOptions, VerifiedGroupIdentity } fro
 import { FrameworkError, GroupIdentityError } from '../core/errors.js';
 import { assertGroupTarget } from '../core/group-members.js';
 import { classifyQQError, markQQFailure } from './error-classification.js';
+import { assertGroupInfoAddress } from './group-info.js';
 
 const verified = new WeakSet<VerifiedGroupIdentity>();
 
@@ -46,6 +47,7 @@ export async function verifyGroupIdentity(
     if (!client || ('appId' in client && client.appId !== appId))
       throw new GroupIdentityError('unavailable');
     info = await client.getGroupInfo(groupId, options);
+    assertGroupInfoAddress(info?.groupOpenId, groupId);
   } catch (err) {
     signal?.throwIfAborted();
     const failure = classifyQQError(err);
@@ -60,8 +62,6 @@ export async function verifyGroupIdentity(
     );
   }
   signal?.throwIfAborted();
-  if (info.groupOpenId !== groupId)
-    throw markQQFailure(new GroupIdentityError('mismatch'), 'getGroupInfo', 'mismatch');
   const unionOpenId = info.unionGroupOpenId;
   if (!unionOpenId)
     throw markQQFailure(new GroupIdentityError('missing'), 'getGroupInfo', 'incomplete');
