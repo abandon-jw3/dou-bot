@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2.15.0 · 2026-12-31
+
+- [`resolveMentions`](./guide/identity.md#mention-targets) 归并群成员的提及别名，保留参数位置并标记冲突。`atUserTag` 和 `commandInputTag` 生成 QQ 原生标签。
+- [`commandText` 和 `encodeCommandArgument`](./guide/parameters.md#command-text) 统一键盘与正文的指令回填，区分选项和普通参数，保留名称中的空格、引号和反斜杠。
+- [`@OnMessage`](./guide/events.md#on-message) 提供只读消息观察。默认跳过已匹配的指令和附件路由，追问已接收的回答不会重复分发。普通聊天不占用长期回复名额，共用一条消息的监听与指令结束后按时释放名额。
+- [`getEventInfo`](./guide/events.md#event-info) 统一读取事件时间、成员变更、按钮和原始投递地址。保留 `@On` 与原始事件，数据库仍为 v3，无需迁移。
+
 ## 2.14.0 · 2026-12-30
 
 - 新增 [`createReadonlyQQClient` 和 `createReadonlyQQClients`](./guide/events.md#readonly-qq-client)，单账号或多账号脚本可直接查询群资料和机器人权限。按需申请令牌，每次取回最新结果。关闭时取消排队与在途请求，释放账号资源。

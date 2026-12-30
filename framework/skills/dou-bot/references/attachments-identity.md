@@ -94,6 +94,9 @@ receiveReport(@Attachments({ maxCount: 1 }) files: readonly Attachment[]): strin
 
 ## 提及与引用
 
+- 使用 `2.15.0` 的 `resolveMentions(ctx.mentions, args)` 检查提及。`candidates` 提供目标 ID、`isYou`、`bot`、`memberRole` 和可选的 `argumentIndex`、`offset`。`remainingArgs` 保留其余输入。`ambiguous` 为真时拒绝据此写入，多个目标的选择规则由业务明确决定。
+- 群内 Markdown 提及使用 `atUserTag(id)`。无效标识返回空串，不得先删改 ID 再拼标签。
+
 - 从 2.4.0 起，`@User()` 的 `memberNickname` 独立保留群昵称。`ctx.msgIdx` 是当前消息索引，`ctx.reference?.msgIdx` 指向原消息。`ctx.ark` 和 `ctx.reference?.ark` 分别提供当前与引用卡片。
 - `reference.messageType` 仅用于展示。引用元素类型 `elementType` 为 103 或缺失时采用 `summaryType`。检查图片时读取 `reference.attachments`。
 

@@ -7,6 +7,8 @@ import {
   LOGGER,
   Module,
   On,
+  OnMessage,
+  type MessageObservation,
   type Logger,
   type QQEventContext,
   type QQGroupBotPermissionChangeEvent,
@@ -14,12 +16,6 @@ import {
   type QQGroupBotRecvScopeChangeEvent,
   type QQGroupMemberRoleChangeEvent,
 } from 'dou-bot';
-
-const messageEvents = new Set([
-  'C2C_MESSAGE_CREATE',
-  'GROUP_MESSAGE_CREATE',
-  'GROUP_AT_MESSAGE_CREATE',
-]);
 
 @Injectable()
 export class EventCounter {
@@ -88,7 +84,11 @@ class EventsController {
   @On('*')
   observe(@Ctx() ctx: QQEventContext): void {
     this.logger.debug('收到事件', { eventName: ctx.eventName });
-    if (messageEvents.has(ctx.eventName)) this.counter.count++;
+  }
+
+  @OnMessage({ includeCommands: true, includeAttachments: true })
+  countMessage(@Ctx() ctx: MessageObservation): void {
+    if (!ctx.event.ambiguous) this.counter.count++;
   }
 
   @Command('events') count(): string {

@@ -57,8 +57,8 @@ await Promise.all([
         id: 'mute-1',
         group_openid: 'GROUP_OPENID',
         author: { member_openid: 'admin-1', member_role: 'admin' },
-        content: '/mute <@member-1> 15m',
-        mentions: [{ member_openid: 'member-1', member_role: 'member', bot: false }],
+        content: '/mute <@alias> 15m',
+        mentions: [{ id: 'alias', member_openid: 'member-1', member_role: 'member', bot: false }],
       },
     });
     assert.equal(bot.messages[1]?.payload.content, '已禁言。');

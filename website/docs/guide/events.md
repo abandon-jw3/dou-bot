@@ -4,6 +4,42 @@
 
 > 从 `2.3.0` 起支持通配监听和下文的四个事件体类型。旧版仍可按事件名监听群设置变更，使用 `QQEventContext` 并先检查 `ctx.raw.d` 的结构。
 
+## 只读消息观察 {#on-message}
+
+从 `2.15.0` 起，可用 `@OnMessage` 观察框架已经解析过的消息。默认只处理没有命中指令或附件路由的普通聊天。启动一局游戏可以用 `@Command`，房间内多人抢答可以用下面的观察器。仅等待发起者回答时使用 [`ctx.prompt`](./prompts.md)。
+
+```ts
+import { Controller, Ctx, OnMessage, type GroupMessageObservation } from 'dou-bot';
+
+@Controller()
+export class GroupActivity {
+  private messages = 0;
+
+  @OnMessage({ scene: 'group' })
+  count(@Ctx() ctx: GroupMessageObservation): void {
+    if (ctx.event.ambiguous || ctx.user.bot || !ctx.content.trim()) return;
+    this.messages++;
+  }
+}
+```
+
+需要同时看到指令的成员活动统计，可写 `@OnMessage({ scene: 'group', includeCommands: true, includeAttachments: true })`。`ctx.routeKind` 分别为 `plain`、`command` 或 `attachment`。识别路由先于参数绑定和权限校验，命中指令只代表收到输入，不代表执行成功。附件没有匹配处理器时仍属普通消息。
+
+1. 框架先按账号、会话和消息标识去重。等待中的追问优先接收同一会话同一用户的回答，成功接收的消息不会再分发。
+2. 进入分发的消息先交给精确 `@On`，再交给 `@On('*')`。消息观察器遵循 `commands.ignoreBots`，按注册顺序运行，同一控制器内按方法名排序。
+3. 同一条消息的所有观察器共用一份冻结快照。无论一条消息有多少附件、命中多少个附件处理器，每个观察方法最多看到一次。命令优先于附件。
+4. 观察器完成后才进入原指令或附件处理流程。观察失败会单独报告，不会吞掉原指令。没有指令或附件处理器的普通聊天不会长期占用指令回复名额。
+
+观察器不运行命令中间件、守卫或冷却。返回 `void` 并等待异步操作完成。业务若要通过 `MessageSender` 发送消息，须自行确认权限，使用本次 `ctx.target` 和 `ctx.signal`。手工被动回复要避免和指令使用相同的回复序号。
+
+## 事件快照 {#event-info}
+
+用 `getEventInfo(ctx)` 读取 `@On` 的统一字段。`eventName`、`eventId` 来自 QQ 事件信封，`messageId` 与 `interactionId` 分开。`groupId`、`userId` 表示原群和成员，`operatorId` 单独标明操作者。按钮、角色和正文只在相应字段可用时出现。`ctx.raw` 继续保留原始协议。
+
+- `timestamp` 是 QQ 提供的有效秒、毫秒或日期字符串转换出的毫秒值，无法解析时省略。`ctx.receivedAt` 是本机接收时间。`effectiveAt` 在时间缺失、无效或超前时采用接收时间，和框架入退群记录一致。
+- `ambiguous` 标记互相冲突的地址。成员增减只使用没有冲突的 `memberChange`，可读取 `kind`、`groupId`、`userId` 和 `at`。字段缺失时跳过相应操作，不能用操作者或昵称推断离群成员。
+- 机器人自身入退群继续读取 `ctx.groupLifecycle`。快照只提供事件证据，页面授权和业务写入仍需核实当前身份与成员关系。
+
 ## 入群申请与成员变更
 
 从 2.4.0 起，使用 `@On('GROUP_JOIN_REQUEST')` 和 `QQEventContext<QQGroupJoinRequestEvent>` 读取入群申请。`verify_info` 可能只提供 `method`，也可能包含 `verify_message` 或 `review_qa_list`。
@@ -231,7 +267,7 @@ class AppModule {}
 
 ## 控制器示例
 
-精确监听器记录群消息设置、机器人权限和角色的变化。通配监听器记录所有事件名，`/events` 只统计消息。
+精确监听器记录群消息设置、机器人权限和角色的变化。通配监听器记录事件名，`@OnMessage` 负责统计消息，`/events` 显示统计结果。
 
 <<< @/../examples/events/app.module.ts
 

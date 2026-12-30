@@ -11,6 +11,11 @@
 - MessageContext、ButtonContext、GuardContext 的 target 为 BotTarget，包含 appId。保存地址时保留账号和场景。
 - client 绑定来源账号与当前执行；执行结束后不能缓存复用。
 - 业务自己的外部请求应 await 并传入 signal；回复当前消息时优先使用 ctx.reply，由框架处理消息引用和回复序号。
+- 在原始事件、命令、按钮、中间件和守卫中，`getEventInfo(ctx)` 返回分发前已冻结的 [QQEventInfo](./types.md#root-QQEventInfo)。框架分发时也会直接提供 `ctx.event`，旧版手工构造的上下文可以通过该函数读取同样的投影。
+
+## MessageObservation
+
+`@OnMessage` 使用 `MessageObservation`，按 `scene` 区分 `GroupMessageObservation` 与 `PrivateMessageObservation`。可读取 `routeKind`、`target`、`event`、`signal`、`user`、`content`、`rawContent`、`mentions`、`mentionedBot`、`attachments`、`faces` 和 `reference` 等。没有 `raw`、`client`、`state`、`reply`、`send` 或 `prompt`，附件与引用也不暴露原始载荷。详见[消息观察](../guide/events.md#on-message)。
 
 ## state
 
@@ -38,13 +43,13 @@
 - 通过 ctx.scene 区分 group/private。
 - 群消息上下文额外包含 groupId 和可能缺失的 memberRole；groupId 是群 OpenID，不是显示用群号。
 - `content` 是用于命令路由的标准化正文：会先剥离 QQ 内联 `<attachmentType=...>` 与 `<faceType=...>` 富文本标签（表情信息保留在只读 `faces` 数组中），再移除明确指向本机器人的开头提及（不包含 `@全体成员`）；原始文本完整保留在 `rawContent` 与 `raw.d.content`。
-- `mentions` 结构化保留群聊 `@` 记录（`scope: 'single' | 'all'`、`isYou`、`id`、`username`、`bot`、`memberRole`）；`mentionedBot` 在 `GROUP_AT_MESSAGE_CREATE` 下恒为 `true`（即使原始 `d.mentions` 缺失或为空），在 `GROUP_MESSAGE_CREATE` 下仅当存在单点（非 `scope: 'all'`）`is_you: true` 提及时为 `true`（`@全体成员` 不触发；私聊恒为 `false`）。
+- `mentions` 结构化保留群聊 `@` 记录（`scope: 'single' | 'all'`、`isYou`、`id`、`memberOpenId`、`username`、`bot`、`memberRole`）；`mentionedBot` 在 `GROUP_AT_MESSAGE_CREATE` 下恒为 `true`（即使原始 `d.mentions` 缺失或为空），在 `GROUP_MESSAGE_CREATE` 下仅当存在单点（非 `scope: 'all'`）`is_you: true` 提及时为 `true`（`@全体成员` 不触发；私聊恒为 `false`）。
 - `reference` 在收到引用回复（`ref_msg_idx`、`msg_elements` 或 `parallel_message`）时提供被引用消息的 `msgIdx`、`messageType`、`content`、`summary` 与 `attachments`（独立于当前消息的 `ctx.attachments`）。
 - 从 2.4.0 起，`ctx.msgIdx` 读取当前消息索引。按账号、会话和 `reference.msgIdx` 查询已保存的原消息。回复仍用 `messageId`。
 - `reference.elementType` 保留引用元素类型，`summaryType` 保留摘要类型。元素类型缺失或为 `103` 时，`reference.messageType` 取摘要类型，缺失则为 `undefined`。该值只用于展示，判断引用中是否有图片请检查 `reference.attachments`。
 - `ctx.ark` 和 `ctx.reference?.ark` 分别提供当前卡片和引用中的首张卡片，包含可选的 `name`、`type`、`prompt` 和字符串字段表 `fields`。
 - 附件列表自动跳过空 URL 异常条目（不整条拒收消息）并保留非空 `content` 描述（如表情包文案）；`UserInfo` 提供 `id` 及可选 `identityId`、`displayName`、`username`、`memberNickname`、`avatar`、`unionOpenId`、`bot`、`memberRole`，`GroupInfo` 提供 `id` 及可选 `identityId`、`unionOpenId`。
-- 默认配置 `commands.ignoreBots: true`：来自 `author.bot === true` 的消息不会触发 `@Command` / `@OnAttachment`（`@On` 原始观察器仍正常接收）。无论 `commands.ignoreBots` 如何配置，`author.bot === true` 的消息均无条件不写入 `GroupMembers` 活跃成员表。
+- 默认配置 `commands.ignoreBots: true`：来自 `author.bot === true` 的消息不会触发 `@Command` / `@OnAttachment` / `@OnMessage`（`@On` 原始观察器仍正常接收）。无论 `commands.ignoreBots` 如何配置，`author.bot === true` 的消息均无条件不写入 `GroupMembers` 活跃成员表。
 
 ## PromptResult 与选项
 

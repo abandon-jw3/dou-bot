@@ -7,6 +7,10 @@
 - `@Arg(0)` 缺参时得到 `undefined`，标注为 `string` 不会使它必填。对后续操作必需的输入用 `@Arg(0, { required: true })`。群成员提及还需核对 [结构化目标](attachments-identity.md#提及与引用)。
 - 参数按空白分词，多词内容用引号，例如 `/问候 "Ada Lovelace"`。
 
+## 回填指令
+
+`2.15.0` 提供 `commandText(name, ...args)` 和 `encodeCommandArgument(value)`。用 `commandText('/查询', city, { option: 'page', value: 2 })` 构造键盘输入。名称包含前缀，普通参数按分词语法编码，省略空值 `null` 和 `undefined`，保留空字符串。正文使用 `commandInputTag(commandText('/查询', city), label)`，传入未转义属性，避免二次转义。
+
 ## 选择参数装饰器
 
 | 输入需求                       | 声明                       | 注入值                                        |

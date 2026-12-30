@@ -100,6 +100,21 @@ server: string
 - 声明了 `@Slot`、`@Option`、`@Rest`，或为 `@Arg(index, options)` 传入任意 `options` 对象后，命令会进入**结构化解析模式**：不允许重复声明同一 `@Arg` 位置，独立的 `--` 会作为选项终止符被剥离，未加引号的 `--foo`、`-x` 形状词会按未知选项拒绝；缺参、类型或范围错误、Slot 重复或歧义、未知或重复选项均会报错。
 - 仅使用无选项的 `@Arg(index)` / `@Args()` / `@Ctx()` 等非结构化参数时，不启用选项解析：`--foo`、`-x` 和 `--` 原样保留为普通文本，允许重复声明同一 `@Arg(index)`，多余参数不报错，缺参为 `undefined`，可用 JS 默认参数。
 
+## 指令回填编码 {#command-text}
+
+`commandText(name, ...args)` 按命令分词规则编码参数，适用于下一页、选择角色等需要回填的输入。`name` 只传单个命令词，需要前缀时一起传入。`encodeCommandArgument(value)` 可以只编码一个参数。
+
+```ts
+import { commandText } from 'dou-bot';
+
+const next = commandText('/查价', '小 明', '--原名', { option: 'page', value: 2 });
+// /查价 "小 明" "--原名" --page 2
+```
+
+空字符串保留为独立参数，`null` 和 `undefined` 省略。换行合并为空格。带空白、引号、反斜杠或选项前缀的字符串会按需加引号和转义。名称中出现 `--` 不会变成选项。显式选项使用 `{ option: 'page', value: 2 }`，开关可以省略 `value`。`@Option` 的选项名遵循下方约束，自行读取 `@Args()` 的应用也可以生成中文开关。
+
+参数分词与 Slot 匹配是两步。引号不改变 Slot 匹配规则。读取整段原始正文的指令应按原有格式回填。参见[键盘与原生标签](./buttons.md#command-input)。
+
 ## 选项语法
 
 | 输入                                   | 含义                            |

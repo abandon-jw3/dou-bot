@@ -2,6 +2,8 @@
 
 一个轻量化的 TypeScript 机器人框架，面向 QQ 官方群聊和私聊，支持 WebSocket 与 Webhook。
 
+**2.15.0** 提供消息提及解析、QQ 原生标签构造、指令回填编码、`@OnMessage` 消息观察和事件快照。原有 `@On` 与原始载荷继续可用，数据库沿用 v3。
+
 **2.14.0** 新增 `createReadonlyQQClient` 和 `createReadonlyQQClients`。脚本可按原账号核验群资料和机器人权限，无需创建应用、连接消息通道或开启数据库。详见[只读 QQ 客户端](https://abandon-jw3.github.io/dou-bot/guide/events.html#readonly-qq-client)。
 
 **2.13.0** 新增可选的 `GroupSyncModule`，同一应用内按机器人和群合并查询，分接口限频，处理群资料缓存、权限快照与事件顺序。默认使用内存，可接入业务事务，无需迁移数据库。详见[群资料与机器人权限同步](https://abandon-jw3.github.io/dou-bot/guide/events.html#group-sync)。
@@ -48,7 +50,7 @@
 ```sh
 mkdir my-qq-bot && cd my-qq-bot
 npm init -y
-npm install --save-exact dou-bot@2.14.0
+npm install --save-exact dou-bot@2.15.0
 ```
 
 在项目根目录创建 `.env`，填写 QQ 与数据库配置（使用 SQLite 时可省略 PostgreSQL 项，直接传入 `database: { type: 'sqlite', path: './data/dou-bot.db' }`）：

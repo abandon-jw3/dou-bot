@@ -5,7 +5,7 @@
 | 功能       | 装饰器                                                                                                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 组织业务   | [Module](#module)、[Controller](#controller)、[Injectable](#injectable)、[Inject](#inject)                                                                                 |
-| 接收输入   | [Command](#command)、[OnAttachment](#onattachment)、[OnButton](#onbutton)、[On](#on)                                                                                       |
+| 接收输入   | [Command](#command)、[OnAttachment](#onattachment)、[OnButton](#onbutton)、[On](#on)、[OnMessage](#onmessage)                                                              |
 | 读取文字   | [Arg](#arg)、[Args](#args)、[Option](#option)、[Slot](#slot)、[Rest](#rest)、[Route](#route)                                                                               |
 | 读取附件   | [Attachments](#attachments)、[Images](#images)                                                                                                                             |
 | 读取身份   | [User](#user)、[UserId](#userid)、[Group](#group)、[GroupId](#groupid)、[Role](#role)                                                                                      |
@@ -211,6 +211,19 @@ On(eventName: string): MethodDecorator
 
 [用法与示例](../guide/events.md)。
 
+## OnMessage {#onmessage}
+
+用同一份只读快照观察群聊和私聊消息，可配合 [消息观察指南](../guide/events.md#on-message) 使用。
+
+```ts
+OnMessage(options?: OnMessageOptions): MethodDecorator
+```
+
+- `scene` 可选 `'group'` 或 `'private'`，省略时两者均可。默认只接收未命中指令和附件路由的消息。
+- `includeCommands` 和 `includeAttachments` 分别决定是否也观察指令、已匹配附件的消息，默认均为 `false`。每个观察方法在一次分发中最多执行一次。
+- 只能注入 `@Ctx()`。处理器返回 `void` 或 `Promise<void>`，不会自动回复。与 `@On` 一样，不走命令中间件、Guard 或冷却。请显式指定场景，在业务里检查权限。
+- 遵循 `commands.ignoreBots`。由 `ctx.prompt` 接收的回答和取消词不会进入观察器。
+
 ## OnButton {#onbutton}
 
 处理 callback 按钮点击。
@@ -233,7 +246,7 @@ OnButton(pattern: string | RegExp | readonly string[]): MethodDecorator
 Ctx(): ParameterDecorator
 ```
 
-- 用于 Command / OnAttachment：MessageContext；OnButton：ButtonContext；On：QQEventContext。
+- 用于 Command / OnAttachment：MessageContext；OnButton：ButtonContext；On：QQEventContext。`OnMessage` 使用只读的 `MessageObservation`。
 - 无配置项；各上下文能力不同，例如按钮提供基于 `event_id` 的 `reply()`，但不提供 `prompt()`。
 
 [用法与示例](./contexts.md)。

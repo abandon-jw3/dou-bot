@@ -35,6 +35,41 @@ who(@UserId() userId: string, @GroupId() groupId: string | undefined): string {
 
 [运行身份与按钮示例](../examples/identity.md)。
 
+## 提及目标与原生标签 {#mention-targets}
+
+调用者由 `ctx.userId` 标识。用 `resolveMentions(ctx.mentions, args)` 解析指令中的目标，参数来自 `@Args()`。下例只展示一名明确的群友。
+
+```ts
+import {
+  Args,
+  Command,
+  Controller,
+  Ctx,
+  GroupOnly,
+  atUserTag,
+  markdown,
+  resolveMentions,
+} from 'dou-bot';
+import type { GroupMessageContext } from 'dou-bot';
+
+@Controller()
+@GroupOnly()
+export class Greeting {
+  @Command('问好')
+  greet(@Ctx() ctx: GroupMessageContext, @Args() args: string[]) {
+    const result = resolveMentions(ctx.mentions, args);
+    const people = result.candidates.filter((user) => !user.isYou && !user.bot);
+    if (result.ambiguous || people.length !== 1) return '请只 @ 一位群友。';
+    return markdown(atUserTag(people[0]!.id) + ' 你好！');
+  }
+}
+```
+
+- `ctx.mentions` 保留 `id`，当 `member_openid` 与 `id` 不同时额外提供 `memberOpenId`。候选人使用对应的成员 OpenID，保留 `isYou`、`bot`、`username` 和 `memberRole`。全体提及不产生个人目标。
+- `candidates` 按文本出现顺序给出候选人。`argumentIndex` 和 `offset` 从 0 开始，分别表示传入数组下标和该参数内的字符偏移。没有占位符的结构化成员追加到末尾，位置为空。开头唤起本机器人的提及已剥离，参数中再次明确提及时仍能识别。
+- `remainingArgs` 保留其他参数以及紧邻提及的文字。别名冲突、机器人标记矛盾或结构化身份与输入冲突时 `ambiguous` 为真。不要把候选当作成员资格或授权证据。转账、禁言等操作还要验证目标唯一、身份和实时权限。
+- `atUserTag(id)` 返回 QQ Markdown 单人提及标签。无效标识或 `all` 返回空串，避免删改字符后提及另一人。正文指令标签见[按钮回填](./buttons.md#command-input)。
+
 ## 2.5 统一身份（可选）
 
 使用 PostgreSQL（或将 SQLite 的 `autoMigrate` 设为 `false`）时，先对框架库执行一次 `migrateDatabase(database)`；默认 SQLite（`autoMigrate: true`）在打开时会自动建表并升级至 v3 结构。按应用设置共享域，也可以为特定账号指定独立的 `identityDomain`。

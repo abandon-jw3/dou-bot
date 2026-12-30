@@ -27,6 +27,23 @@ keyboard(btns); // 默认每行 1 个，排成 5 行（超过 5 个按钮时需�
 
 每个行宽都是 1～5 的整数，总行数不能超过 5 行。传入多个行宽时按顺序使用，最后一个行宽用于所有剩余行。
 
+## 键盘与正文指令回填 {#command-input}
+
+先构造一次指令，再将它用于键盘或 Markdown 正文。`commandInputTag(text, show)` 对属性值转义一次，传入未转义的字符串，不需要手工拼接 HTML。
+
+```ts
+import { button, commandInputTag, commandText, keyboard, markdown } from 'dou-bot';
+
+export function priceLink(item: string) {
+  const command = commandText('/查价', item);
+  return markdown(commandInputTag(command, '填入名称'), {
+    keyboard: keyboard([button.command('直接查询', command, { enter: true })]),
+  });
+}
+```
+
+正文标签保留 `reference="false"`，不带 `enter`。是否自动发送、仅限本人或管理员等选项仍由原生键盘控制。需要继续输入时保留末尾空格，例如 `commandInputTag('/查价 ', '填写物品')`。参见[参数编码](./parameters.md#command-text)。
+
 ## 回调确认与业务结果
 
 - 默认自动 ACK（`code = 0`），表示已收到点击；自动模式下确认码已固定为 `0`，处理器内调用 `ctx.ack(1..5)` 会报 `HANDLER_CONTRACT`。

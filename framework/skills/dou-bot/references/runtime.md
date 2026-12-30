@@ -118,11 +118,14 @@ QQ 自定义键盘限制为 **1～5 行**、每行 **1～5 个按钮**。`keyboa
 
 ## 事件观察与错误
 
+- `2.15.0` 支持 `@OnMessage({ scene: 'group' })` 配合 `@Ctx() ctx: GroupMessageObservation` 观察普通群消息。默认跳过已匹配的指令和附件路由，显式设置 `includeCommands` 或 `includeAttachments` 可包含相应消息。`ctx.prompt` 已接收的回答不参与分发。观察器只返回 void，不执行指令中间件与守卫，不能直接回复或追问。
+- 对原始事件用 `getEventInfo(ctx)` 获取分发前的地址、角色与时间快照。区分本机接收时间 `ctx.receivedAt`、平台毫秒时间 `timestamp` 和框架采用的 `effectiveAt`。成员变动只取 `memberChange`，不能将操作者当作退出成员。
+
 - 观察指定事件用 `@On('事件名')`。全量统计或排查新事件用 `@On('*')`，参数为 `@Ctx() ctx: QQEventContext`，返回 `void`。用 `ctx.eventName` 区分事件，先检查 `ctx.raw.d` 的结构再读取。只记录必要字段。
 - 从 `2.3.0` 起，只有单独的 `*` 能通配，`GROUP_*` 仍按字面匹配。旧版会把 `*` 当作普通事件名。升级时检查已有的 `@On('*')`，可用 `dou-bot/testing` 投递未注册的事件验证。
 - 精确监听先执行，接着是通配监听，再进入业务处理器。避免两处重复处理同一业务。通配监听只覆盖进入分发的事件，不扩大 QQ 订阅范围，也不会重复收到被去重或被 `prompt` 接收的消息。
 - 原始 On 不执行入口 Guard、中间件或冷却，也没有消息 reply；自动处理文件用 OnAttachment。
-- `commands.ignoreBots` 默认开启，阻止其他机器人的消息触发命令与附件处理器。显式设为 false 只放开这些入口。机器人消息仍不写入 `GroupMembers`，也不开启被动回复窗口。原始 `@On` 始终可以观察事件。
+- `commands.ignoreBots` 默认开启，阻止其他机器人的消息触发命令、附件处理器与 `@OnMessage`。显式设为 false 只放开这些入口。机器人消息仍不写入 `GroupMembers`，也不开启被动回复窗口。原始 `@On` 始终可以观察事件。
 - `MessageContext` 可读取 `rawContent`、`mentions`、`mentionedBot`、`faces` 和可选的 `messageType`、`reference`。指令匹配使用移除内联附件、表情标签和已确认的前导自身提及后的 `content`。需要精确原文时用 `rawContent`。
 - `GuardContext` 与 `MiddlewareContext` 先按 `kind` 收窄到 command 或 attachment，`rawContent`、`mentions`、`mentionedBot`、`faces`、`reference` 均为可选字段，例如 `ctx.mentions ?? []`。这两个上下文没有顶层 `messageType`。
 - 外部请求传入 `ctx.signal` 并等待完成；执行结束后不再使用旧 Context。

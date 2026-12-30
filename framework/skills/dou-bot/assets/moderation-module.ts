@@ -1,14 +1,31 @@
-import { Arg, Command, Controller, Ctx, GroupManagersOnly, Module, Rest } from 'dou-bot';
+import {
+  Arg,
+  Command,
+  Controller,
+  Ctx,
+  GroupManagersOnly,
+  Module,
+  Rest,
+  resolveMentions,
+} from 'dou-bot';
 import type { GroupMessageContext } from 'dou-bot';
 
 // 本例只接受一个明确的群成员提及。信息不足时，先由业务服务核验身份。
 function mentionedMember(ctx: GroupMessageContext, token: string): string | undefined {
   if (ctx.mentions.some((m) => m.scope === 'all')) return;
-  const targets = ctx.mentions.filter((m) => !m.isYou);
-  const member = targets[0];
-  if (targets.length !== 1 || !member?.id || member.id === ctx.userId) return;
-  if (member.bot !== false || member.memberRole !== 'member') return;
-  if (token !== `<@${member.id}>` && token !== `<@!${member.id}>`) return;
+  const { candidates, remainingArgs, ambiguous } = resolveMentions(ctx.mentions, [token]);
+  const member = candidates[0];
+  if (
+    ambiguous ||
+    candidates.length !== 1 ||
+    remainingArgs.length ||
+    member?.argumentIndex !== 0 ||
+    member.isYou ||
+    member.id === ctx.userId ||
+    member.bot !== false ||
+    member.memberRole !== 'member'
+  )
+    return;
   return member.id;
 }
 

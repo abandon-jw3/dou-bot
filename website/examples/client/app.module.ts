@@ -8,6 +8,7 @@ import {
   Injectable,
   Module,
   Rest,
+  resolveMentions,
 } from 'dou-bot';
 import type { GroupMessageContext, MessageContext } from 'dou-bot';
 
@@ -41,16 +42,17 @@ class ProfileController {
   ): Promise<string> {
     if (extra.length || ctx.mentions.some((m) => m.scope === 'all'))
       return '用法：/mute @成员 [时长]';
-    const targets = ctx.mentions.filter((m) => !m.isYou);
-    const member = targets[0];
+    const { candidates, remainingArgs, ambiguous } = resolveMentions(ctx.mentions, [token]);
+    const member = candidates[0];
     if (
-      targets.length !== 1 ||
-      member?.scope !== 'single' ||
-      !member.id ||
+      ambiguous ||
+      candidates.length !== 1 ||
+      remainingArgs.length ||
+      member?.argumentIndex !== 0 ||
+      member.isYou ||
       member.id === ctx.userId ||
       member.bot !== false ||
-      member.memberRole !== 'member' ||
-      (token !== `<@${member.id}>` && token !== `<@!${member.id}>`)
+      member.memberRole !== 'member'
     )
       return '请仅 @ 一名可确认身份的普通群成员。';
     await ctx.client.muteGroupMember(ctx.groupId, member.id, duration);

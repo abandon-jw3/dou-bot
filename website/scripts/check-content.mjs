@@ -23,6 +23,7 @@ const required = [
   'Controller',
   'Command',
   'On',
+  'OnMessage',
   'OnButton',
   'OnAttachment',
   'Attachments',
