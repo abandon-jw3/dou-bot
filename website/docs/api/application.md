@@ -18,15 +18,15 @@ AppFactory.create(root: Type, options: AppOptions): Promise<Application>
 
 ## Application
 
-| 成员                 | 用途                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------ |
-| status               | created / starting / running / degraded / stopping / stopped / failed                            |
-| bots                 | BotManager，按 appId 读取账号                                                                    |
-| start() / close()    | 启动与整体关闭，返回 `Promise<void>`                                                             |
-| get(token, options?) | start 成功后读取服务；options.module 指定模块                                                    |
-| webhookHandler()     | 挂载到自有 Node HTTP 服务                                                                        |
-| snapshot()           | 应用入站、出站、主动出站调度（`activeOutbound`）、数据库、各账号及可选统一身份（`identity`）快照 |
-| diagnostics          | 阶段指标与采样读取器                                                                             |
+| 成员                 | 用途                                                                                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| status               | created / starting / running / degraded / stopping / stopped / failed                                                                                                     |
+| bots                 | BotManager，按 appId 读取账号                                                                                                                                             |
+| start() / close()    | 启动与整体关闭，返回 `Promise<void>`                                                                                                                                      |
+| get(token, options?) | start 成功后读取服务；options.module 指定模块                                                                                                                             |
+| webhookHandler()     | 挂载到自有 Node HTTP 服务                                                                                                                                                 |
+| snapshot()           | 应用入站、出站、主动出站调度（`activeOutbound`）、数据库、各账号、可选统一身份（`identity`）及[后台任务](../guide/lifecycle.md#background-tasks)（`backgroundTasks`）快照 |
+| diagnostics          | 阶段指标与采样读取器                                                                                                                                                      |
 
 - 关闭后不能重启同一个应用；单账号停止/恢复使用 BotHandle。
 - Application 不提供默认 client；发送时明确账号或使用当前 ctx.client。

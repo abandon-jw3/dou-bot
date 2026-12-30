@@ -8,6 +8,7 @@ export function readHealth(app: Application) {
     inbound: snapshot.inbound,
     outbound: snapshot.outbound,
     database: snapshot.database,
+    backgroundTasks: snapshot.backgroundTasks,
     bots: snapshot.bots.map((bot) => ({
       appId: bot.appId,
       status: bot.status,

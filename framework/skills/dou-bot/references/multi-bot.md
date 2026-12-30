@@ -49,7 +49,7 @@
 
 ## 独立工具只读核验
 
-- 从 2.14.0 起可使用 `createReadonlyQQClient({ appId, secret })` 和 `createReadonlyQQClients(accounts)`。仅查询群资料和机器人权限时，无需启动临时应用、Webhook、WebSocket 或 SQLite。完成后在 `finally` 中 `await client.close()`。
+- 从 2.14.0 起可使用 `createReadonlyQQClient({ appId, secret })` 和 `createReadonlyQQClients(accounts)`。从 `2.16.0` 起支持 `getSelf()` 查询当前机器人资料，管理端只返回必要的展示字段。仅查询资料和权限时，无需启动临时应用、Webhook、WebSocket 或 SQLite。完成后在 `finally` 中 `await client.close()`。
 - 多账号使用 `verifyGroupIdentity(target, changedAt, clients.clientFor, options)`。按原机器人和原入口取实时证据，账号缺失或错配时不要借用其他账号。预演和正式执行分别核实，正式写入仍在业务事务中检查地址版本与归属。
 
 ## 群资料与机器人权限同步

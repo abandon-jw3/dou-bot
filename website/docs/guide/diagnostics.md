@@ -26,6 +26,12 @@ diagnostics: { enabled: true, traceSampleRate: 0.01 }
 - 耗时包含异步等待，不等于 CPU；嵌套或并行阶段不能直接相加。
 - `oldestActiveMs` 用于找未结束的慢操作。SQL 执行计划、渲染等业务内部耗时需自行补充观测。
 
+## 后台任务诊断 {#task-metrics}
+
+`app.snapshot().backgroundTasks` 在登记任务后出现，不依赖链路采样。`running` 包含正在收尾的任务，`draining` 是其中已收到停止请求的数量。`tasks` 中每项有固定名称、状态、执行次数、失败次数、重试次数、最近开始与结束时间、耗时和下一次计划。尚未发生的时间字段、没有后续安排的 `nextRunAt` 会省略。运行中可读 `runningMs`，时间戳与耗时均以毫秒计。一次重试计作一次执行，失败按失败的尝试累计。取消不算失败。
+
+开启诊断后，`background.run` 汇总所有后台任务每次尝试的耗时和结果，不记录参数或原始异常。业务结果仍按应用自身的投递回执或交易流水核对。详见[调度与取消](./lifecycle.md#background-tasks)。
+
 ## 采样与导出
 
 ```ts

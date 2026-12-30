@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.15.0** 提供[只读消息观察](./guide/events.md#on-message)和[统一事件快照](./guide/events.md#event-info)。使用[提及解析](./guide/identity.md#mention-targets)区分机器人和群成员，使用[指令编码](./guide/parameters.md#command-text)保留按钮参数中的空格与引号。详见[更新日志](./changelog.md)。
+**dou-bot 2.16.0** 可在应用内登记[后台任务](./guide/lifecycle.md#background-tasks)，按计划运行并查看[任务状态与耗时](./guide/diagnostics.md#task-metrics)。外部事件可按模块[绑定监听器](./guide/lifecycle.md#init-bindings)，独立脚本可用[只读 QQ 客户端](./guide/events.md#readonly-qq-client)查询机器人资料。详见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.15.0
+npm install --save-exact dou-bot@2.16.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

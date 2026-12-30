@@ -111,7 +111,9 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 ## 只读 QQ 客户端 {#readonly-qq-client}
 
-`2.14.0` 提供 `createReadonlyQQClient` 和 `createReadonlyQQClients`。适用于需要查询 QQ 的独立脚本。无需启动应用、WebSocket、Webhook 或数据库。只支持按当前机器人的群地址读取群资料和机器人权限，不能发送消息、修改权限、学习路由或写入身份映射。
+`2.14.0` 提供 `createReadonlyQQClient` 和 `createReadonlyQQClients`。适用于需要查询 QQ 的独立脚本。无需启动应用、WebSocket、Webhook 或数据库。可以读取原账号下的群资料和机器人权限。不能发送消息、修改权限、学习路由或写入身份映射。
+
+从 `2.16.0` 起，`client.getSelf({ timeoutMs: 3000 })` 返回与主客户端相同的 `BotUser`。可用 `username` 获取昵称。`raw` 只在服务端按需读取，管理接口只返回允许展示的字段。读取自身资料不需要群地址。
 
 ### 单账号查询
 

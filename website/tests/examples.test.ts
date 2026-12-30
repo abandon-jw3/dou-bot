@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Database, Module } from 'dou-bot';
+import { BackgroundTasks, Database, Module } from 'dou-bot';
 import { AppModule as Messages } from '../examples/messages/app.module.js';
 import { AppModule as Client } from '../examples/client/app.module.js';
 import { Profiles } from '../examples/database/profiles.service.js';
@@ -70,10 +70,11 @@ await Promise.all([
     @Module({ providers: [PulseService] })
     class Root {}
     const bot = await setup(t, Root);
-    const service = bot.app.get(PulseService);
-    assert.equal(service.running, true);
+    const tasks = bot.app.get(BackgroundTasks);
+    assert.equal(tasks.snapshot().tasks[0]?.name, 'example.pulse');
+    assert.equal(tasks.snapshot().tasks[0]?.state, 'scheduled');
     await bot.app.close();
-    assert.equal(service.running, false);
+    assert.equal(tasks.snapshot().tasks[0]?.state, 'stopped');
   }),
   test('hello：真实 DI、默认参数、别名与帮助', async (t) => {
     const bot = await setup(t, Hello);

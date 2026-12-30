@@ -2,7 +2,7 @@
 
 ## 选择起点
 
-- 新项目可在应用目录运行 `npm install --save-exact dou-bot@2.15.0`。已有项目先核对锁文件和包声明，避免未经确认升级或降级。源码工作区中的修复要等应用安装包含该修复的构建后才会生效。
+- 新项目可在应用目录运行 `npm install --save-exact dou-bot@2.16.0`。已有项目先核对锁文件和包声明，避免未经确认升级或降级。源码工作区中的修复要等应用安装包含该修复的构建后才会生效。
 - 准备配置文件（如 `config.json` 或 `.env`），填写 QQ 凭证与数据库配置：单机推荐使用内置 SQLite（`{ type: 'sqlite', path: './data/dou-bot.db' }`，零外置依赖）；多实例共享使用 PostgreSQL 并先执行 `migrateDatabase`。
 - 已有项目沿用自己的目录和脚本，只添加需要的模块。
 
@@ -75,6 +75,10 @@ await app.start();
 | 在途工作排空后          | `onModuleDestroy`：释放资源                             |
 
 各钩子支持异步处理；清理逻辑应能安全处理未完全启动的资源。通过 `useValue` 传入的资源由调用者管理。
+
+从 `2.16.0` 起可注入 `BackgroundTasks`。用 `tasks.schedule('group.scan', { schedule: { intervalMs: 60000 }, run: ({ signal }) => scan(signal) })` 登记应用级任务，默认等待上轮结束再计算间隔。按日历指定 `nextAt`，不要用多个重复的定时器。重试须按业务明确判断。通过 `app.snapshot().backgroundTasks` 查看任务状态和失败次数。应用关闭时先取消计时并通知在途任务，销毁依赖前等待排空。
+
+自定义方法装饰器可用 `bindOnInit(prototype, ServiceToken, attach)` 按所属模块绑定外部监听。所有模块初始化后调用 `attach(service, instance)`，它同步返回解绑函数。框架在销毁服务前逆序等待解绑。由实例保存监听器和在途工作，避免跨应用共享。
 
 ## 改用 Webhook
 

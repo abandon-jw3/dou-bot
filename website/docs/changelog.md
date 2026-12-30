@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2.16.0 · 2026-12-31
+
+- [只读 QQ 客户端](./guide/events.md#readonly-qq-client)新增 `getSelf()`，可按原账号读取机器人资料。令牌失效时在原请求时限内刷新一次。有效期格式错误归入令牌接口的响应错误。
+- [`bindOnInit`](./guide/lifecycle.md#init-bindings) 支持从自定义装饰器绑定应用内的监听器。全部模块初始化后再订阅，销毁依赖前逆序等待解绑，启动失败时也会释放已绑定的监听器。
+- [`BackgroundTasks`](./guide/lifecycle.md#background-tasks) 提供延迟、周期和日历调度。单个任务不会重叠，安全重试需要显式开启。关闭应用时取消后续调度并等待在途任务收尾。
+- [任务诊断](./guide/diagnostics.md#task-metrics)展示运行状态、执行时间、耗时、下一次计划及失败与重试次数。数据库仍为 v3，无需迁移。
+
 ## 2.15.0 · 2026-12-31
 
 - [`resolveMentions`](./guide/identity.md#mention-targets) 归并群成员的提及别名，保留参数位置并标记冲突。`atUserTag` 和 `commandInputTag` 生成 QQ 原生标签。
