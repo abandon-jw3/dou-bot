@@ -512,6 +512,24 @@ export interface PostgresIdentitySources {
   /** One row per registered group in the selected domains. No account membership is implied. */
   readonly groupIdentities: string;
 }
+/** Server-side reads across a named domain, including its historical accounts. */
+export interface PostgresIdentityDomainSources extends Omit<PostgresIdentitySources, 'parameter'> {
+  /** Last activity and removal times, including removed members. */
+  readonly memberActivity: string;
+  /** Address rows valid for FOR SHARE/UPDATE. Includes detached addresses, excludes invalid links. */
+  readonly groupStates: string;
+}
+/** Inspection only. An unclaimed account or broken mapping never grants access. */
+export interface PostgresIdentityAuditSources {
+  /** All account registrations. included is true, false (another domain), or null (unclaimed). */
+  readonly registrations: string;
+  /** Includes unclaimed accounts and invalid links. Unusable owners are returned as null. */
+  readonly userAddresses: string;
+  /** Lockable state for conflicts and first claims. No owner or permission is implied. */
+  readonly groupStates: string;
+  /** A null identity_id with unbound=false indicates a broken link. */
+  readonly groupAddresses: string;
+}
 export interface IdentityImportEntry {
   readonly kind: 'group' | 'user';
   readonly scene: 'group' | 'private';
