@@ -63,6 +63,8 @@ const app = await AppFactory.create(Root, {
 
 ## 群身份核验与退群 {#group-lifecycle}
 
+独立维护工具可以使用[只读 QQ 客户端](./events.md#readonly-qq-client)按原账号取得最新群资料。核验本身不创建群地址，不修改路由。
+
 以下接口从 2.9.0 起可用。启用统一身份后，`IdentityService` 使用原账号的群地址。群消息、群资料和机器人在群状态分别提供不同的证据。
 
 - 在 `GROUP_ADD_ROBOT` 中使用 `ctx.groupLifecycle.at` 作为 `joinedAt`。调用 `confirmGroup(target, { joinedAt, signal, timeoutMs: 3000 })`，框架先读取当前入群版本，释放连接后请求原机器人的群资料，再核对版本、在群状态和身份域。首次核实可以补齐空映射，已有映射不能被覆盖。成功返回 `identityId`、`unionOpenId` 和 `changedAt`。需要主动投递时再[登记路由](./multi-bot.md#入群后学习路由)。

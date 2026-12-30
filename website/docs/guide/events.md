@@ -73,6 +73,65 @@ async function describeGroup(ctx: GroupMessageContext) {
 
 [QQ 获取群基本信息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html) 限白名单机器人使用，文档标注 30 QPS。可按[官方调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html)为机器人设置 `api: { baseUrl: 'https://api.bot.qq.com' }`。接口复用该账号的出站队列和取消信号，并在真正发起 HTTP 请求前按账号自动执行 **40 ms 间隔的 FIFO 串行节流**（上限约 25 QPS）；排队等待计入调用方的 `timeoutMs` 预算（超时报 `TRANSPORT`）。批量查询时仍应由应用控制并发与缓存周期。
 
+## 只读 QQ 客户端 {#readonly-qq-client}
+
+`2.14.0` 提供 `createReadonlyQQClient` 和 `createReadonlyQQClients`。适用于需要查询 QQ 的独立脚本。无需启动应用、WebSocket、Webhook 或数据库。只支持按当前机器人的群地址读取群资料和机器人权限，不能发送消息、修改权限、学习路由或写入身份映射。
+
+### 单账号查询
+
+```ts
+import { createReadonlyQQClient, type ReadonlyQQClientOptions } from 'dou-bot';
+
+export async function readGroup(account: ReadonlyQQClientOptions, groupId: string) {
+  const client = createReadonlyQQClient(account);
+  try {
+    const info = await client.getGroupInfo(groupId, { timeoutMs: 3000 });
+    const state = await client.getGroupBotState(groupId, { timeoutMs: 3000 });
+    return { name: info.groupName, size: info.memberCount, role: state.memberRole };
+  } finally {
+    await client.close();
+  }
+}
+```
+
+账号配置包含 `appId`、`secret`，以及可选的 `api`。仅在服务端读取凭据。客户端不公开令牌、通用 HTTP 请求或 `client.api`。每次查询都会获取当前结果，批量核验时在整个批次中复用一个客户端。
+
+### 多账号核验
+
+```ts
+import {
+  createReadonlyQQClients,
+  verifyGroupIdentity,
+  type GroupTarget,
+  type ReadonlyQQClientOptions,
+  type VerifiedGroupIdentity,
+} from 'dou-bot';
+
+export async function verifyEntries(
+  accounts: readonly ReadonlyQQClientOptions[],
+  entries: readonly { target: GroupTarget; changedAt: VerifiedGroupIdentity['changedAt'] }[],
+) {
+  const clients = createReadonlyQQClients(accounts);
+  try {
+    const results = [];
+    for (const { target, changedAt } of entries) {
+      results.push(
+        await verifyGroupIdentity(target, changedAt, clients.clientFor, { timeoutMs: 5000 }),
+      );
+    }
+    return results;
+  } finally {
+    await clients.close();
+  }
+}
+```
+
+按 `appId` 精确选择原账号，缺少账号时 `clientFor` 返回 `undefined`，不会改用其他机器人。传给 `verifyGroupIdentity` 的只读客户端与目标账号不符时会得到 `unavailable`，无法据此认定群身份有误。`changedAt` 应取自待核验的地址记录。需要提交时遵循[群身份核验与退群](./identity.md#group-lifecycle)的事务与版本约定。
+
+- 同一账号的并发读取共享令牌获取。令牌过期时按需刷新，空闲时没有后台刷新任务。只有群资料或权限请求被明确拒绝鉴权时才在原超时预算内重试一次。令牌接口失败、限频和身份不符均不自动重试。
+- 群资料与权限查询按账号、接口分别以 40 毫秒间隔发起。`timeoutMs` 覆盖等令牌、排队和 HTTP 读取。可通过 `signal` 取消单次请求，其他调用者仍能使用共享令牌。用 [`classifyQQError`](../api/errors.md#qq-error-classification) 区分失败原因。
+- `close()` 可重复调用，会取消等待及在途请求。关闭后的客户端不能继续查询。脚本的数据库连接、预演审批和写入由调用方管理。
+
 ## 群资料与机器人权限同步 {#group-sync}
 
 `2.13.0` 提供可选的 `GroupSyncModule`。在需要查询的模块里导入它，注入 `GroupSyncService`。同一应用的多个模块共享一个实例。没有导入时不会注册事件处理器，也不会启用缓存和补查。

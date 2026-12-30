@@ -28,10 +28,10 @@ features:
 
 ## 创建你的第一个机器人
 
-**dou-bot 2.13.0** 提供可选的[群资料与机器人权限同步模块](./guide/events.md#group-sync)。同一应用可以合并重复查询，按账号限频，接收权限变更并复核冲突。详见[更新日志](./changelog.md)。
+**dou-bot 2.14.0** 提供[只读 QQ 客户端](./guide/events.md#readonly-qq-client)。可在独立脚本中查询群资料、核实群身份和机器人权限，无需启动机器人应用。详见[更新日志](./changelog.md)。
 
 ```sh
-npm install --save-exact dou-bot@2.13.0
+npm install --save-exact dou-bot@2.14.0
 ```
 
 - 运行环境：Node.js **24.x**，最低 **24.0.0**。

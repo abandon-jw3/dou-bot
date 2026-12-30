@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.14.0 · 2026-12-30
+
+- 新增 [`createReadonlyQQClient` 和 `createReadonlyQQClients`](./guide/events.md#readonly-qq-client)，单账号或多账号脚本可直接查询群资料和机器人权限。按需申请令牌，每次取回最新结果。关闭时取消排队与在途请求，释放账号资源。
+- 群资料和权限请求按账号、接口独立限频。令牌失效时在原超时预算内重试一次。`verifyGroupIdentity` 遇到只读客户端账号错配时返回不可用错误，调用方可保留原有群档待复核。
+- 仅在打开 SQLite 连接时加载 `node:sqlite`。现有应用沿用数据库结构 v3，无需迁移。
+
 ## 2.13.0 · 2026-12-30
 
 - 新增可选的 [`GroupSyncModule`](./guide/events.md#group-sync)。群名和人数按入口版本缓存，群资料与机器人权限分开限频，多个调用者可以共用同一请求。

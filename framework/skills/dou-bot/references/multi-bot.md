@@ -47,6 +47,11 @@
 - `beforeSend(recipient, delivery, signal, target)` 在出队后、实际发送前执行（支持异步）：返回 `false` 取消该项且不消耗主动配额，返回 `true` 保持原消息，返回新的 `MessageInput` 可在不超出初始预留字节数的前提下替换内容（超限报 `RESOURCE_LIMIT`）；回调超时（取剩余 `ttlMs` 与 `api.requestTimeoutMs` 的较小值）报 `BROADCAST_EXPIRED`。
 - 单账号 stop/start 不重建共享服务；应用 degraded 时检查各账号状态。
 
+## 独立工具只读核验
+
+- 从 2.14.0 起可使用 `createReadonlyQQClient({ appId, secret })` 和 `createReadonlyQQClients(accounts)`。仅查询群资料和机器人权限时，无需启动临时应用、Webhook、WebSocket 或 SQLite。完成后在 `finally` 中 `await client.close()`。
+- 多账号使用 `verifyGroupIdentity(target, changedAt, clients.clientFor, options)`。按原机器人和原入口取实时证据，账号缺失或错配时不要借用其他账号。预演和正式执行分别核实，正式写入仍在业务事务中检查地址版本与归属。
+
 ## 群资料与机器人权限同步
 
 从 2.13.0 起，可在模块中导入 `GroupSyncModule`，注入 `GroupSyncService`。同一应用共享按机器人、群地址和接口隔离的查询、限频和退避。未导入时继续使用原有客户端和事件。
