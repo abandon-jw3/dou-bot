@@ -1,4 +1,4 @@
-import type { FrameworkErrorCode, HttpMethod } from '../contracts.js';
+import type { FrameworkErrorCode, GroupIdentityFailure, HttpMethod } from '../contracts.js';
 
 export class FrameworkError extends Error {
   override readonly name: string = 'FrameworkError';
@@ -8,6 +8,20 @@ export class FrameworkError extends Error {
     options?: ErrorOptions,
   ) {
     super(message, options);
+  }
+}
+
+/** Group verification, address ownership, or lifecycle precondition failed. */
+export class GroupIdentityError extends FrameworkError {
+  override readonly name: string = 'GroupIdentityError';
+  constructor(readonly reason: GroupIdentityFailure) {
+    super('IDENTITY', 'Group identity check failed: ' + reason);
+  }
+  get retryable(): boolean {
+    return this.reason === 'missing' || this.reason === 'unavailable';
+  }
+  get rejected(): boolean {
+    return this.reason === 'mismatch' || this.reason === 'removed';
   }
 }
 

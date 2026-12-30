@@ -1,5 +1,6 @@
 import type {
   Attachment,
+  GroupLifecycleEvent,
   MessageArk,
   MessageFace,
   MessageMention,
@@ -9,7 +10,7 @@ import type {
   QQDispatch,
 } from '../contracts.js';
 import { isGroupRole } from '../core/access.js';
-import { isRecord } from '../core/utils.js';
+import { hasControlCharacters, isRecord } from '../core/utils.js';
 import { systemClock } from '../core/clock.js';
 import { identitySnapshot } from '../core/identity.js';
 import type { IdentitySnapshot } from '../core/identity.js';
@@ -48,7 +49,7 @@ export type NormalizedEvent =
       data: string;
       timestamp?: number;
     }
-  | { kind: 'event'; raw: QQDispatch; receivedAt: number };
+  | { kind: 'event'; raw: QQDispatch; receivedAt: number; groupLifecycle?: GroupLifecycleEvent };
 type NormalizeResult =
   | { status: 'ok'; event: NormalizedEvent; conflictingFields?: readonly string[] }
   | { status: 'invalid'; reason: string };
@@ -84,6 +85,32 @@ export function timestamp(value: unknown): number | undefined {
     : value;
   const result = Date.parse(normalized);
   return Number.isFinite(result) ? result : undefined;
+}
+
+/** Normalize once against receipt time, never against the later handler/HTTP completion time. */
+export function effectiveEventTime(value: unknown, receivedAt: number): number {
+  if (typeof value !== 'string' && typeof value !== 'number') return receivedAt;
+  const n = Number(value);
+  const time = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : (timestamp(value) ?? receivedAt);
+  return Number.isSafeInteger(time) && time > 0 && time <= receivedAt ? time : receivedAt;
+}
+
+function lifecycle(raw: QQDispatch, receivedAt: number): GroupLifecycleEvent | undefined {
+  if ((raw.t !== 'GROUP_ADD_ROBOT' && raw.t !== 'GROUP_DEL_ROBOT') || !isRecord(raw.d)) return;
+  for (const value of [raw.d.group_openid, raw.d.group_id]) {
+    if (value == null) continue;
+    if (typeof value !== 'string' || value.length > 1024 || hasControlCharacters(value)) return;
+  }
+  const primary = id(raw.d.group_openid)?.trim();
+  const legacy = id(raw.d.group_id)?.trim();
+  if (primary && legacy && primary !== legacy) return;
+  const groupId = primary || legacy;
+  if (!groupId) return;
+  return Object.freeze({
+    kind: raw.t === 'GROUP_ADD_ROBOT' ? 'join' : 'leave',
+    groupId,
+    at: effectiveEventTime(raw.d.timestamp, receivedAt),
+  });
 }
 
 function normalizeAttachment(entry: unknown): Attachment | 'skip' | 'invalid' {
@@ -435,5 +462,9 @@ export function normalize(raw: QQDispatch, receivedAt = systemClock.wallTime()):
       },
     };
   }
-  return { status: 'ok', event: { kind: 'event', raw, receivedAt } };
+  const groupLifecycle = lifecycle(raw, receivedAt);
+  return {
+    status: 'ok',
+    event: { kind: 'event', raw, receivedAt, ...(groupLifecycle ? { groupLifecycle } : {}) },
+  };
 }

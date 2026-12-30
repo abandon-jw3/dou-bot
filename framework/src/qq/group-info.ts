@@ -2,7 +2,11 @@ import type { GroupBasicInfo, QQGroupInfo } from '../contracts.js';
 import { FrameworkError } from '../core/errors.js';
 import { hasControlCharacters, isRecord } from '../core/utils.js';
 
+export class InvalidGroupIdentity extends FrameworkError {}
+
 function invalid(field: string): never {
+  if (field === 'group_openid' || field === 'union_group_openid')
+    throw new InvalidGroupIdentity('PROTOCOL', 'Invalid QQ group info ' + field);
   throw new FrameworkError('PROTOCOL', 'Invalid QQ group info ' + field);
 }
 

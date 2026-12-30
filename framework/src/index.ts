@@ -2,7 +2,12 @@ import 'reflect-metadata/lite';
 
 export * from './contracts.js';
 export type * from './diagnostics/contracts.js';
-export { FrameworkError, QQApiError } from './core/errors.js';
+export { FrameworkError, QQApiError, GroupIdentityError } from './core/errors.js';
+export {
+  verifyGroupIdentity,
+  isQQUnionOpenId,
+  isRemovedFromGroupError,
+} from './qq/group-identity.js';
 export {
   Module,
   Injectable,

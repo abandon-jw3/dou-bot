@@ -1,6 +1,6 @@
 import { IdentityService } from '../contracts.js';
 import type { UserAddress, UserInfo, GroupInfo, GroupTarget } from '../contracts.js';
-import { timestamp, type NormalizedEvent } from '../qq/normalize.js';
+import { effectiveEventTime, type NormalizedEvent } from '../qq/normalize.js';
 import type { ApplicationSettings } from './runtime-config.js';
 import type { Clock } from './clock.js';
 import type { Persistence } from '../database/persistence.js';
@@ -10,6 +10,7 @@ import { assertGroupTarget, memberKey } from './group-members.js';
 import type { PersistentGroupMembers, AddressWrites } from './group-members.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
 import { FrameworkError } from './errors.js';
+import { isQQUnionOpenId } from '../qq/group-identity.js';
 import { memberDisplayName } from './identity.js';
 import { bounded, isRecord, hasControlCharacters } from './utils.js';
 
@@ -32,8 +33,7 @@ const qqId = /^[0-9a-f]{32}$/iu;
 function unionId(openid: string | undefined, value: unknown) {
   const union = text(value);
   if (!openid || !union || /^0+$/u.test(openid) || /^0+$/u.test(union) || union === openid) return;
-  if (qqId.test(openid) && (!qqId.test(union) || openid.toLowerCase() === union.toLowerCase()))
-    return;
+  if (qqId.test(openid) && !isQQUnionOpenId(openid, union)) return;
   return union;
 }
 
@@ -41,12 +41,6 @@ function disagree(a: unknown, b: unknown) {
   const left = text(a);
   const right = text(b);
   return !!left && !!right && left !== right;
-}
-function eventTime(value: unknown, now: number) {
-  if (typeof value !== 'string' && typeof value !== 'number') return now;
-  const n = Number(value);
-  const time = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : (timestamp(value) ?? now);
-  return Number.isSafeInteger(time) && time > 0 && time <= now ? time : now;
 }
 function internal(value: number | string) {
   const id = Number(value);
@@ -69,10 +63,12 @@ function observation(
   if (e.kind === 'button' || !isRecord(e.raw.d)) return;
   const { t, d } = e.raw;
   if (e.kind === 'event' && !groupEvents.has(t)) return;
+  const lifecycle = e.kind === 'event' ? e.groupLifecycle : undefined;
+  if ((t === 'GROUP_ADD_ROBOT' || t === 'GROUP_DEL_ROBOT') && !lifecycle) return;
   const author = e.kind === 'message' && isRecord(d.author) ? d.author : undefined;
   const member = t === 'GROUP_MEMBER_ADD' || t === 'GROUP_MEMBER_REMOVE';
   const scene = e.kind === 'message' ? e.target.scene : 'group';
-  if (scene === 'group' && disagree(d.group_id, d.group_openid)) return;
+  if (!lifecycle && scene === 'group' && disagree(d.group_id, d.group_openid)) return;
   if (member && disagree(d.member_openid, d.group_member_openid)) return;
   if (
     author &&
@@ -85,7 +81,7 @@ function observation(
       ? e.target.scene === 'group'
         ? text(e.target.groupId)
         : undefined
-      : (text(d.group_id) ?? text(d.group_openid));
+      : (lifecycle?.groupId ?? text(d.group_id) ?? text(d.group_openid));
   if (scene === 'group' && !groupId) return;
   const userId = member
     ? (text(d.member_openid) ?? text(d.group_member_openid))
@@ -98,9 +94,9 @@ function observation(
     scene,
     groupId,
     userId,
-    at: eventTime(d.timestamp, e.receivedAt),
+    at: lifecycle?.at ?? effectiveEventTime(d.timestamp, e.receivedAt),
     groupUnion: unionId(groupId, d.union_group_openid),
-    active: t === 'GROUP_ADD_ROBOT' ? true : t === 'GROUP_DEL_ROBOT' ? false : undefined,
+    active: lifecycle ? lifecycle.kind === 'join' : undefined,
     union: unionId(userId, text(author?.union_openid) ?? d.union_openid),
     username: userId ? text(author?.username) : undefined,
     nickname:

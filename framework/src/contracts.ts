@@ -425,6 +425,21 @@ export interface UserAddress {
   readonly scene: 'group' | 'private';
   readonly openid: string;
 }
+/** Immutable QQ join/leave evidence. The time is the one used by identity storage. */
+export interface GroupLifecycleEvent {
+  readonly kind: 'join' | 'leave';
+  readonly groupId: string;
+  readonly at: number;
+}
+export type GroupIdentityFailure =
+  'missing' | 'mismatch' | 'removed' | 'forbidden' | 'unavailable' | 'stale';
+/** Evidence from a fresh group-info request. Only the original object can be submitted. */
+export interface VerifiedGroupIdentity {
+  readonly target: GroupTarget;
+  readonly unionOpenId: string;
+  /** Exact address version before the request. 'missing' is reserved for historical imports. */
+  readonly changedAt: number | null | 'missing';
+}
 export abstract class IdentityService {
   /** Reset activity write throttling after an externally confirmed gap. Does not create activity. */
   abstract invalidateGroupActivity(target: GroupTarget): void;
@@ -801,6 +816,8 @@ export interface MessageReference {
 }
 
 export interface QQEventContext<T = unknown> {
+  /** Present only for unambiguous GROUP_ADD_ROBOT and GROUP_DEL_ROBOT events. */
+  readonly groupLifecycle?: GroupLifecycleEvent;
   /** Present on normalized messages and buttons. The raw protocol object is unchanged. */
   readonly user?: UserInfo;
   readonly group?: GroupInfo;
@@ -1640,6 +1657,7 @@ export type HandlerErrorHandler = (
 ) => Awaitable<HandlerErrorResult>;
 
 export type FrameworkErrorCode =
+  | 'IDENTITY'
   | 'DATABASE'
   | 'DATABASE_SCHEMA'
   | 'ROUTE_NOT_FOUND'

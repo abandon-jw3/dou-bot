@@ -251,6 +251,9 @@ export class EventTask {
       eventName: event.raw.t,
       ...(event.raw.id === undefined ? {} : { eventId: event.raw.id }),
       receivedAt: event.receivedAt,
+      ...(event.kind === 'event' && event.groupLifecycle
+        ? { groupLifecycle: event.groupLifecycle }
+        : {}),
       raw: event.raw,
       signal: this.controller.signal,
     };
