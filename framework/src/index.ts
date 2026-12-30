@@ -8,6 +8,13 @@ export {
   GroupIdentityError,
   IdentityChangedError,
 } from './core/errors.js';
+export {
+  createReadonlyQQClient,
+  createReadonlyQQClients,
+  type ReadonlyQQClient,
+  type ReadonlyQQClients,
+  type ReadonlyQQClientOptions,
+} from './qq/readonly-client.js';
 export { verifyGroupIdentity, isQQUnionOpenId } from './qq/group-identity.js';
 export {
   classifyQQError,

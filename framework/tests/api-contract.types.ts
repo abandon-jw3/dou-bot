@@ -318,3 +318,22 @@ const misplacedListener: runtime.BotOptions = {
   transport: { type: 'webhook', listen: false },
 };
 void misplacedListener;
+
+function readonlyClientSurface(qq: runtime.ReadonlyQQClient, clients: runtime.ReadonlyQQClients) {
+  const info: Promise<runtime.GroupBasicInfo> = qq.getGroupInfo('group');
+  const state: Promise<runtime.GroupBotState> = qq.getGroupBotState('group');
+  const proof = runtime.verifyGroupIdentity(
+    { scene: 'group', appId: qq.appId, groupId: 'group' },
+    null,
+    clients.clientFor,
+  );
+  // @ts-expect-error Read-only clients cannot send messages.
+  void qq.sendMessage;
+  // @ts-expect-error No raw API is exposed.
+  void qq.api;
+  // @ts-expect-error The group read surface does not accept arbitrary payloads.
+  const invalid: Parameters<typeof qq.getGroupInfo>[1] = { body: {} };
+  void invalid;
+  return { info, state, proof };
+}
+void readonlyClientSurface;

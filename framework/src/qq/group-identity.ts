@@ -43,7 +43,8 @@ export async function verifyGroupIdentity(
   let info;
   try {
     const client = clientFor(appId);
-    if (!client) throw new GroupIdentityError('unavailable');
+    if (!client || ('appId' in client && client.appId !== appId))
+      throw new GroupIdentityError('unavailable');
     info = await client.getGroupInfo(groupId, options);
   } catch (err) {
     signal?.throwIfAborted();

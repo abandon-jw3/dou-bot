@@ -811,6 +811,20 @@ export interface CooldownOptions {
 export declare function createContextKey<T>(name: string): ContextKey<T>;
 ```
 
+### createReadonlyQQClient {#root-createReadonlyQQClient}
+
+```ts
+export declare function createReadonlyQQClient(options: ReadonlyQQClientOptions): ReadonlyQQClient;
+```
+
+### createReadonlyQQClients {#root-createReadonlyQQClients}
+
+```ts
+export declare function createReadonlyQQClients(
+  bots: readonly ReadonlyQQClientOptions[],
+): ReadonlyQQClients;
+```
+
 ### Ctx {#root-Ctx}
 
 ```ts
@@ -3405,6 +3419,34 @@ export interface QueueSnapshot {
     totalMs: number;
     maxMs: number;
   }>;
+}
+```
+
+### ReadonlyQQClient {#root-ReadonlyQQClient}
+
+```ts
+export interface ReadonlyQQClient {
+  readonly appId: string;
+  readonly getGroupInfo: QQClient['getGroupInfo'];
+  readonly getGroupBotState: QQClient['getGroupBotState'];
+  /** Cancel outstanding work and release the account. Safe to call repeatedly. */
+  close(): Promise<void>;
+}
+```
+
+### ReadonlyQQClientOptions {#root-ReadonlyQQClientOptions}
+
+```ts
+export type ReadonlyQQClientOptions = Pick<BotOptions, 'appId' | 'secret' | 'api'>;
+```
+
+### ReadonlyQQClients {#root-ReadonlyQQClients}
+
+```ts
+export interface ReadonlyQQClients {
+  /** Unknown accounts and closed collections return undefined. Safe to pass as a callback. */
+  readonly clientFor: (appId: string) => ReadonlyQQClient | undefined;
+  close(): Promise<void>;
 }
 ```
 
