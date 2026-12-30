@@ -51,7 +51,7 @@ interface Statement {
   result?: keyof SavedIdentity;
   fallback?: Statement;
 }
-function sqliteRows(db: DatabaseSync, { sql, args }: Statement) {
+export function sqliteRows(db: DatabaseSync, { sql, args }: Statement) {
   const params: Param[] = [];
   const text = sql.replace(/\$(\d+)/gu, (_, index: string) => {
     params.push(args[Number(index) - 1]!);
@@ -146,24 +146,25 @@ export class IdentityStore {
     const { appId, domain, userId, groupId, groupUnion, union, scene, at, active, username } = o;
     const p = this.p;
     const jobs: Statement[] = [];
-    const register = (union || groupUnion) && !this.registered.has(appId);
+    const register = Boolean(union || groupUnion) && !this.registered.has(appId);
+    // Take the account lock before address locks. A rejected or stale observation must
+    // not pin the account to a domain before its first actual mapping.
     if (register)
       jobs.push({
-        sql: `UPDATE ${p}bots SET identity_domain=$2 WHERE app_id=$1 AND identity_domain IS NULL RETURNING app_id`,
+        sql: `SELECT app_id FROM ${p}bots WHERE app_id=$1 AND (identity_domain IS NULL OR identity_domain=$2)
+              ${this.store.sqlite ? '' : 'FOR NO KEY UPDATE'}`,
         args: [appId, domain],
         requireRow: true,
-        fallback: {
-          sql: `SELECT app_id FROM ${p}bots WHERE app_id=$1 AND identity_domain=$2`,
-          args: [appId, domain],
-        },
       });
     if (groupId && (groupUnion || active !== undefined)) {
       if (groupUnion)
         jobs.push({
           sql: `INSERT INTO ${p}groups(identity_domain,union_group_openid,created_at)
         SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM ${p}groups WHERE identity_domain=$1 AND union_group_openid=$2)
+          AND NOT EXISTS (SELECT 1 FROM ${p}group_addresses a WHERE a.app_id=$4 AND a.group_id=$5
+            AND (a.state_changed_at>$3 OR (NOT a.active AND ${active === true ? 'a.state_changed_at>=$3' : 'true'})))
         ON CONFLICT DO NOTHING`,
-          args: [domain, groupUnion, at],
+          args: [domain, groupUnion, at, appId, groupId],
         });
       const change = `excluded.state_changed_at IS NOT NULL AND
       (a.state_changed_at IS NULL OR excluded.state_changed_at>a.state_changed_at OR
@@ -172,7 +173,8 @@ export class IdentityStore {
         sql: `INSERT INTO ${p}group_addresses AS a(app_id,group_id,identity_id,route_learned,active,state_changed_at,last_seen_at)
        VALUES ($1,$2,(SELECT id FROM ${p}groups WHERE identity_domain=$3 AND union_group_openid=$4),false,${active === false ? 'false' : 'true'},$5,$6)
        ON CONFLICT(app_id,group_id) DO UPDATE SET
-       identity_id=CASE WHEN a.active OR (excluded.active AND ${change})
+       identity_id=CASE WHEN (a.active AND (a.state_changed_at IS NULL OR excluded.last_seen_at>=a.state_changed_at))
+         OR (excluded.active AND ${change})
          THEN COALESCE(a.identity_id,excluded.identity_id) ELSE a.identity_id END,
        active=CASE WHEN ${change} THEN excluded.active ELSE a.active END,
        state_changed_at=CASE WHEN ${change} THEN excluded.state_changed_at ELSE a.state_changed_at END,
@@ -270,13 +272,22 @@ export class IdentityStore {
     }
     const saved: SavedIdentity = {};
     if (!jobs.length) return saved;
+    const claim = () => register && (saved.user != null || saved.group?.identity_id != null);
+    function* statements(): Generator<Statement> {
+      yield* jobs;
+      if (claim())
+        yield {
+          sql: `UPDATE ${p}bots SET identity_domain=$2 WHERE app_id=$1 AND identity_domain IS NULL`,
+          args: [appId, domain],
+        };
+    }
     function capture(job: Statement, row: unknown) {
       if (job.requireRow && !row) throw new IdentityConflict('Identity address conflict');
       if (job.result && row) Object.assign(saved, { [job.result]: row });
     }
     if (this.store.sqlite) {
       this.store.sqlite.transaction((db) => {
-        for (const job of jobs) {
+        for (const job of statements()) {
           let row = sqliteRows(db, job)[0];
           if (!row && job.fallback) row = sqliteRows(db, job.fallback)[0];
           capture(job, row);
@@ -284,7 +295,7 @@ export class IdentityStore {
       });
     } else {
       await this.store.database!.transaction(async (client) => {
-        for (const job of jobs) {
+        for (const job of statements()) {
           let row: unknown = (await client.query(job.sql, job.args)).rows[0];
           if (!row && job.fallback)
             row = (await client.query(job.fallback.sql, job.fallback.args)).rows[0];
@@ -292,7 +303,7 @@ export class IdentityStore {
         }
       });
     }
-    if (register) this.registered.add(appId);
+    if (claim()) this.registered.add(appId);
     return saved;
   }
 }

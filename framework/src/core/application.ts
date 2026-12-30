@@ -134,6 +134,7 @@ export class Application implements ApplicationContract {
       this.routes,
       this.clock,
       () => this.reporter.logger.warn('Identity mapping conflict. Existing addresses retained.'),
+      (appId) => this.runtime(appId).client,
     );
     this.incoming = new ExecutionPool(shared.execution);
     this.outgoing = new OutboundQueue(

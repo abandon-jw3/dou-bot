@@ -3,6 +3,7 @@ import { resolveBotOptions, resolveSharedOptions } from './config.js';
 import { boolean, integer, keys } from './config-validation.js';
 import { FrameworkError } from './errors.js';
 import { hasControlCharacters } from './utils.js';
+import { identityDomain, validateDomain } from './identity-domain.js';
 import { resolveDatabaseSettings } from '../database/index.js';
 import { outboundSettings } from './outbound.js';
 import { diagnosticsSettings } from '../diagnostics/observer.js';
@@ -46,17 +47,6 @@ export function resolveApplication(options: AppOptions) {
     'identity',
   );
   const identityEnabled = boolean(identity.enabled, false, 'identity.enabled');
-  function validateDomain(value: unknown): asserts value is string | undefined {
-    if (
-      value !== undefined &&
-      (typeof value !== 'string' ||
-        !value.trim() ||
-        value.trim() !== value ||
-        value.length > 1024 ||
-        hasControlCharacters(value, true))
-    )
-      throw new FrameworkError('CONFIG', 'Invalid identity domain');
-  }
   validateDomain(identity.domain);
   const domains = new Map<string, string>();
   const appIds = new Set<string>();
@@ -81,9 +71,8 @@ export function resolveApplication(options: AppOptions) {
       throw new FrameworkError('CONFIG', 'Configure the shared listener in application.webhook');
     const config = resolveBotOptions(bot, shared);
     if (appIds.has(config.appId)) throw new FrameworkError('CONFIG', 'Duplicate bot appId');
-    validateDomain(bot.identityDomain);
-    const domain = bot.identityDomain ?? identity.domain;
-    domains.set(config.appId, domain === undefined ? 'app:' + config.appId : 'domain:' + domain);
+    const domain = bot.identityDomain === undefined ? identity.domain : bot.identityDomain;
+    domains.set(config.appId, identityDomain(config.appId, domain));
     appIds.add(config.appId);
     if (config.transport.type === 'webhook') {
       if (paths.has(config.transport.path))

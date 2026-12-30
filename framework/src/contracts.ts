@@ -440,7 +440,35 @@ export interface VerifiedGroupIdentity {
   /** Exact address version before the request. 'missing' is reserved for historical imports. */
   readonly changedAt: number | null | 'missing';
 }
+export interface ConfirmedGroupIdentity {
+  readonly identityId: number;
+  readonly unionOpenId: string;
+  readonly changedAt: number | null;
+}
+export interface GroupDeparture {
+  /** The former owner, if the address was bound when this departure was recorded. */
+  readonly previousIdentityId?: number;
+  readonly leftAt: number;
+}
+export interface GroupConfirmationOptions extends RequestOptions {
+  /** When handling a join, pass the effective time from ctx.groupLifecycle.at. */
+  readonly joinedAt?: number;
+}
+/** Use the same unprefixed domain as identity.domain. Omit for per-app isolation. */
+export interface PostgresIdentityOptions {
+  readonly schema: string;
+  readonly domain?: string;
+}
 export abstract class IdentityService {
+  /** Verify through the original bot and conditionally bind an existing active address. Does not learn a route. */
+  abstract confirmGroup(
+    target: GroupTarget,
+    options?: GroupConfirmationOptions,
+  ): Promise<ConfirmedGroupIdentity>;
+  /** Record a confirmed departure in milliseconds, atomically detaching just this address. */
+  abstract recordGroupDeparture(target: GroupTarget, leftAt: number): Promise<GroupDeparture>;
+  /** Restore presence after a newer positive bot-state check, without assigning a group identity. */
+  abstract recordGroupPresence(target: GroupTarget, checkedAt: number): Promise<boolean>;
   /** Reset activity write throttling after an externally confirmed gap. Does not create activity. */
   abstract invalidateGroupActivity(target: GroupTarget): void;
   abstract getUser(

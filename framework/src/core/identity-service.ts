@@ -1,5 +1,14 @@
 import { IdentityService } from '../contracts.js';
-import type { UserAddress, UserInfo, GroupInfo, GroupTarget } from '../contracts.js';
+import type {
+  UserAddress,
+  UserInfo,
+  GroupInfo,
+  GroupTarget,
+  GroupConfirmationOptions,
+  ConfirmedGroupIdentity,
+  GroupDeparture,
+  QQClient,
+} from '../contracts.js';
 import { effectiveEventTime, type NormalizedEvent } from '../qq/normalize.js';
 import type { ApplicationSettings } from './runtime-config.js';
 import type { Clock } from './clock.js';
@@ -9,8 +18,9 @@ import type { Observation, UserRecord, GroupRecord } from '../database/identity-
 import { assertGroupTarget, memberKey } from './group-members.js';
 import type { PersistentGroupMembers, AddressWrites } from './group-members.js';
 import type { PersistentGroupRoutes } from './group-routes.js';
-import { FrameworkError } from './errors.js';
-import { isQQUnionOpenId } from '../qq/group-identity.js';
+import { FrameworkError, GroupIdentityError } from './errors.js';
+import { GroupLifecycleStore } from '../database/group-lifecycle.js';
+import { assertChangeTime, isQQUnionOpenId, verifyGroupIdentity } from '../qq/group-identity.js';
 import { memberDisplayName } from './identity.js';
 import { bounded, isRecord, hasControlCharacters } from './utils.js';
 
@@ -170,6 +180,7 @@ function groupAddress(row: GroupRecord | undefined): GroupAddress {
 export class PersistentIdentity extends IdentityService {
   private closed = false;
   private readonly db: IdentityStore;
+  private readonly lifecycle: GroupLifecycleStore;
   private readonly addresses: Cache<Address>;
   private readonly profiles: Cache<Profile>;
   private readonly groups: Cache<GroupAddress>;
@@ -183,9 +194,11 @@ export class PersistentIdentity extends IdentityService {
     private readonly routes: PersistentGroupRoutes,
     private readonly clock: Clock,
     private readonly warn: () => void,
+    private readonly clientFor: (appId: string) => QQClient,
   ) {
     super();
     this.db = new IdentityStore(store);
+    this.lifecycle = new GroupLifecycleStore(store);
     const ttl = Math.min(21600000, settings.refreshIntervalMs || 21600000);
     this.addresses = new Cache(clock, settings.maxCacheEntries, ttl);
     this.profiles = new Cache(clock, settings.maxCacheEntries, ttl);
@@ -536,6 +549,83 @@ export class PersistentIdentity extends IdentityService {
       ...(groupId ? { group: this.group(appId, groupId) } : {}),
     });
   }
+  private groupDomain(target: GroupTarget) {
+    this.assertOpen();
+    assertGroupTarget(target);
+    const domain = this.settings.domains.get(target.appId);
+    if (!this.enabled || !domain)
+      throw new FrameworkError(
+        'INVALID_STATE',
+        'Group identity requires an enabled, configured account',
+      );
+    return domain;
+  }
+
+  override async confirmGroup(
+    target: GroupTarget,
+    options: GroupConfirmationOptions = {},
+  ): Promise<ConfirmedGroupIdentity> {
+    const domain = this.groupDomain(target);
+    const { appId, groupId } = target;
+    const { joinedAt, ...request } = options;
+    if (joinedAt !== undefined) assertChangeTime(joinedAt);
+    request.signal?.throwIfAborted();
+    const key = 'g' + groupKey(appId, groupId);
+    await this.writes.get(key);
+    const row = await this.db.group(appId, groupId, domain);
+    const current = groupAddress(row);
+    if (
+      !row ||
+      !current.active ||
+      this.routes.suspended(appId, groupId) ||
+      (joinedAt !== undefined && current.changedAt !== joinedAt)
+    )
+      throw new GroupIdentityError('stale');
+    // Do not keep a transaction or the address queue open during QQ I/O.
+    const proof = await verifyGroupIdentity(
+      { scene: 'group', appId, groupId },
+      current.changedAt || null,
+      this.clientFor,
+      request,
+    );
+    return this.writes.run([key], async () => {
+      this.assertOpen();
+      request.signal?.throwIfAborted();
+      if (this.routes.suspended(appId, groupId)) throw new GroupIdentityError('stale');
+      const saved = await this.lifecycle.confirm(domain, proof);
+      this.invalidateGroupActivity(proof.target);
+      return saved;
+    });
+  }
+
+  override async recordGroupDeparture(
+    target: GroupTarget,
+    leftAt: number,
+  ): Promise<GroupDeparture> {
+    const domain = this.groupDomain(target);
+    assertChangeTime(leftAt);
+    const address = { scene: 'group' as const, appId: target.appId, groupId: target.groupId };
+    return this.writes.run(['g' + groupKey(address.appId, address.groupId)], async () => {
+      this.assertOpen();
+      const result = await this.lifecycle.depart(domain, address, leftAt);
+      this.invalidateGroupActivity(address);
+      return result;
+    });
+  }
+
+  override async recordGroupPresence(target: GroupTarget, checkedAt: number): Promise<boolean> {
+    const domain = this.groupDomain(target);
+    assertChangeTime(checkedAt);
+    const address = { scene: 'group' as const, appId: target.appId, groupId: target.groupId };
+    return this.writes.run(['g' + groupKey(address.appId, address.groupId)], async () => {
+      this.assertOpen();
+      if (this.routes.suspended(address.appId, address.groupId)) return false;
+      const restored = await this.lifecycle.restore(domain, address, checkedAt);
+      if (restored) this.invalidateGroupActivity(address);
+      return restored;
+    });
+  }
+
   override invalidateGroupActivity(target: GroupTarget) {
     this.assertOpen();
     assertGroupTarget(target);

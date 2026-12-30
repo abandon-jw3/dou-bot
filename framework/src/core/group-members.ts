@@ -120,7 +120,7 @@ export class AddressWrites {
   get(key: string) {
     return this.pending.get(key);
   }
-  run(keys: string[], action: () => Promise<void>) {
+  run<T>(keys: string[], action: () => Promise<T>) {
     const before = keys.map((key) => this.pending.get(key)).filter((p) => p !== undefined);
     const work = Promise.all(before).then(action);
     const finish = () => {
